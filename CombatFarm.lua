@@ -411,7 +411,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R4-VAMPIRE-BELOW-NPC-SERVO-STAND-GATE")
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R4.1-VAMPIRE-BELOW-NPC-SERVO-PHYSICS-GATE")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -610,7 +610,6 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local standMorph = hasStand and character:FindFirstChild("StandMorph") or nil
     local standPart = standMorph and (standMorph:FindFirstChild("HumanoidRootPart") or standMorph.PrimaryPart) or nil
     local standCameraLogged = false
-    local vampireHoverStarted = false
     local function focusStandCamera(cameraTarget)
         if activeMode ~= "AutoPrestige" then return end
         local subject = (isAutoPrestigeVampire and cameraTarget and cameraTarget.Parent)
@@ -778,7 +777,6 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             end
             -- Update the servo target continuously; never teleport/snap the owner per frame.
             vampireHoverPositionMover.Position = enemyHRP.Position + VAMPIRE_HOVER_OFFSET
-            vampireHoverStarted = true
         end
 
         if focusCam and focusCam.Parent then
@@ -843,10 +841,14 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             else
                 hrp.CFrame = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.3 + Vector3.new(0, safeYOffset, 0)
             end
-            pcall(function()
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end)
+            -- BodyPosition needs the physics solver to move the owner smoothly.
+            -- Do not zero its velocity every frame while this servo is active.
+            if not (isAutoPrestigeVampire and vampireHoverPositionMover and vampireHoverPositionMover.Parent) then
+                pcall(function()
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                end)
+            end
         end
 
         -- Optional AutoPrestige-specific step hook, used only by progression
@@ -1048,10 +1050,12 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 hrp.CFrame = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.3 + Vector3.new(0, safeYOffset, 0)
             end
 
-            pcall(function()
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end)
+            if not (isAutoPrestigeVampire and vampireHoverPositionMover and vampireHoverPositionMover.Parent) then
+                pcall(function()
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                end)
+            end
 
             chainedToNext = true
             moduleLog("INFO", ("[CombatFarm][XenonChain] Handoff %s -> next spawn"):format(tostring(targetName)))
