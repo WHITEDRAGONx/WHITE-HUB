@@ -72,9 +72,9 @@ local SAFE_SPOT = CFrame.new(978, -42, -49)
 local lastSafeTeleportAt = 0
 local lastStandSummonLogAt = 0
 
--- AutoPrestige Vampire uses the exact CFrame follow path from NPC Farm.
--- Item Farm stays paused until the full Vampire quest reaches 3/3.
-local VAMPIRE_HOVER_OFFSET = Vector3.new(0, -35, 0)
+-- Sewer spawns sit much closer to the map's kill boundary than surface NPCs.
+-- Keep the same NPC-Farm CFrame follow, but only 8 studs below Vampire.
+local VAMPIRE_HOVER_OFFSET = Vector3.new(0, -8, 0)
 
 local questInfo = {
     ["Officer Sam [Lvl. 1+]"] = { enemy = "Thug", autoChoose = true },
@@ -401,7 +401,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R5-NPC-FARM-PARITY-VAMPIRE-TP")
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R6-VAMPIRE-SUBFLOOR-8-STUD-RESPAWN-GUARD")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -579,6 +579,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
     local character = _movement:GetCharacter()
     local hrp = character and character:FindFirstChild("HumanoidRootPart")
+    local ownerHumanoid = character and character:FindFirstChildWhichIsA("Humanoid")
     local remoteFunc = character and character:FindFirstChild("RemoteFunction")
     if not character or not hrp or not remoteFunc then
         return false
@@ -636,11 +637,12 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     end
 
     -- Match NPC Farm: position the owner 35 studs below the active NPC.
-    local safeYOffset = isAutoPrestigeVampire and -35
+    local safeYOffset = isAutoPrestigeVampire and VAMPIRE_HOVER_OFFSET.Y
         or ((targetName == "The Idol") and 35 or -35)
     local lastStatusLogAt=tick()+30
     local killed = false
     local targetDisappeared = false
+    local ownerCharacterLost = false
     local lastKnownHp, hpSource = getNPCHealthState(target)
     local lastDamageAt = tick()
     local previousHp = lastKnownHp
@@ -678,6 +680,17 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     -- AutoPrestige combat has no elapsed-time kill deadline. Keep XenonLock
     -- attacking until death/despawn is confirmed or the user cancels the mode.
     while isTokenActive(token) do
+        if isAutoPrestigeVampire then
+            local currentCharacter = Player.Character
+            local ownerHealth = ownerHumanoid and tonumber(ownerHumanoid.Health)
+            if currentCharacter ~= character or not character.Parent or not hrp.Parent
+                or (ownerHealth ~= nil and ownerHealth <= 0) then
+                ownerCharacterLost = true
+                moduleLog("WARN", "[CombatFarm][AutoPrestige] Local character died/respawned; ending this Vampire lock without counting a kill.")
+                break
+            end
+        end
+
         if tick()>=lastStatusLogAt then
             lastStatusLogAt=tick()+30
             local currentHp,currentSource=getNPCHealthState(target)
@@ -995,7 +1008,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             end
 
             if isAutoPrestigeVampire then
-                -- Same Xenon/NPC Farm teleport: follow the next spawn from 35 studs below.
+                -- Same Xenon/NPC Farm teleport: follow the sewer spawn from 8 studs below.
                 hrp.CFrame = nextStandCF + nextStandCF.LookVector * -2.5 + VAMPIRE_HOVER_OFFSET
             elseif playerMeleeFallback then
                 local nearCF = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.0
@@ -1044,12 +1057,12 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         end
         if token == runId then
             if targetKind ~= "Player" then
-                if isAutoPrestigeVampire and isTokenActive(token, "AutoPrestige") then
+                if isAutoPrestigeVampire and isTokenActive(token, "AutoPrestige") and not ownerCharacterLost then
                     -- Do not flick back to the pre-combat position between Vampire retries.
                     _movement:SetNoclip(true)
                 else
                     _movement:SetNoclip(false)
-                    if not killed and hrp and hrp.Parent then
+                    if not killed and not ownerCharacterLost and hrp and hrp.Parent then
                         pcall(function() hrp.CFrame = oldPos end)
                     end
                 end
@@ -2214,7 +2227,7 @@ function CombatFarm:DefeatTarget(targetName,onStep)
             if keepVampireStandCamera then
                 -- Keep the proven NPC Farm movement and Item Farm lock for the whole quest.
                 _movement:SetNoclip(true)
-                moduleLog("INFO", "[CombatFarm][AutoPrestige] NPC Farm parity: CFrame follow 35 studs below target; no safe-spot reset.")
+                moduleLog("INFO", "[CombatFarm][AutoPrestige] NPC Farm CFrame follow: 8 studs below Vampire; no safe-spot reset.")
             else
                 _movement:SetNoclip(false)
                 goToSafeSpot("Vampire quest complete; returning to safe spot", false, true)
