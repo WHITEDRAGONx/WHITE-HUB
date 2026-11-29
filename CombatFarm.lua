@@ -397,7 +397,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R1-VAMPIRE-CREDIT-FOCUS-HOLD")
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R2-VAMPIRE-CREDIT-NPC-CAMERA-SURFACE-POS")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -596,18 +596,23 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local standMorph = hasStand and character:FindFirstChild("StandMorph") or nil
     local standPart = standMorph and (standMorph:FindFirstChild("HumanoidRootPart") or standMorph.PrimaryPart) or nil
     local standCameraLogged = false
-    local function focusStandCamera()
-        if activeMode ~= "AutoPrestige" or not standPart or not standPart.Parent then return end
+    local function focusStandCamera(cameraTarget)
+        if activeMode ~= "AutoPrestige" then return end
+        local subject = (isAutoPrestigeVampire and cameraTarget and cameraTarget.Parent)
+            and cameraTarget or standPart
+        if not subject or not subject.Parent then return end
         local camera = workspace.CurrentCamera
         if not camera then return end
-        if camera.CameraSubject ~= standPart or camera.CameraType ~= Enum.CameraType.Custom then
+        if camera.CameraSubject ~= subject or camera.CameraType ~= Enum.CameraType.Custom then
             local ok = pcall(function()
                 camera.CameraType = Enum.CameraType.Custom
-                camera.CameraSubject = standPart
+                camera.CameraSubject = subject
             end)
             if ok and not standCameraLogged then
                 standCameraLogged = true
-                moduleLog("INFO", "[CombatFarm][AutoPrestige] Camera locked to Stand root.")
+                moduleLog("INFO", isAutoPrestigeVampire
+                    and "[CombatFarm][AutoPrestige] Camera locked to Vampire NPC root."
+                    or "[CombatFarm][AutoPrestige] Camera locked to Stand root.")
             end
         end
     end
@@ -626,7 +631,11 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         _movement:SetNoclip(true)
     end
 
-    local safeYOffset = (targetName == "The Idol") and 35 or -35
+    -- Vampire AutoPrestige previously placed the owner 35 studs below the NPC.
+    -- That can pull the local character under the map and make the target stream out.
+    -- Keep the owner above the target surface while the Stand does the attacking.
+    local safeYOffset = isAutoPrestigeVampire and 4
+        or ((targetName == "The Idol") and 35 or -35)
     local lastStatusLogAt=tick()+30
     local killed = false
     local targetDisappeared = false
@@ -754,9 +763,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         if standPart and standPart.Parent then
             standPart.CFrame = standCF
             if activeMode == "AutoPrestige" and focusCam and focusCam.Parent then
-                focusCam.Value = standPart
+                focusCam.Value = isAutoPrestigeVampire and enemyHRP or standPart
             end
-            focusStandCamera()
+            focusStandCamera(isAutoPrestigeVampire and enemyHRP or standPart)
         end
 
         -- IMPORTANT: do NOT move the player into melee range just because the
@@ -842,7 +851,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                     meleeFallbackGraceUntil = closeCastUntil + 1.75
                     if targetKind ~= "Player" then
                         local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 1.8
-                        hrp.CFrame = CFrame.lookAt(nearCF.Position, enemyHRP.Position)
+                        local nearPosition = nearCF.Position + (isAutoPrestigeVampire and Vector3.new(0, 4, 0) or Vector3.zero)
+                        hrp.CFrame = CFrame.lookAt(nearPosition, enemyHRP.Position)
                         pcall(function()
                             hrp.AssemblyLinearVelocity = Vector3.zero
                             hrp.AssemblyAngularVelocity = Vector3.zero
@@ -1009,7 +1019,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         if focusCam and focusCam.Parent then
             pcall(function()
                 if keepVampireFocusObject then
-                    focusCam.Value = standPart
+                    local currentTargetRoot = target and target:FindFirstChild("HumanoidRootPart")
+                    focusCam.Value = currentTargetRoot or standPart
                 elseif createdFocusCam then
                     focusCam:Destroy()
                 else
