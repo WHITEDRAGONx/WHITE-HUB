@@ -396,7 +396,7 @@ function RemoteAudit:_remember(instance)
                 end
             end
             if relevant then
-                self:Stage("GameFlow", "INBOUND_REMOTE_EVENT", {
+                self:Stage("GameFlow", "INBOUND_DIALOGUE_QUEST_REMOTE_EVENT", {
                     remote = path,
                     args = payload:sub(1, 1200),
                 })
