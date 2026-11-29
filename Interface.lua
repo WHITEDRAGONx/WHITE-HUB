@@ -814,7 +814,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261127-PLAYER-TARGET-R1"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R1"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2788,6 +2788,9 @@ function UI:Create()
                     tostring(entry.Module or "General"),
                     tostring(entry.Message or "")
                 )
+                if entry.Trace then
+                    lines[#lines + 1] = "    TRACE: " .. tostring(entry.Trace):gsub("\n", "\n    ")
+                end
             end
         end
 
