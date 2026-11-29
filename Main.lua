@@ -648,7 +648,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R12-WHITE-SPY-RESIZABLE-UI")
+LOG("BOOT", "Main loader build MAIN-20261129-R13-WHITE-SPY-GAME-FLOW")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -750,7 +750,7 @@ end
 
 local moduleRequirements = {
     Config     = {"Load", "Get", "Set"},
-    RemoteAudit = {"Init", "Destroy", "Scan", "Fire", "Invoke", "Stage", "GetReport", "GetConsoleText", "Subscribe"},
+    RemoteAudit = {"Init", "Destroy", "Scan", "Fire", "Invoke", "Stage", "GetReport", "GetConsoleText", "GetFlowRecords", "Subscribe"},
     Webhook    = {"Init"},
     Movement   = {"Init"},
     ServerHop  = {"Init"},
@@ -871,8 +871,8 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "e86f90461eac160925090058469b47b4fc6c0469",
-        expectedMarker = "WHITE-SPY-20261129-R2-SCOPE-CLARITY",
+        revision = "dadc20fa2f0e40fe1d99a93f21b30c5e3a70467e",
+        expectedMarker = "WHITE-SPY-20261129-R3-GAME-FLOW-OBSERVER",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     { key = "Inventory", file = "Inventory.lua" },
