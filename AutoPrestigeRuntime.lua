@@ -536,6 +536,7 @@ local function findPrompt(npc)
 
     -- Storyline keys are stable indices; live models can expose display names.
     local names=npcNameCandidates(npc)
+    local storyIndex=tostring(npc):match("^Storyline #(%d+)$")
     local function matches(value)
         for _,name in ipairs(names) do
             if value==name then return true end
