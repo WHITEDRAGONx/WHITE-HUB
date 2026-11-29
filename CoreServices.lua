@@ -586,7 +586,7 @@ function RemoteAudit:GetReport()
     local stats = self:Scan()
     local records = self:GetRecords(100)
     local lines = {
-        "WHITE HUB V5 - REMOTE / STAGE AUDIT",
+        "WHITE HUB V5 - WHITE SPY REPORT",
         "========================================",
         "Build: " .. tostring(self.Build),
         "Runtime ID: " .. tostring(self._runtimeLog and self._runtimeLog.RuntimeId or "unknown"),
