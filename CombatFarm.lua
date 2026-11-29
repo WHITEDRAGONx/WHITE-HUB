@@ -379,7 +379,9 @@ local function goToSafeSpot(reason, preserveCamera)
     if tick() - lastSafeTeleportAt < 0.75 then return true end
     lastSafeTeleportAt = tick()
     _movement:SetNoclip(true)
-    _movement:ClearFocus()
+    if not preserveCamera then
+        _movement:ClearFocus()
+    end
     pcall(function() _movement:Teleport(SAFE_SPOT) end)
     pcall(function()
         hrp.AssemblyLinearVelocity = Vector3.zero
@@ -394,6 +396,7 @@ local function goToSafeSpot(reason, preserveCamera)
 end
 
 function CombatFarm:Init(Modules)
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R1-VAMPIRE-CREDIT-FOCUS-HOLD")
     _runtimeLog = Modules.RuntimeLog
     _config    = Modules.Config
     _inventory = Modules.Inventory
@@ -994,9 +997,20 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     end
 
     if not chainedToNext then
+        local keepVampireFocusObject = false
+        if isAutoPrestigeVampire and _config:Get("AutoPrestige") == true then
+            local env = getgenv and getgenv() or _G
+            local progress, maxProgress = readQuestState()
+            keepVampireFocusObject = env.AutoPrestigeEnabled == true
+                and standPart ~= nil and standPart.Parent ~= nil
+                and (tonumber(maxProgress) or 0) > 0
+                and (tonumber(progress) or 0) < (tonumber(maxProgress) or 0)
+        end
         if focusCam and focusCam.Parent then
             pcall(function()
-                if createdFocusCam then
+                if keepVampireFocusObject then
+                    focusCam.Value = standPart
+                elseif createdFocusCam then
                     focusCam:Destroy()
                 else
                     focusCam.Value = previousFocusValue
