@@ -18,7 +18,6 @@ local captions={
  ['CANCEL RESTOCK TRANSFER / STOP']='STOP / CANCEL HOP',
 
  ['Stand consumable']='Consumable', ['Target Stand']='Stand', ['Select Quest']='Quest', ['Select NPC']='NPC',
- ['STAND FARM - EXPERIMENTAL']='STAND / BETA',
  ['FARM SETTINGS']='AUTOMATION', ['QUEST FARM']='QUEST', ['NPC FARM']='NPC',
 }
 function Compact:Init() end
@@ -172,6 +171,13 @@ function Compact:Arrange(page,track,theme)
    elseif node:IsA('TextBox') then
     fitRow(node,32)
     node.TextSize=12
+   elseif node:IsA('TextLabel') then
+    node.Position=UDim2.new(0,4,0,0)
+    node.Size=UDim2.new(1,-8,0,0)
+    node.AutomaticSize=Enum.AutomaticSize.Y
+    node.TextWrapped=true
+    node.TextScaled=false
+    node.TextYAlignment=Enum.TextYAlignment.Top
    elseif node:IsA('GuiObject') then
     fitRow(node,math.max(24,node.Size.Y.Offset))
    end
@@ -1607,16 +1613,6 @@ function UI:Create()
     Title.TextSize = 18
     Title.Font = Enum.Font.GothamBold
     Title.TextXAlignment = Enum.TextXAlignment.Left
-
-    local versionLabel = Instance.new("TextLabel", TopBar)
-    versionLabel.BackgroundTransparency = 1
-    versionLabel.Position = UDim2.new(0, 145, 0, 1)
-    versionLabel.Size = UDim2.new(0, 94, 1, -2)
-    versionLabel.Text = "// V5 SILVER"
-    versionLabel.TextColor3 = THEME.GOLD_BRIGHT
-    versionLabel.TextSize = 11
-    versionLabel.Font = Enum.Font.GothamBold
-    versionLabel.TextXAlignment = Enum.TextXAlignment.Left
 
     local topLine = Instance.new("Frame", TopBar)
     topLine.Size = UDim2.new(1, -20, 0, 1)
