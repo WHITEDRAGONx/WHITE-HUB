@@ -396,8 +396,8 @@ local function goToSafeSpot(reason, preserveCamera, forceTeleport)
 end
 
 function CombatFarm:Init(Modules)
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R1-VAMPIRE-CREDIT-FOCUS-HOLD")
     _runtimeLog = Modules.RuntimeLog
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R1-VAMPIRE-CREDIT-FOCUS-HOLD")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
