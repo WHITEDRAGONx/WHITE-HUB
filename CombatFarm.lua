@@ -4,8 +4,8 @@
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
 -- AUTOPRESTIGE FIX: AutoPrestige-owned Stand summon, Stand camera and safe body hold.
--- Logic identical to Xenon V5 (stand positioning, attacks, death detection).
--- FIXED: player positioned underground (yOffset -35) with noclip for safety.
+-- AUTOPRESTIGE VAMPIRE FIX: require actual quest progress before accepting NPC despawn as a kill;
+-- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- =====================
 
 local Players = game:GetService("Players")
@@ -370,7 +370,7 @@ local function resumeItemFarmAfterCombat()
     end
 end
 
-local function goToSafeSpot(reason)
+local function goToSafeSpot(reason, preserveCamera)
     if not _movement then return false end
     local hrp = _movement:GetCharacter("HumanoidRootPart")
     if not hrp then return false end
@@ -386,7 +386,9 @@ local function goToSafeSpot(reason)
         hrp.AssemblyAngularVelocity = Vector3.zero
     end)
     _movement:SetNoclip(false)
-    _movement:FixCamera()
+    if not preserveCamera then
+        _movement:FixCamera()
+    end
     moduleLog("INFO", "[CombatFarm][SafeSpot] " .. tostring(reason or "No active target") .. ".")
     return true
 end
@@ -578,7 +580,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local oldPos = hrp.CFrame
     local trackedTargetHumanoid = target:FindFirstChildWhichIsA("Humanoid")
     local questProgressBefore, questMaxBefore = nil, nil
-    if activeMode == "Quest" then
+    local isAutoPrestigeVampire = activeMode == "AutoPrestige" and targetName == "Vampire"
+    if activeMode == "Quest" or isAutoPrestigeVampire then
         questProgressBefore, questMaxBefore = readQuestState()
     end
 
@@ -623,6 +626,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local safeYOffset = (targetName == "The Idol") and 35 or -35
     local lastStatusLogAt=tick()+30
     local killed = false
+    local targetDisappeared = false
     local lastKnownHp, hpSource = getNPCHealthState(target)
     local lastDamageAt = tick()
     local previousHp = lastKnownHp
@@ -673,6 +677,10 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         if not target or not target.Parent then
             if targetKind == "Player" then
                 killed = trackedTargetHumanoid ~= nil and trackedTargetHumanoid.Health <= 0
+            elseif isAutoPrestigeVampire then
+                -- A removed NPC is not proof of a credited kill. Some YBA spawns
+                -- disappear/stream out while their replicated Health.Value is > 0.
+                targetDisappeared = true
             else
                 killed = true
             end
@@ -706,6 +714,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 elseif not target.Parent then
                     if targetKind == "Player" then
                         killed = trackedTargetHumanoid ~= nil and trackedTargetHumanoid.Health <= 0
+                    elseif isAutoPrestigeVampire then
+                        targetDisappeared = true
                     else
                         killed = true
                     end
@@ -863,6 +873,38 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         end
 
         task.wait()
+    end
+
+    if isAutoPrestigeVampire and (killed or targetDisappeared) then
+        -- Vampire progress is the authoritative proof for this AFK loop. Do not
+        -- rotate to another spawn merely because the old NPC model vanished.
+        local beforeProgress = tonumber(questProgressBefore)
+        local beforeMax = tonumber(questMaxBefore)
+        local credited = false
+        if beforeProgress ~= nil and type(readQuestState) == "function" then
+            local creditDeadline = tick() + 2.75
+            repeat
+                local progress, maxProgress = readQuestState()
+                progress = tonumber(progress)
+                maxProgress = tonumber(maxProgress)
+                local sameQuest = maxProgress ~= nil and maxProgress > 0
+                    and (beforeMax == nil or beforeMax <= 0 or maxProgress == beforeMax)
+                if sameQuest and progress ~= nil and progress > beforeProgress then
+                    credited = true
+                    moduleLog("INFO", ("[CombatFarm][AutoPrestige] Vampire kill credit confirmed | progress=%s/%s")
+                        :format(tostring(progress), tostring(maxProgress)))
+                    break
+                end
+                task.wait(0.05)
+            until tick() >= creditDeadline or not isTokenActive(token, "AutoPrestige")
+        end
+        if not credited then
+            killed = false
+            local currentProgress, currentMax = readQuestState()
+            moduleLog("WARN", ("[CombatFarm][AutoPrestige] Vampire target ended without quest credit (before=%s/%s now=%s/%s); not counting it as a kill.")
+                :format(tostring(questProgressBefore), tostring(questMaxBefore),
+                    tostring(currentProgress), tostring(currentMax)))
+        end
     end
 
     if killed and activeMode == "Quest" and isTokenActive(token, "Quest") then
@@ -2086,12 +2128,32 @@ function CombatFarm:DefeatTarget(targetName,onStep)
         ok,result=pcall(killTarget,targetName,token,onStep)
     end
     if token==runId then
+        local keepVampireStandCamera = false
+        if targetName == "Vampire" and _config:Get("AutoPrestige") == true
+            and env.AutoPrestigeEnabled == true then
+            local progress, maxProgress = readQuestState()
+            keepVampireStandCamera = (tonumber(maxProgress) or 0) > 0
+                and (tonumber(progress) or 0) < (tonumber(maxProgress) or 0)
+        end
+
         isRunning=false
         activeMode=nil
         _movement:SetNoclip(false)
-        _movement:ClearFocus()
-        _movement:FixCamera()
-        if ok and result==true then
+        if not keepVampireStandCamera then
+            _movement:ClearFocus()
+            _movement:FixCamera()
+        else
+            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping Stand camera while Vampire quest is incomplete.")
+        end
+
+        if targetName == "Vampire" and _config:Get("AutoPrestige") == true
+            and env.AutoPrestigeEnabled == true then
+            goToSafeSpot(
+                ok and result == true and "Vampire kill processed; holding safe position"
+                    or "Vampire target ended; holding safe position",
+                keepVampireStandCamera
+            )
+        elseif ok and result==true then
             goToSafeSpot("Auto Prestige target defeated")
         end
         resumeItemFarmAfterCombat()
