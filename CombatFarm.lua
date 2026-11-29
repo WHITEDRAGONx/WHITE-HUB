@@ -2190,7 +2190,7 @@ function CombatFarm:DefeatTarget(targetName,onStep)
             _movement:ClearFocus()
             _movement:FixCamera()
         else
-            -- Keep the Item-Farm-style hover and noclip active between vampire
+            -- Keep NPC Farm under-target positioning and noclip active between vampire
             -- target locks; release them only after 3/3 or an explicit Stop.
             _movement:SetNoclip(true)
             local characterNow = _movement:GetCharacter()
@@ -2206,7 +2206,7 @@ function CombatFarm:DefeatTarget(targetName,onStep)
                     _movement:SetFocusOnPart(standRootNow)
                 end)
             end
-            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping airborne owner hold, noclip and Stand camera between Vampire kills.")
+            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping NPC Farm under-target position, noclip and Stand camera between Vampire kills.")
         end
 
         if targetName == "Vampire" and _config:Get("AutoPrestige") == true
