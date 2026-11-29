@@ -72,9 +72,7 @@ local SAFE_SPOT = CFrame.new(978, -42, -49)
 local lastSafeTeleportAt = 0
 local lastStandSummonLogAt = 0
 
--- Sewer spawns sit much closer to the map's kill boundary than surface NPCs.
--- Keep the same NPC-Farm CFrame follow, but only 8 studs below Vampire.
-local VAMPIRE_HOVER_OFFSET = Vector3.new(0, -8, 0)
+-- Vampire AutoPrestige keeps the owner body stationary; only the Stand tracks NPCs.
 
 local questInfo = {
     ["Officer Sam [Lvl. 1+]"] = { enemy = "Thug", autoChoose = true },
@@ -401,7 +399,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R6-VAMPIRE-SUBFLOOR-8-STUD-RESPAWN-GUARD")
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R7-STAND-ONLY-VAMPIRE-OWNER-HOLD")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -633,12 +631,12 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     end
 
     if targetKind ~= "Player" then
-        _movement:SetNoclip(true)
+        _movement:SetNoclip(not isAutoPrestigeVampire)
     end
-
-    -- Match NPC Farm: position the owner 35 studs below the active NPC.
-    local safeYOffset = isAutoPrestigeVampire and VAMPIRE_HOVER_OFFSET.Y
-        or ((targetName == "The Idol") and 35 or -35)
+    if isAutoPrestigeVampire then
+        moduleLog("INFO", "[CombatFarm][AutoPrestige] Stand-only mode: owner remains at activation CFrame; no owner teleport or noclip.")
+    end
+    local safeYOffset = (targetName == "The Idol") and 35 or -35
     local lastStatusLogAt=tick()+30
     local killed = false
     local targetDisappeared = false
@@ -780,9 +778,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         if standPart and standPart.Parent then
             standPart.CFrame = standCF
             if activeMode == "AutoPrestige" and focusCam and focusCam.Parent then
-                focusCam.Value = isAutoPrestigeVampire and enemyHRP or standPart
+                focusCam.Value = standPart
             end
-            focusStandCamera(isAutoPrestigeVampire and enemyHRP or standPart)
+            focusStandCamera(standPart)
         end
 
         -- IMPORTANT: do NOT move the player into melee range just because the
@@ -803,8 +801,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             meleeFallbackGraceUntil = tick() + 1.75
         end
         closeCastWasActive = closeCasting
-        if targetKind ~= "Player" then
-            if (closeCasting or playerMeleeFallback) and not isAutoPrestigeVampire then
+        if targetKind ~= "Player" and not isAutoPrestigeVampire then
+            if closeCasting or playerMeleeFallback then
                 -- Player-centered hitboxes/AOE need the character itself close to an NPC.
                 local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.0
                 hrp.CFrame = CFrame.lookAt(nearCF.Position, enemyHRP.Position)
@@ -1002,14 +1000,13 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             if standPart and standPart.Parent then
                 standPart.CFrame = nextStandCF
                 if activeMode == "AutoPrestige" and focusCam and focusCam.Parent then
-                    focusCam.Value = isAutoPrestigeVampire and nextHRP or standPart
+                    focusCam.Value = standPart
                 end
-                focusStandCamera(isAutoPrestigeVampire and nextHRP or standPart)
+                focusStandCamera(standPart)
             end
 
             if isAutoPrestigeVampire then
-                -- Same Xenon/NPC Farm teleport: follow the sewer spawn from 8 studs below.
-                hrp.CFrame = nextStandCF + nextStandCF.LookVector * -2.5 + VAMPIRE_HOVER_OFFSET
+                -- Stand-only mode: leave the owner at the original CFrame.
             elseif playerMeleeFallback then
                 local nearCF = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.0
                 hrp.CFrame = CFrame.lookAt(nearCF.Position, nextHRP.Position)
@@ -1021,11 +1018,12 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 hrp.CFrame = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.3 + Vector3.new(0, safeYOffset, 0)
             end
 
-            pcall(function()
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end)
-
+            if not isAutoPrestigeVampire then
+                pcall(function()
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                end)
+            end
             chainedToNext = true
             moduleLog("INFO", ("[CombatFarm][XenonChain] Handoff %s -> next spawn"):format(tostring(targetName)))
         end
@@ -1055,17 +1053,10 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 end
             end)
         end
-        if token == runId then
-            if targetKind ~= "Player" then
-                if isAutoPrestigeVampire and isTokenActive(token, "AutoPrestige") and not ownerCharacterLost then
-                    -- Do not flick back to the pre-combat position between Vampire retries.
-                    _movement:SetNoclip(true)
-                else
-                    _movement:SetNoclip(false)
-                    if not killed and not ownerCharacterLost and hrp and hrp.Parent then
-                        pcall(function() hrp.CFrame = oldPos end)
-                    end
-                end
+        if token == runId and targetKind ~= "Player" then
+            _movement:SetNoclip(false)
+            if not isAutoPrestigeVampire and not killed and not ownerCharacterLost and hrp and hrp.Parent then
+                pcall(function() hrp.CFrame = oldPos end)
             end
         end
     end
@@ -2205,7 +2196,7 @@ function CombatFarm:DefeatTarget(targetName,onStep)
         else
             -- Keep NPC Farm under-target positioning and noclip active between vampire
             -- target locks; release them only after 3/3 or an explicit Stop.
-            _movement:SetNoclip(true)
+            _movement:SetNoclip(false)
             local characterNow = _movement:GetCharacter()
             local standNow = characterNow and characterNow:FindFirstChild("StandMorph")
             local standRootNow = standNow and (standNow:FindFirstChild("HumanoidRootPart") or standNow.PrimaryPart)
@@ -2219,18 +2210,18 @@ function CombatFarm:DefeatTarget(targetName,onStep)
                     _movement:SetFocusOnPart(standRootNow)
                 end)
             end
-            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping NPC Farm under-target position, noclip and Stand camera between Vampire kills.")
+            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping owner stationary and Stand camera between Vampire kills.")
         end
 
         if targetName == "Vampire" and _config:Get("AutoPrestige") == true
             and env.AutoPrestigeEnabled == true then
             if keepVampireStandCamera then
-                -- Keep the proven NPC Farm movement and Item Farm lock for the whole quest.
-                _movement:SetNoclip(true)
-                moduleLog("INFO", "[CombatFarm][AutoPrestige] NPC Farm CFrame follow: 8 studs below Vampire; no safe-spot reset.")
+                _movement:SetNoclip(false)
+                moduleLog("INFO", "[CombatFarm][AutoPrestige] Stand-only loop: owner remains at activation CFrame; Stand alone follows the Vampire.")
             else
                 _movement:SetNoclip(false)
-                goToSafeSpot("Vampire quest complete; returning to safe spot", false, true)
+                _movement:ClearFocus()
+                _movement:FixCamera()
                 resumeItemFarmAfterCombat()
             end
         else
