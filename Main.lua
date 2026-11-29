@@ -781,8 +781,9 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        revision = "dcdb2cc6c949213443bc206d06b6a81030c10a49",
-        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R7-STAND-ONLY-VAMPIRE-OWNER-HOLD",
+        -- R8 is pinned to the immutable commit so Main cannot load a stale/moving CombatFarm.
+        revision = "a3c6dc1f30cbc3a124b09cf394fbd0e7b856b001",
+        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R8-VAMPIRE-NPCFARM-POSITIONING",
     },
     { key = "StandFarm", file = "StandFarm.lua" },
     {
