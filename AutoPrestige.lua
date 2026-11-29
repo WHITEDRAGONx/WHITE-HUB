@@ -13,7 +13,7 @@ local function auditStage(stage,details)
     end
 end
 support:Register(function(ctx)
-    moduleLog("INFO","Build AP-AFK-20261128-R10.20-NEWDIALOGUE-ZEPPELI-VAMPIRE; resolve named NewDialogue NPCs and confirm repeatable Hamon quest")
+    moduleLog("INFO","Build AP-AFK-20261129-R10.21-VAMPIRE-QUEST-CONFIRM-LATCH; persist accepted generic 0/3 quest state and farm without reopening Zeppeli")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -585,17 +585,37 @@ local function autoStoryStep()
             "Kill 3 vampires",
             "Defeat 3 vampires",
         }) do
-            if hasQuest(livePanel,title) then return true end
+            if hasQuest(livePanel,title) then
+                if hasHamonSpec then ctx.vampireQuestQuestConfirmed=true end
+                return true
+            end
         end
-        -- Some client builds expose only the generic Patch row. Do not mistake
-        -- an unrelated 3-step quest for Zeppeli's mission before opening him:
-        -- accept the generic counter only after its fingerprint changes while
-        -- this specific dialogue is being driven.
-        if hasHamonSpec and fingerprintBeforeDialogue
-            and ctx.pending and ctx.pending.dialogueSeen then
+
+        if hasHamonSpec then
             local progress,maxProgress=questProgressState()
-            return maxProgress==3 and progress<maxProgress
-                and ctx:QuestFingerprint()~=fingerprintBeforeDialogue
+
+            -- Some YBA clients render Zeppeli's accepted mission only as a
+            -- generic Patch row. Keep the confirmation after the dialogue
+            -- closes; 0/3 through 2/3 is still the same active vampire quest.
+            if ctx.vampireQuestQuestConfirmed then
+                if maxProgress==3 and progress<maxProgress then
+                    return true
+                end
+                if maxProgress>0 and progress>=maxProgress then
+                    ctx.vampireQuestQuestConfirmed=false
+                end
+            end
+
+            -- The first confirmation is allowed only while the specific
+            -- Zeppeli dialogue is open and the generic quest fingerprint changes.
+            if fingerprintBeforeDialogue and ctx.pending and ctx.pending.dialogueSeen then
+                local changed=maxProgress==3 and progress<maxProgress
+                    and ctx:QuestFingerprint()~=fingerprintBeforeDialogue
+                if changed then
+                    ctx.vampireQuestQuestConfirmed=true
+                    return true
+                end
+            end
         end
         return false
     end
@@ -1149,7 +1169,8 @@ local function autoStoryStep()
                     end,"Vampire quest acceptance",true)
                 end)
                 if opened and accepted then
-                    moduleLog("INFO","[AutoPrestige] William Zeppeli Vampire quest accepted; starting XenonLock farm")
+                    ctx.vampireQuestQuestConfirmed=true
+                    moduleLog("INFO","[AutoPrestige] William Zeppeli Vampire quest accepted; confirmation retained and XenonLock farm starting")
                 else
                     moduleLog("WARN","[AutoPrestige] Vampire quest acceptance not confirmed; will retry safely: "..tostring(accepted))
                 end
@@ -1179,6 +1200,7 @@ local function autoStoryStep()
                     end,"Vampire quest renewal",true)
                 end)
                 if opened and accepted then
+                    ctx.vampireQuestQuestConfirmed=true
                     vampireDialogueAttempted=true
                     return true
                 end
