@@ -324,7 +324,7 @@ local function checkPrestige(level, prestige)
         end
         ctx.prestigePendingFrom=currentPrestige
         ctx.prestigeRequestRetryAt=0
-        moduleLog("INFO","[AutoPrestige] Level threshold reached for Prestige "..tostring(currentPrestige+1).."; using the original Prestige EndDialogue route")
+        moduleLog("INFO","[AutoPrestige] Level threshold reached for Prestige "..tostring(currentPrestige+1).."; opening Prestige Master through PromptTriggered")
         auditStage("PRESTIGE_THRESHOLD_REACHED",{level=tonumber(level) or 0,prestige=currentPrestige})
     end
 
