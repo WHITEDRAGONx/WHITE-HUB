@@ -814,7 +814,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R2-RESIZABLE"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R3-RESIZE-SPYCOUNT"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2769,9 +2769,18 @@ function UI:Create()
 
         local stats = _runtimeLog:GetStats()
         local lastIssue = _runtimeLog:GetLastError()
-        consoleStatus.Text = (" %s | ALL %d  WARN %d  ERR %d  AP %d  SALES %d  SPY %d"):format(
+        local spyRecordCount = stats["WHITE SPY"] or 0
+        if _remoteAudit and type(_remoteAudit.GetRecords) == "function" then
+            local recordsOk, records = pcall(function()
+                return _remoteAudit:GetRecords(180)
+            end)
+            if recordsOk and type(records) == "table" then
+                spyRecordCount = #records
+            end
+        end
+        consoleStatus.Text = (" %s | ALL %d  WARN %d  ERR %d  AP %d  SALES %d  SPY REC %d"):format(
             activeConsoleTab, stats.Total, stats.WARN, stats.ERROR,
-            stats["AUTO PRESTIGE"] or 0, stats.SALES or 0, stats["WHITE SPY"] or 0
+            stats["AUTO PRESTIGE"] or 0, stats.SALES or 0, spyRecordCount
         )
         if lastIssue then
             consoleStatus.Text = consoleStatus.Text .. " | Last: " .. tostring(lastIssue.Module)
