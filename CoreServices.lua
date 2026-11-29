@@ -238,6 +238,7 @@ do
 -- No __namecall hooks, hookfunction patches, remote blocking or code execution.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local RemoteAudit = {}
 RemoteAudit.Build = "WHITE-SPY-20261129-R2-SCOPE-CLARITY"
@@ -248,6 +249,8 @@ RemoteAudit._connections = {}
 RemoteAudit._runtimeLog = nil
 RemoteAudit._listeners = {}
 RemoteAudit._nextListenerId = 0
+RemoteAudit._observedRemoteEvents = setmetatable({}, {__mode = "k"})
+RemoteAudit._observedTextObjects = setmetatable({}, {__mode = "k"})
 RemoteAudit._enabled = true
 RemoteAudit._running = false
 RemoteAudit._maxRecords = 180
@@ -473,6 +476,48 @@ function RemoteAudit:_append(record, signature, logToRuntime)
     return record
 end
 
+
+local function classifyFlow(stageName, args)
+    local stage = tostring(stageName or ""):upper()
+    if stage:find("DIALOGUE", 1, true) or stage:find("PROMPT", 1, true)
+        or stage:find("NPC", 1, true) then
+        return "DIALOGUE / NPC"
+    end
+    if stage:find("QUEST", 1, true) or stage:find("STORY", 1, true)
+        or stage:find("PRESTIGE", 1, true) then
+        return "QUEST / STORY"
+    end
+
+    if type(args) == "table" then
+        for index = 1, args.n or #args do
+            local value = args[index]
+            if value == "PromptTriggered" or value == "EndDialogue" then
+                return "DIALOGUE / NPC"
+            end
+            if type(value) == "table" then
+                for key in pairs(value) do
+                    local keyText = tostring(key):lower()
+                    if keyText == "npc" or keyText == "dialogue" or keyText == "option" then
+                        return "DIALOGUE / NPC"
+                    elseif keyText == "quest" or keyText == "objective" or keyText == "storyline" then
+                        return "QUEST / STORY"
+                    end
+                end
+            end
+        end
+        local text = summarizeArgs(args):lower()
+        if text:find("prompttriggered", 1, true) or text:find("enddialogue", 1, true)
+            or text:find("dialogue", 1, true) then
+            return "DIALOGUE / NPC"
+        end
+        if text:find("quest", 1, true) or text:find("objective", 1, true)
+            or text:find("storyline", 1, true) then
+            return "QUEST / STORY"
+        end
+    end
+    return nil
+end
+
 function RemoteAudit:Stage(moduleName, stageName, details)
     if not self._enabled then return false end
     moduleName = tostring(moduleName or "General")
@@ -480,6 +525,7 @@ function RemoteAudit:Stage(moduleName, stageName, details)
     local detailText = type(details) == "table"
         and summarizeValue(details, 0, {})
         or tostring(details or "")
+    local flow = classifyFlow(stageName)
     local signature = "STAGE|" .. moduleName .. "|" .. stageName .. "|" .. detailText
     self:_append({
         Kind = "STAGE",
@@ -488,6 +534,7 @@ function RemoteAudit:Stage(moduleName, stageName, details)
         Remote = "-",
         Args = "-",
         Status = "OBSERVED",
+        Flow = flow,
         Detail = stageName .. " " .. detailText,
     }, signature, true)
     return true
@@ -501,6 +548,7 @@ function RemoteAudit:_recordCall(moduleName, method, remote, args, status, retur
     local firstArg = args[1]
     local highVolume = moduleName == "CombatFarm"
         and ((firstArg == "Attack") or (firstArg == "InputBegan"))
+    local flow = classifyFlow(nil, args)
     local signature = table.concat({moduleName, method, path, argText}, "|")
     self:_append({
         Kind = "CALL",
@@ -509,10 +557,11 @@ function RemoteAudit:_recordCall(moduleName, method, remote, args, status, retur
         Remote = path,
         Args = argText,
         Status = tostring(status),
+        Flow = flow,
         Return = returnText and tostring(returnText) or nil,
         Error = errorText and tostring(errorText) or nil,
         Detail = detail,
-    }, signature, not highVolume)
+    }, signature, not highVolume or flow ~= nil)
 end
 
 function RemoteAudit:Fire(moduleName, remote, ...)
@@ -572,6 +621,7 @@ function RemoteAudit:GetRecords(limit)
             Return = source.Return,
             Error = source.Error,
             Detail = source.Detail,
+            Flow = source.Flow,
             Count = source.Count,
             LastAt = source.LastAt,
         }
@@ -718,7 +768,7 @@ function RemoteAudit:Init(Modules)
     self._nextListenerId = 0
     self._running = true
     self._enabled = true
-    self.Build = "WHITE-SPY-20261129-R1-CONSOLE-TABS"
+    self.Build = "WHITE-SPY-20261129-R3-GAME-FLOW-OBSERVER"
 
     self:_watchRoot(ReplicatedStorage)
     local dialogueRoot = workspace:FindFirstChild("Dialogues")
