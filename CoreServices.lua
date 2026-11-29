@@ -241,7 +241,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local RemoteAudit = {}
-RemoteAudit.Build = "WHITE-SPY-20261129-R2-SCOPE-CLARITY"
+RemoteAudit.Build = "WHITE-SPY-20261129-R3-GAME-FLOW-OBSERVER"
 RemoteAudit._records = {}
 RemoteAudit._coalesced = {}
 RemoteAudit._catalog = {}
