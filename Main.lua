@@ -646,7 +646,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R9-WHITE-SPY-CONSOLE")
+LOG("BOOT", "Main loader build MAIN-20261129-R10-RESIZABLE-UI-WHITE-SPY-SCOPE")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
