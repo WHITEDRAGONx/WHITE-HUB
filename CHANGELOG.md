@@ -1,5 +1,13 @@
 # Changelog
 
+## Bundle consolidation — 2026-11-28
+
+- Reduced the public package from 19 to 10 Lua files and boot downloads from 18 to 9 by grouping services, game features and interface code into three isolated bundles.
+- Kept Inventory, CombatFarm, Farm, StandFarm, AutoPrestigeRuntime and AutoPrestige as standalone files; the Inventory/Merchant and pinned Vampire combat sources were not edited.
+- Main.lua validates every exported module against the existing method contracts and maps the exports into the same runtime Modules table. The original Init order and public Main.lua loader URL remain unchanged.
+- This is a packaging and request-count reduction only. Gameplay algorithms, item timing, combat positioning, quest progression and Merchant behavior were not changed.
+- Static packaging checks only; live Roblox/Delta validation is still required. See MODULE_CONSOLIDATION.md.
+
 ## Module consolidation — 2026-10-19
 
 - Reduced the public package from 24 to 18 Lua files and boot downloads from 21 to 17.

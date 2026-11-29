@@ -552,7 +552,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R7-STAND-ONLY-COMBAT-PIN")
+LOG("BOOT", "Main loader build MAIN-20261129-R8-BUNDLED-MODULE-BOOT")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -734,7 +734,31 @@ local function loadModule(entry)
         }
     end
 
-    local valid, validationErr = validateModule(entry.key, result)
+    local valid, validationErr
+    if entry.exports then
+        if type(result) ~= "table" then
+            valid = false
+            validationErr = ("Bundle %s returned %s instead of a table."):format(entry.file, type(result))
+        else
+            valid = true
+            for _, exportName in ipairs(entry.exports) do
+                local exportedModule = result[exportName]
+                if type(exportedModule) ~= "table" then
+                    valid = false
+                    validationErr = ("Bundle %s is missing module export '%s'."):format(entry.file, exportName)
+                    break
+                end
+                local exportValid, exportError = validateModule(exportName, exportedModule)
+                if not exportValid then
+                    valid = false
+                    validationErr = exportError
+                    break
+                end
+            end
+        end
+    else
+        valid, validationErr = validateModule(entry.key, result)
+    end
     if not valid then
         return nil, {
             stage = "VALIDATION",
@@ -748,28 +772,31 @@ local function loadModule(entry)
 end
 
 local moduleFiles = {
-    { key = "Config",     file = "Config.lua" },
-    { key = "RemoteAudit", file = "RemoteAudit.lua" },
-    { key = "Webhook",    file = "Webhook.lua" },
-    { key = "Movement",   file = "Movement.lua" },
-    { key = "ServerHop",  file = "ServerHop.lua" },
-    { key = "Inventory",  file = "Inventory.lua" },
+    {
+        key = "CoreServices",
+        file = "CoreServices.lua",
+        exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
+    },
+    { key = "Inventory", file = "Inventory.lua" },
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
         revision = "dcdb2cc6c949213443bc206d06b6a81030c10a49",
         expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R7-STAND-ONLY-VAMPIRE-OWNER-HOLD",
     },
-    { key = "StandFarm",  file = "StandFarm.lua" },
-    { key = "StandTransfer", file = "StandTransfer.lua" },
-    { key = "GameCatalog", file = "GameCatalog.lua" },
-    { key = "UIComponents", file = "UIComponents.lua" },
-    { key = "Settings", file = "Settings.lua" },
+    { key = "StandFarm", file = "StandFarm.lua" },
+    {
+        key = "GameFeatures",
+        file = "GameFeatures.lua",
+        exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
+    },
+    {
+        key = "Interface",
+        file = "Interface.lua",
+        exports = {"UIComponents", "Settings", "UI"},
+    },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua" },
-    { key = "CommunityFeatures", file = "CommunityFeatures.lua" },
-    { key = "HalloweenExchange", file = "HalloweenExchange.lua" },
-    { key = "Farm",       file = "Farm.lua" },
-    { key = "UI",         file = "UI.lua" },
+    { key = "Farm", file = "Farm.lua" },
 }
 
 for _, entry in ipairs(moduleFiles) do
@@ -778,7 +805,13 @@ for _, entry in ipairs(moduleFiles) do
         abortBoot(entry.key, failure.stage, failure.reason, failure.trace)
         return
     end
-    Modules[entry.key] = mod
+    if entry.exports then
+        for _, exportName in ipairs(entry.exports) do
+            Modules[exportName] = mod[exportName]
+        end
+    else
+        Modules[entry.key] = mod
+    end
 end
 
 -- AutoPrestige is a standalone worker rather than a table module. Download and

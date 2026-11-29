@@ -162,9 +162,15 @@ Discord: https://discord.gg/j3C4Xa6DzN
 
 ## Module organization
 
-UIComponents.lua groups layout, searchable selectors and Stand controls.
-GameCatalog.lua owns local names, online refresh and cache lifecycle.
-AutoPrestigeRuntime.lua owns execution and the scoped prestige dialogue driver;
-AutoPrestige.lua retains progression. Combat remains in CombatFarm.lua.
-The public package now has 18 Lua files and 17 boot downloads. Gameplay and
-Merchant behavior are unchanged by this packaging update. See MODULE_CONSOLIDATION.md.
+The public entry point remains `Main.lua`. Related code is grouped into three
+bundles: `CoreServices.lua` (Config, RemoteAudit, Webhook, Movement, ServerHop
+and StandTransfer), `GameFeatures.lua` (GameCatalog, CommunityFeatures and
+HalloweenExchange), and `Interface.lua` (UIComponents, Settings and UI).
+
+Gameplay and sensitive systems remain standalone: `Inventory.lua`,
+`CombatFarm.lua`, `Farm.lua`, `StandFarm.lua`, `AutoPrestigeRuntime.lua` and
+`AutoPrestige.lua`. This keeps the Vampire combat source and Merchant inventory
+source separate while reducing the public package from 19 to 10 Lua files and
+boot downloads from 18 to 9. No gameplay logic or runtime timings were changed
+by this packaging refactor. See MODULE_CONSOLIDATION.md for the checkpoint and
+validation limits.
