@@ -15,7 +15,7 @@ No purchase is attempted on an unverified balance.
 ## Loader
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/Main.lua?whv3=" .. tostring(os.time())))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/Main.lua"))()
 ```
 
 Start in a fresh YBA session. Check Credits/Console for
