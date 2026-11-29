@@ -173,8 +173,8 @@ function Compact:Arrange(page,track,theme)
     node.TextSize=12
    elseif node:IsA('TextLabel') then
     node.Position=UDim2.new(0,4,0,0)
-    node.Size=UDim2.new(1,-8,0,0)
-    node.AutomaticSize=Enum.AutomaticSize.Y
+    node.Size=UDim2.new(1,-8,0,40)
+    node.AutomaticSize=Enum.AutomaticSize.None
     node.TextWrapped=true
     node.TextScaled=false
     node.TextYAlignment=Enum.TextYAlignment.Top
@@ -911,7 +911,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R7-LEAN-RESPONSIVE-UI"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R8-FIXED-SIZE-UI"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -1532,9 +1532,7 @@ function UI:Create()
     end
 
     local camera = workspace.CurrentCamera
-    local viewport = camera and camera.ViewportSize or Vector2.new(1280,720)
-    local W = math.max(320, math.min(920, viewport.X - 32))
-    local H = math.max(260, math.min(700, viewport.Y - 32))
+    local W, H = 780, 560
 
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = "WhiteHubV3"
@@ -1552,29 +1550,24 @@ function UI:Create()
     MainFrame.Position         = UDim2.new(0.5,0,0.44,0)
     MainFrame.Visible          = false
 
-    local resizeConstraint = Instance.new("UISizeConstraint")
-    resizeConstraint.MinSize = Vector2.new(math.min(600, viewport.X - 24), math.min(420, viewport.Y - 24))
-    resizeConstraint.MaxSize = Vector2.new(math.max(320, viewport.X - 24), math.max(260, viewport.Y - 24))
-    resizeConstraint.Parent = MainFrame
     MainFrame.Size = UDim2.fromOffset(W,H)
+    MainFrame.Position = UDim2.new(0.5,0,0.5,0)
 
-    local function updateWindowBounds()
+    local mainScale = Instance.new("UIScale")
+    mainScale.Scale = 1
+    mainScale.Parent = MainFrame
+
+    local function updateMainScale()
         local currentCamera = workspace.CurrentCamera
         if not currentCamera then return end
         local view = currentCamera.ViewportSize
-        local maxWidth = math.max(320, view.X - 24)
-        local maxHeight = math.max(260, view.Y - 24)
-        local minWidth = math.min(600, maxWidth)
-        local minHeight = math.min(420, maxHeight)
-        local current = MainFrame.AbsoluteSize
-        resizeConstraint.MaxSize = Vector2.new(maxWidth, maxHeight)
-        resizeConstraint.MinSize = Vector2.new(minWidth, minHeight)
-        W = math.clamp(current.X, minWidth, maxWidth)
-        H = math.clamp(current.Y, minHeight, maxHeight)
-        MainFrame.Size = UDim2.fromOffset(W,H)
+        local fitX = math.max(0.25, (view.X - 24) / W)
+        local fitY = math.max(0.25, (view.Y - 24) / H)
+        mainScale.Scale = math.min(1, fitX, fitY)
     end
+    updateMainScale()
     if camera then
-        trackConnection(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateWindowBounds))
+        trackConnection(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateMainScale))
     end
     Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0,12)
     local mfStroke = addStroke(MainFrame, THEME.GOLD_EDGE, 1.25, 0.24)
@@ -3279,55 +3272,6 @@ function UI:Create()
     end))
 
     local dragging, dragStart, startPos = false, nil, nil
-    local resizing = nil
-
-    local function beginResize(input, edges)
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1
-            and input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-        dragging = false
-        resizing = {
-            input = input,
-            edges = edges,
-            startInput = input.Position,
-            startSize = MainFrame.AbsoluteSize,
-            startPosition = MainFrame.Position,
-        }
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End
-                and resizing and resizing.input == input then
-                resizing = nil
-            end
-        end)
-    end
-
-    local resizeHandles = {
-        {name="ResizeLeft", position=UDim2.new(0,0,0,12), size=UDim2.new(0,6,1,-24), edges={left=true}},
-        {name="ResizeRight", position=UDim2.new(1,-6,0,12), size=UDim2.new(0,6,1,-24), edges={right=true}},
-        {name="ResizeTop", position=UDim2.new(0,12,0,0), size=UDim2.new(1,-24,0,6), edges={top=true}},
-        {name="ResizeBottom", position=UDim2.new(0,12,1,-6), size=UDim2.new(1,-24,0,6), edges={bottom=true}},
-        {name="ResizeTopLeft", position=UDim2.new(0,0,0,0), size=UDim2.fromOffset(12,12), edges={left=true,top=true}},
-        {name="ResizeTopRight", position=UDim2.new(1,-12,0,0), size=UDim2.fromOffset(12,12), edges={right=true,top=true}},
-        {name="ResizeBottomLeft", position=UDim2.new(0,0,1,-12), size=UDim2.fromOffset(12,12), edges={left=true,bottom=true}},
-        {name="ResizeBottomRight", position=UDim2.new(1,-12,1,-12), size=UDim2.fromOffset(12,12), edges={right=true,bottom=true}},
-    }
-
-    for _, spec in ipairs(resizeHandles) do
-        local handle = Instance.new("Frame")
-        handle.Name = spec.name
-        handle.Position = spec.position
-        handle.Size = spec.size
-        handle.BackgroundColor3 = THEME.GOLD_EDGE
-        handle.BackgroundTransparency = 0.82
-        handle.BorderSizePixel = 0
-        handle.Active = true
-        handle.ZIndex = 100
-        handle.Parent = MainFrame
-        trackConnection(handle.InputBegan:Connect(function(input)
-            beginResize(input, spec.edges)
-        end))
-    end
 
     TopBar.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -3346,36 +3290,12 @@ function UI:Create()
             and input.UserInputType ~= Enum.UserInputType.Touch then
             return
         end
-
         if dragging then
-            local delta = input.Position - dragStart
+            local delta = (input.Position - dragStart) / math.max(mainScale.Scale, 0.01)
             MainFrame.Position = UDim2.new(
                 startPos.X.Scale, startPos.X.Offset + delta.X,
                 startPos.Y.Scale, startPos.Y.Offset + delta.Y
             )
-        elseif resizing then
-            local delta = input.Position - resizing.startInput
-            local edges = resizing.edges
-            local oldSize = resizing.startSize
-            local minSize = resizeConstraint.MinSize
-            local maxSize = resizeConstraint.MaxSize
-
-            local widthDelta = edges.right and delta.X or (edges.left and -delta.X or 0)
-            local heightDelta = edges.bottom and delta.Y or (edges.top and -delta.Y or 0)
-            local newWidth = math.clamp(oldSize.X + widthDelta, minSize.X, maxSize.X)
-            local newHeight = math.clamp(oldSize.Y + heightDelta, minSize.Y, maxSize.Y)
-
-            local shiftX = edges.right and (newWidth - oldSize.X) / 2
-                or (edges.left and -(newWidth - oldSize.X) / 2 or 0)
-            local shiftY = edges.bottom and (newHeight - oldSize.Y) / 2
-                or (edges.top and -(newHeight - oldSize.Y) / 2 or 0)
-
-            MainFrame.Size = UDim2.fromOffset(newWidth,newHeight)
-            MainFrame.Position = UDim2.new(
-                resizing.startPosition.X.Scale, resizing.startPosition.X.Offset + shiftX,
-                resizing.startPosition.Y.Scale, resizing.startPosition.Y.Offset + shiftY
-            )
-            W, H = newWidth, newHeight
         end
     end))
 
