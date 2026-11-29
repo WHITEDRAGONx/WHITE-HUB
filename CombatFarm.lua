@@ -72,7 +72,9 @@ local SAFE_SPOT = CFrame.new(978, -42, -49)
 local lastSafeTeleportAt = 0
 local lastStandSummonLogAt = 0
 
--- Vampire AutoPrestige keeps the owner body stationary; only the Stand tracks NPCs.
+-- R8: Vampire AutoPrestige uses the SAME owner/Stand positioning as NPC Farm (noclip, owner held
+-- under the Stand, velocity zeroed each frame). The R7 stand-only branch is removed: it left the
+-- owner free with collisions on while AutoPrestige's step callback also wrote the owner CFrame.
 
 local questInfo = {
     ["Officer Sam [Lvl. 1+]"] = { enemy = "Thug", autoChoose = true },
@@ -399,7 +401,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R7-STAND-ONLY-VAMPIRE-OWNER-HOLD")
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R8-VAMPIRE-NPCFARM-POSITIONING")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -631,10 +633,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     end
 
     if targetKind ~= "Player" then
-        _movement:SetNoclip(not isAutoPrestigeVampire)
-    end
-    if isAutoPrestigeVampire then
-        moduleLog("INFO", "[CombatFarm][AutoPrestige] Stand-only mode: owner remains at activation CFrame; no owner teleport or noclip.")
+        _movement:SetNoclip(true)
     end
     local safeYOffset = (targetName == "The Idol") and 35 or -35
     local lastStatusLogAt=tick()+30
@@ -801,7 +800,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             meleeFallbackGraceUntil = tick() + 1.75
         end
         closeCastWasActive = closeCasting
-        if targetKind ~= "Player" and not isAutoPrestigeVampire then
+        if targetKind ~= "Player" then
             if closeCasting or playerMeleeFallback then
                 -- Player-centered hitboxes/AOE need the character itself close to an NPC.
                 local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.0
@@ -864,7 +863,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                     lastDamageAt = tick()
                     playerMeleeFallback = not hasStand
                     meleeFallbackGraceUntil = closeCastUntil + 1.75
-                    if targetKind ~= "Player" and not isAutoPrestigeVampire then
+                    if targetKind ~= "Player" then
                         local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 1.8
                         hrp.CFrame = CFrame.lookAt(nearCF.Position, enemyHRP.Position)
                         pcall(function()
@@ -1005,9 +1004,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 focusStandCamera(standPart)
             end
 
-            if isAutoPrestigeVampire then
-                -- Stand-only mode: leave the owner at the original CFrame.
-            elseif playerMeleeFallback then
+            if playerMeleeFallback then
                 local nearCF = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.0
                 hrp.CFrame = CFrame.lookAt(nearCF.Position, nextHRP.Position)
             elseif standPart and standPart.Parent then
@@ -1018,12 +1015,10 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 hrp.CFrame = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.3 + Vector3.new(0, safeYOffset, 0)
             end
 
-            if not isAutoPrestigeVampire then
-                pcall(function()
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    hrp.AssemblyAngularVelocity = Vector3.zero
-                end)
-            end
+            pcall(function()
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end)
             chainedToNext = true
             moduleLog("INFO", ("[CombatFarm][XenonChain] Handoff %s -> next spawn"):format(tostring(targetName)))
         end
@@ -1055,7 +1050,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         end
         if token == runId and targetKind ~= "Player" then
             _movement:SetNoclip(false)
-            if not isAutoPrestigeVampire and not killed and not ownerCharacterLost and hrp and hrp.Parent then
+            if not killed and not ownerCharacterLost and hrp and hrp.Parent then
                 pcall(function() hrp.CFrame = oldPos end)
             end
         end
@@ -2183,7 +2178,10 @@ function CombatFarm:DefeatTarget(targetName,onStep)
         if targetName == "Vampire" and _config:Get("AutoPrestige") == true
             and env.AutoPrestigeEnabled == true then
             local progress, maxProgress = readQuestState()
-            keepVampireStandCamera = (tonumber(maxProgress) or 0) > 0
+            -- Only a credited kill (killTarget returned true) may keep the loop state; a failure,
+            -- respawn or cancellation always takes the full cleanup path below.
+            keepVampireStandCamera = ok and result == true
+                and (tonumber(maxProgress) or 0) > 0
                 and (tonumber(progress) or 0) < (tonumber(maxProgress) or 0)
         end
 
@@ -2194,8 +2192,8 @@ function CombatFarm:DefeatTarget(targetName,onStep)
             _movement:ClearFocus()
             _movement:FixCamera()
         else
-            -- Keep NPC Farm under-target positioning and noclip active between vampire
-            -- target locks; release them only after 3/3 or an explicit Stop.
+            -- Credited kill with the objective still open: keep only the Stand camera.
+            -- The owner is parked below (the 35-stud under-target hold would free-fall).
             _movement:SetNoclip(false)
             local characterNow = _movement:GetCharacter()
             local standNow = characterNow and characterNow:FindFirstChild("StandMorph")
@@ -2210,15 +2208,20 @@ function CombatFarm:DefeatTarget(targetName,onStep)
                     _movement:SetFocusOnPart(standRootNow)
                 end)
             end
-            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping owner stationary and Stand camera between Vampire kills.")
+            moduleLog("INFO", "[CombatFarm][AutoPrestige] Parking owner at the safe spot and keeping the Stand camera between Vampire kills.")
         end
 
         if targetName == "Vampire" and _config:Get("AutoPrestige") == true
             and env.AutoPrestigeEnabled == true then
             if keepVampireStandCamera then
+                -- Existing routine: noclip on, teleport, zero velocity, noclip off; camera preserved.
+                goToSafeSpot("Vampire kill credited; parked until the next spawn", true, true)
                 _movement:SetNoclip(false)
-                moduleLog("INFO", "[CombatFarm][AutoPrestige] Stand-only loop: owner remains at activation CFrame; Stand alone follows the Vampire.")
             else
+                -- Objective complete, failure, respawn or cancel: recover the owner from the
+                -- under-target position with the same routine NPC Farm uses between targets.
+                goToSafeSpot((ok and result==true) and "Auto Prestige Vampire objective complete"
+                    or "Vampire lock ended without a credited kill", false, true)
                 _movement:SetNoclip(false)
                 _movement:ClearFocus()
                 _movement:FixCamera()
@@ -2255,6 +2258,10 @@ function CombatFarm:Stop()
     _movement:FixCamera()
     if previousMode == "NPC" or previousMode == "Quest" then
         goToSafeSpot(tostring(previousMode) .. " Farm disabled")
+    elseif previousMode == "AutoPrestige" then
+        -- Stop invalidates runId, so DefeatTarget's own cleanup is skipped. Recover the owner from
+        -- the under-target position; forced so the 0.75s throttle cannot skip it. NPC/Quest unchanged.
+        goToSafeSpot("Auto Prestige combat stopped", false, true)
     end
     resumeItemFarmAfterCombat()
     moduleLog("INFO", "[CombatFarm] Stopped immediately and cleaned combat state.")
