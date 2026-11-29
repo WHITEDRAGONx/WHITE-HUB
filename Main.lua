@@ -767,15 +767,15 @@ end
 
 -- AutoPrestige is a standalone worker rather than a table module. Download and
 -- compile it during boot so a missing/broken file aborts before the main UI starts.
-local AUTO_PRESTIGE_REVISION = "416e22793a6d2cd86275d0acd79423ee6ec5798a"
-local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-AFK-20261128-R10.19-MANUAL-STORY-COMPLETE-VAMPIRE"
+local AUTO_PRESTIGE_REVISION = "c8978926dc3726e1aa8250c6e61952f2707c6967"
+local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-AFK-20261128-R10.20-NEWDIALOGUE-ZEPPELI-VAMPIRE"
 local autoPrestigeSource, autoPrestigeFetchErr = fetchSource("AutoPrestige.lua", AUTO_PRESTIGE_REVISION)
 if not autoPrestigeSource then
     abortBoot("AutoPrestige", "DOWNLOAD", autoPrestigeFetchErr, autoPrestigeFetchErr)
     return
 end
 if not autoPrestigeSource:find(EXPECTED_AUTO_PRESTIGE_BUILD, 1, true) then
-    local reason = "Pinned AutoPrestige source does not match expected build R10.19; refusing stale source."
+    local reason = "Pinned AutoPrestige source does not match expected build R10.20; refusing stale source."
     abortBoot("AutoPrestige", "VERSION CHECK", reason, reason)
     return
 end
