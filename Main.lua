@@ -648,7 +648,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R15-WHITE-SPY-FLOW-OBSERVER")
+LOG("BOOT", "Main loader build MAIN-20261129-R16-WHITE-SPY-FLOW-OBSERVER")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -871,7 +871,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "74f8c0fea9b5905d254af80f0fe47399942bcb56",
+        revision = "1afcca3c022fbfe18beaff9aa7d22556859f8967",
         expectedMarker = "WHITE-SPY-20261129-R3-GAME-FLOW-OBSERVER",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
