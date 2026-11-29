@@ -1196,35 +1196,10 @@ local function autoStoryStep()
         end
 
         moduleLog("INFO", "[AutoPrestige] Quest: Vampires (Hamon) — farming three kills")
-        local vampireDialogueAttempted=false
-        local nextVampireDialogueAt=0
-        local function vampire()
-            local living=workspace:FindFirstChild("Living")
-            local vampireNPC=living and living:FindFirstChild("Vampire")
-            local vampireRoot=vampireNPC and vampireNPC:FindFirstChild("HumanoidRootPart")
-            local character=LocalPlayer.Character
-            if vampireRoot and character and character.PrimaryPart then
-                character.PrimaryPart.CFrame=vampireRoot.CFrame-Vector3.new(0,15,0)
-            end
-            if not vampireQuestIsActive() and not vampireDialogueAttempted
-                and os.clock()>=nextVampireDialogueAt then
-                nextVampireDialogueAt=os.clock()+8
-                moduleLog("INFO","[AutoPrestige] Vampire quest completed; asking William Zeppeli for the next cycle")
-                local beforeDialogue=ctx:QuestFingerprint()
-                local opened,accepted=pcall(function()
-                    return ctx:Dialogue("William Zeppeli",{"Option1"},function()
-                        return vampireQuestIsActive(beforeDialogue)
-                    end,"Vampire quest renewal",true)
-                end)
-                if opened and accepted then
-                    ctx.vampireQuestQuestConfirmed=true
-                    vampireDialogueAttempted=true
-                    return true
-                end
-                moduleLog("WARN","[AutoPrestige] Vampire quest renewal not confirmed; retrying during the next target step: "..tostring(accepted))
-            end
-        end
-        killNPC("Vampire", 15, false, vampire)
+        -- No onStep callback: Zeppeli renewal is handled only by the top-of-cycle check above.
+        -- A callback ran synchronously inside the combat loop, so a dialogue could block attacks
+        -- and re-open the quest before CombatFarm confirmed the last kill's credit.
+        killNPC("Vampire", 15, false)
         return true
 
     elseif LocalPlayer.PlayerStats.Level.Value >= 50 then
