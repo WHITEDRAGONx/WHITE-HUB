@@ -791,7 +791,7 @@ function RemoteAudit:GetReport()
         "",
         self:GetRemoteMapText(),
         "",
-        "RECENT CALLS / STAGES (last " .. tostring(#records) .. ")",
+        "GAME FLOW — DIALOGUE / QUEST / NPC (last " .. tostring(#records) .. ")",
         "----------------------------------------",
         "LOCAL_CALL_OK confirms only that FireServer returned locally, not server acceptance.",
     }
@@ -921,7 +921,14 @@ function RemoteAudit:Init(Modules)
             self._connections[#self._connections + 1] = folder.ChildAdded:Connect(observeValue)
         end
 
-        observeQuestStats(player:FindFirstChild("PlayerStats"))
+        local playerStats = player:FindFirstChild("PlayerStats")
+        if playerStats then
+            observeQuestStats(playerStats)
+        else
+            self._connections[#self._connections + 1] = player.ChildAdded:Connect(function(child)
+                if child.Name == "PlayerStats" then observeQuestStats(child) end
+            end)
+        end
     end
 
     self._connections[#self._connections + 1] = ProximityPromptService.PromptTriggered:Connect(function(prompt, who)
