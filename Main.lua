@@ -767,7 +767,7 @@ end
 
 -- AutoPrestige is a standalone worker rather than a table module. Download and
 -- compile it during boot so a missing/broken file aborts before the main UI starts.
-local AUTO_PRESTIGE_REVISION = "c8978926dc3726e1aa8250c6e61952f2707c6967"
+local AUTO_PRESTIGE_REVISION = "bc2015743d5853ae895b9294be59923a8835988f"
 local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-AFK-20261128-R10.20-NEWDIALOGUE-ZEPPELI-VAMPIRE"
 local autoPrestigeSource, autoPrestigeFetchErr = fetchSource("AutoPrestige.lua", AUTO_PRESTIGE_REVISION)
 if not autoPrestigeSource then
