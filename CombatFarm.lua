@@ -898,7 +898,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 task.wait(0.05)
             until tick() >= creditDeadline or not isTokenActive(token, "AutoPrestige")
         end
-        if not credited then
+        if credited then
+            killed = true
+        else
             killed = false
             local currentProgress, currentMax = readQuestState()
             moduleLog("WARN", ("[CombatFarm][AutoPrestige] Vampire target ended without quest credit (before=%s/%s now=%s/%s); not counting it as a kill.")
