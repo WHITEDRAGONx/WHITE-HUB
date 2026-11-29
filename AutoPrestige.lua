@@ -13,7 +13,7 @@ local function auditStage(stage,details)
     end
 end
 support:Register(function(ctx)
-    moduleLog("INFO","Build AP-AFK-20261128-R10.19-MANUAL-STORY-COMPLETE-VAMPIRE; recognize completed #14 route and farm Hamon vampire quests")
+    moduleLog("INFO","Build AP-AFK-20261128-R10.20-NEWDIALOGUE-ZEPPELI-VAMPIRE; resolve named NewDialogue NPCs and confirm repeatable Hamon quest")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -576,11 +576,28 @@ local function autoStoryStep()
     local isDiavoloQuest=storyObjective=="Defeat Diavolo"
         or hasQuest(questPanel,"Defeat Diavolo")
     local hasHamonSpec=LocalPlayer.PlayerStats.Spec.Value=="Hamon (William Zeppeli)"
-    local function vampireQuestIsActive()
+    local function vampireQuestIsActive(fingerprintBeforeDialogue)
         local livePanel=LocalPlayer.PlayerGui:FindFirstChild("Quests",true) or questPanel
-        local progress,maxProgress=questProgressState()
-        return hasQuest(livePanel,"Take down 3 vampires")
-            or (hasHamonSpec and maxProgress==3 and progress<maxProgress)
+        for _,title in ipairs({
+            "Take down 3 vampires",
+            "Kill 3 Vampires",
+            "Defeat 3 Vampires",
+            "Kill 3 vampires",
+            "Defeat 3 vampires",
+        }) do
+            if hasQuest(livePanel,title) then return true end
+        end
+        -- Some client builds expose only the generic Patch row. Do not mistake
+        -- an unrelated 3-step quest for Zeppeli's mission before opening him:
+        -- accept the generic counter only after its fingerprint changes while
+        -- this specific dialogue is being driven.
+        if hasHamonSpec and fingerprintBeforeDialogue
+            and ctx.pending and ctx.pending.dialogueSeen then
+            local progress,maxProgress=questProgressState()
+            return maxProgress==3 and progress<maxProgress
+                and ctx:QuestFingerprint()~=fingerprintBeforeDialogue
+        end
+        return false
     end
 
     -- This account may finish the last Giorno dialogue manually. A Level 25+
@@ -1125,9 +1142,10 @@ local function autoStoryStep()
             if os.clock()>=retryAt then
                 ctx.lastVampireQuestAttemptAt=os.clock()+8
                 moduleLog("INFO","[AutoPrestige] No active Vampire quest; opening William Zeppeli to accept 'Take down 3 vampires'")
+                local beforeDialogue=ctx:QuestFingerprint()
                 local opened,accepted=pcall(function()
                     return ctx:Dialogue("William Zeppeli",{"Option1"},function()
-                        return vampireQuestIsActive()
+                        return vampireQuestIsActive(beforeDialogue)
                     end,"Vampire quest acceptance",true)
                 end)
                 if opened and accepted then
@@ -1154,9 +1172,10 @@ local function autoStoryStep()
                 and os.clock()>=nextVampireDialogueAt then
                 nextVampireDialogueAt=os.clock()+8
                 moduleLog("INFO","[AutoPrestige] Vampire quest completed; asking William Zeppeli for the next cycle")
+                local beforeDialogue=ctx:QuestFingerprint()
                 local opened,accepted=pcall(function()
                     return ctx:Dialogue("William Zeppeli",{"Option1"},function()
-                        return vampireQuestIsActive()
+                        return vampireQuestIsActive(beforeDialogue)
                     end,"Vampire quest renewal",true)
                 end)
                 if opened and accepted then
