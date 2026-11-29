@@ -24,6 +24,7 @@ local LUCKY_STOP  = 9
 local MONEY_STOP  = 1000000
 local GAMEPASS_2X = 14597778
 local _has2x      = false
+local _capsDoubled = false
 
 -- Maximum item counts per item type (doubled if player owns 2x gamepass)
 local MaxItemAmounts = {
@@ -83,18 +84,32 @@ function Inventory:Init(Modules)
     _movement = Modules.Movement
     moduleLog("INFO", "[Inventory] Build SALE-20261018-PACING-BETA; proven FINAL unchanged unless Merchant Pacing beta enabled")
 
-    -- Detect 2x gamepass and double all item caps
-    pcall(function()
-        _has2x = MarketplaceService:UserOwnsGamePassAsync(Player.UserId, GAMEPASS_2X)
-    end)
-    if _has2x then
-        for k, v in pairs(MaxItemAmounts) do
-            MaxItemAmounts[k] = v * 2
+    -- Pass ownership is a network request and can yield indefinitely on some
+    -- Roblox sessions. Never let an optional capacity check block Main.lua boot.
+    task.spawn(function()
+        local ok, owns = pcall(function()
+            return MarketplaceService:UserOwnsGamePassAsync(Player.UserId, GAMEPASS_2X)
+        end)
+
+        if not ok then
+            _has2x = false
+            moduleLog("WARN", "[Inventory] 2x gamepass check failed; keeping default item caps: " .. tostring(owns))
+            return
         end
-        moduleLog("INFO", "[Inventory] 2x gamepass detected — item caps doubled.")
-    else
-        moduleLog("INFO", "[Inventory] Initialized (no 2x gamepass).")
-    end
+
+        _has2x = owns == true
+        if _has2x and not _capsDoubled then
+            for k, v in pairs(MaxItemAmounts) do
+                MaxItemAmounts[k] = v * 2
+            end
+            _capsDoubled = true
+            moduleLog("INFO", "[Inventory] 2x gamepass detected — item caps doubled.")
+        elseif not _has2x then
+            moduleLog("INFO", "[Inventory] 2x gamepass not owned; default item caps retained.")
+        end
+    end)
+
+    moduleLog("INFO", "[Inventory] Initialized; 2x gamepass verification running asynchronously.")
 end
 
 -- =====================
