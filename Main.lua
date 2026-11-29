@@ -43,6 +43,46 @@ local function joinArgs(...)
     return table.concat(out, " ")
 end
 
+local function classifyRuntimeEntry(level, moduleName, message)
+    local tags = {}
+    local moduleText = tostring(moduleName or "General"):lower()
+    local messageText = tostring(message or ""):lower()
+
+    if level == "WARN" then tags[#tags + 1] = "WARN" end
+    if level == "ERROR" then tags[#tags + 1] = "ERROR" end
+
+    if moduleText:find("autoprestige", 1, true)
+        or messageText:find("auto prestige", 1, true)
+        or messageText:find("[autoprestige]", 1, true) then
+        tags[#tags + 1] = "AUTO PRESTIGE"
+    end
+
+    local saleMessage = messageText:find("sell", 1, true)
+        or messageText:find("sold", 1, true)
+        or messageText:find("merchant", 1, true)
+    if messageText:find("[sellperf]", 1, true)
+        or (moduleText == "inventory" and saleMessage)
+        or (moduleText == "farm" and saleMessage and messageText:find("sell", 1, true)) then
+        tags[#tags + 1] = "SALES"
+    end
+
+    if moduleText == "remoteaudit"
+        or messageText:find("[remoteaudit]", 1, true)
+        or messageText:find("[white spy]", 1, true) then
+        tags[#tags + 1] = "WHITE SPY"
+    end
+
+    if #tags == 0 then tags[1] = "GENERAL" end
+    return tags
+end
+
+local function entryHasTag(entry, tag)
+    for _, value in ipairs(entry.Categories or {}) do
+        if value == tag then return true end
+    end
+    return false
+end
+
 function RuntimeLog:Write(level, moduleName, ...)
     level = tostring(level or "INFO"):upper()
     moduleName = tostring(moduleName or "General")
@@ -52,7 +92,20 @@ function RuntimeLog:Write(level, moduleName, ...)
         Level = level,
         Module = moduleName,
         Message = message,
+        Categories = classifyRuntimeEntry(level, moduleName, message),
     }
+
+    if level == "WARN" or level == "ERROR" then
+        local traceOk, trace = pcall(function()
+            if debug and type(debug.traceback) == "function" then
+                return debug.traceback("", 3)
+            end
+            return nil
+        end)
+        if traceOk and type(trace) == "string" and trace ~= "" then
+            entry.Trace = trace:sub(1, 2400)
+        end
+    end
 
     table.insert(self._entries, entry)
     while #self._entries > self._maxEntries do
@@ -74,21 +127,35 @@ function RuntimeLog:Error(moduleName, ...) self:Write("ERROR", moduleName, ...) 
 function RuntimeLog:GetEntries()
     local copy = {}
     for i, entry in ipairs(self._entries) do
+        local categories = {}
+        for index, category in ipairs(entry.Categories or {}) do
+            categories[index] = category
+        end
         copy[i] = {
             Time = entry.Time,
             Level = entry.Level,
             Module = entry.Module,
             Message = entry.Message,
+            Categories = categories,
+            Trace = entry.Trace,
         }
     end
     return copy
 end
 
 function RuntimeLog:GetStats()
-    local stats = { INFO = 0, WARN = 0, ERROR = 0, Total = #self._entries }
+    local stats = {
+        INFO = 0, WARN = 0, ERROR = 0, Total = #self._entries,
+        ["AUTO PRESTIGE"] = 0, SALES = 0, ["WHITE SPY"] = 0,
+    }
     for _, entry in ipairs(self._entries) do
         if stats[entry.Level] ~= nil then
             stats[entry.Level] = stats[entry.Level] + 1
+        end
+        for _, category in ipairs(entry.Categories or {}) do
+            if stats[category] ~= nil then
+                stats[category] = stats[category] + 1
+            end
         end
     end
     return stats
@@ -104,8 +171,9 @@ function RuntimeLog:GetLastError()
     return nil
 end
 
-function RuntimeLog:GetText()
+function RuntimeLog:GetText(filter)
     local stats = self:GetStats()
+    local normalized = tostring(filter or "ALL"):upper()
     local exec = "Unknown"
     pcall(function()
         if type(identifyexecutor) == "function" then
@@ -115,7 +183,7 @@ function RuntimeLog:GetText()
     end)
 
     local lines = {
-        "WHITE HUB V3 - RUNTIME LOG",
+        "WHITE HUB V5 - RUNTIME CONSOLE",
         "========================================",
         "Runtime ID: " .. tostring(self.RuntimeId or "unknown"),
         "PlaceId: " .. tostring(game.PlaceId),
@@ -123,15 +191,41 @@ function RuntimeLog:GetText()
         "Player: " .. tostring(Player and Player.Name or "unknown"),
         "Executor: " .. tostring(exec),
         ("Entries: %d | INFO: %d | WARN: %d | ERROR: %d"):format(stats.Total, stats.INFO, stats.WARN, stats.ERROR),
+        ("Auto Prestige: %d | Sales: %d | WHITE SPY: %d"):format(
+            stats["AUTO PRESTIGE"], stats.SALES, stats["WHITE SPY"]
+        ),
         "",
-        "RUNTIME EVENTS",
+        normalized .. " EVENTS",
         "----------------------------------------",
     }
 
+    local count = 0
     for _, entry in ipairs(self._entries) do
-        lines[#lines + 1] = ("[%s] [%s] [%s] %s"):format(entry.Time, entry.Level, entry.Module, entry.Message)
+        local include = normalized == "ALL"
+        if normalized == "WARN" or normalized == "ERROR" then
+            include = entry.Level == normalized
+        elseif normalized ~= "ALL" then
+            include = entryHasTag(entry, normalized)
+        end
+
+        if include then
+            count = count + 1
+            lines[#lines + 1] = ("[%s] [%s] [%s] %s"):format(
+                tostring(entry.Time or "?"),
+                tostring(entry.Level or "INFO"),
+                tostring(entry.Module or "General"),
+                tostring(entry.Message or "")
+            )
+            if entry.Trace then
+                lines[#lines + 1] = "    TRACE: " .. tostring(entry.Trace):gsub("\n", "\n    ")
+            end
+        end
     end
 
+    if count == 0 then
+        lines[#lines + 1] = "No entries recorded for " .. normalized .. "."
+    end
+    table.insert(lines, 10, "Matching entries: " .. tostring(count))
     return table.concat(lines, "\n")
 end
 
@@ -654,7 +748,7 @@ end
 
 local moduleRequirements = {
     Config     = {"Load", "Get", "Set"},
-    RemoteAudit = {"Init", "Destroy", "Scan", "Fire", "Invoke", "Stage", "GetReport"},
+    RemoteAudit = {"Init", "Destroy", "Scan", "Fire", "Invoke", "Stage", "GetReport", "GetConsoleText", "Subscribe"},
     Webhook    = {"Init"},
     Movement   = {"Init"},
     ServerHop  = {"Init"},
