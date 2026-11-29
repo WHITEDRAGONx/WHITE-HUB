@@ -370,13 +370,13 @@ local function resumeItemFarmAfterCombat()
     end
 end
 
-local function goToSafeSpot(reason, preserveCamera)
+local function goToSafeSpot(reason, preserveCamera, forceTeleport)
     if not _movement then return false end
     local hrp = _movement:GetCharacter("HumanoidRootPart")
     if not hrp then return false end
     local distance = (hrp.Position - SAFE_SPOT.Position).Magnitude
     if distance <= 6 then return true end
-    if tick() - lastSafeTeleportAt < 0.75 then return true end
+    if not forceTeleport and tick() - lastSafeTeleportAt < 0.75 then return true end
     lastSafeTeleportAt = tick()
     _movement:SetNoclip(true)
     if not preserveCamera then
@@ -2167,7 +2167,8 @@ function CombatFarm:DefeatTarget(targetName,onStep)
             goToSafeSpot(
                 ok and result == true and "Vampire kill processed; holding safe position"
                     or "Vampire target ended; holding safe position",
-                keepVampireStandCamera
+                keepVampireStandCamera,
+                true
             )
         elseif ok and result==true then
             goToSafeSpot("Auto Prestige target defeated")
