@@ -1064,8 +1064,10 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         if focusCam and focusCam.Parent then
             pcall(function()
                 if keepVampireFocusObject then
-                    local currentTargetRoot = target and target:FindFirstChild("HumanoidRootPart")
-                    focusCam.Value = currentTargetRoot or standPart
+                    -- The defeated/streamed NPC may vanish immediately after credit.
+                    -- Use the Stand as a stable camera subject between target locks.
+                    focusCam.Value = standPart
+                    focusStandCamera(standPart)
                 elseif createdFocusCam then
                     focusCam:Destroy()
                 else
@@ -2210,12 +2212,28 @@ function CombatFarm:DefeatTarget(targetName,onStep)
 
         isRunning=false
         activeMode=nil
-        _movement:SetNoclip(false)
         if not keepVampireStandCamera then
+            _movement:SetNoclip(false)
             _movement:ClearFocus()
             _movement:FixCamera()
         else
-            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping Stand camera while Vampire quest is incomplete.")
+            -- Keep the Item-Farm-style hover and noclip active between vampire
+            -- target locks; release them only after 3/3 or an explicit Stop.
+            _movement:SetNoclip(true)
+            local characterNow = _movement:GetCharacter()
+            local standNow = characterNow and characterNow:FindFirstChild("StandMorph")
+            local standRootNow = standNow and (standNow:FindFirstChild("HumanoidRootPart") or standNow.PrimaryPart)
+            if standRootNow then
+                pcall(function()
+                    local camera = workspace.CurrentCamera
+                    if camera then
+                        camera.CameraType = Enum.CameraType.Custom
+                        camera.CameraSubject = standRootNow
+                    end
+                    _movement:SetFocusOnPart(standRootNow)
+                end)
+            end
+            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping airborne owner hold, noclip and Stand camera between Vampire kills.")
         end
 
         if targetName == "Vampire" and _config:Get("AutoPrestige") == true
