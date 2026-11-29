@@ -911,7 +911,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R6-RESPONSIVE-PANELS"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R7-LEAN-RESPONSIVE-UI"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -1973,17 +1973,6 @@ function UI:Create()
             if _config then _config:Set("StandFarmRestockHop", enabled) end
         end)
     if _standV2UI then _standV2UI:BuildResume(FarmPage,UI,_config,_standFarm,MakeToggle,trackConnection,THEME) end
-    local cancelRestockHop = Instance.new("TextButton", FarmPage)
-    cancelRestockHop.Size = UDim2.new(1, -4, 0, 32)
-    cancelRestockHop.Text = "STOP STAND FARM"
-    cancelRestockHop.Font = Enum.Font.GothamBold
-    cancelRestockHop.TextSize = 11
-    styleActionButton(cancelRestockHop, false)
-    trackConnection(cancelRestockHop.MouseButton1Click:Connect(function()
-        if _standFarm then _standFarm:Stop() end
-        UI:SetToggleValue("Stand Farm (BETA)", false)
-    end))
-
     local refreshTargetList
     MakeToggle(FarmPage, "Shiny Farm Mode (BETA)", (_config and _config:Get("StandFarmMode") == "shiny") == true, function(enabled)
         if _standFarm and _standFarm:IsRunning() then
