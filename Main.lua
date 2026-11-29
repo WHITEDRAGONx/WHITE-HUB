@@ -869,8 +869,8 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "6e1eb60d992acc1080c30d8df27a379ca64f0ba6",
-        expectedMarker = "WHITE-SPY-20261129-R1-CONSOLE-TABS",
+        revision = "e86f90461eac160925090058469b47b4fc6c0469",
+        expectedMarker = "WHITE-SPY-20261129-R2-SCOPE-CLARITY",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     { key = "Inventory", file = "Inventory.lua" },
@@ -890,8 +890,8 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        revision = "38c4d57164d00e6abe014025c719e65c9d04eca7",
-        expectedMarker = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R1",
+        revision = "4efdd3f768eefddd903f0b2f36320f600fd4d972",
+        expectedMarker = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R2-RESIZABLE",
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua" },
