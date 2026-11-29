@@ -1666,6 +1666,18 @@ function Runtime:Stop(reason,preserveSavedToggle)
             end
             ctx.transferConnections={}
         end
+        -- CombatFarm may intentionally retain the Stand camera and keep Item Farm
+        -- paused between credited Vampire kills. Always stop it when this AutoPrestige
+        -- session ends, even if no target is active at this exact moment.
+        local combat = modules and modules.CombatFarm
+        if combat and type(combat.Stop) == "function" then
+            local stopOk, stopErr = pcall(function()
+                combat:Stop()
+            end)
+            if not stopOk then
+                log('WARN','CombatFarm cleanup during AutoPrestige stop failed: '..tostring(stopErr))
+            end
+        end
         Dialogue:Restore()
         pcall(function()
             modules.Movement:SetNoclip(false)
