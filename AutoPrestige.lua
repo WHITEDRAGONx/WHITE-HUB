@@ -1,3 +1,6 @@
+-- WHITE HUB AutoPrestige compatibility header
+-- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
+-- Build AP-AFK-20261128-R10.20-NEWDIALOGUE-ZEPPELI-VAMPIRE
 -- WHITE HUB Auto Prestige compatibility beta. Existing progression branches retained.
 -- No EndDialogue, money-drop kill credit, detached item loops or recursive story workers.
 local env=getgenv and getgenv() or _G
