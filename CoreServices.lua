@@ -823,6 +823,8 @@ function RemoteAudit:Init(Modules)
     self._connections = {}
     self._listeners = {}
     self._nextListenerId = 0
+    self._observedRemoteEvents = setmetatable({}, {__mode = "k"})
+    self._observedTextObjects = setmetatable({}, {__mode = "k"})
     self._running = true
     self._enabled = true
     self.Build = "WHITE-SPY-20261129-R3-GAME-FLOW-OBSERVER"
@@ -843,7 +845,93 @@ function RemoteAudit:Init(Modules)
         end
         if player.Character then watchCharacter(player.Character) end
         self._connections[#self._connections + 1] = player.CharacterAdded:Connect(watchCharacter)
+
+        local function observeTextRoot(root, stageName)
+            if not root or typeof(root) ~= "Instance" then return end
+            local function observeTextObject(object)
+                if not object or not (object:IsA("TextLabel") or object:IsA("TextButton")) then return end
+                if self._observedTextObjects[object] then return end
+                self._observedTextObjects[object] = true
+                local previous = tostring(object.Text or "")
+                local connection = object:GetPropertyChangedSignal("Text"):Connect(function()
+                    if not self._running or not self._enabled then return end
+                    local current = tostring(object.Text or "")
+                    if current ~= previous and current ~= "" then
+                        self:Stage("GameFlow", stageName, {
+                            path = safePath(object),
+                            before = previous:sub(1, 140),
+                            after = current:sub(1, 140),
+                        })
+                    end
+                    previous = current
+                end)
+                self._connections[#self._connections + 1] = connection
+            end
+
+            observeTextObject(root)
+            for _, descendant in ipairs(root:GetDescendants()) do
+                observeTextObject(descendant)
+            end
+            self._connections[#self._connections + 1] = root.DescendantAdded:Connect(observeTextObject)
+        end
+
+        local function observeGameGui()
+            local gui = player:FindFirstChildOfClass("PlayerGui")
+            if not gui then return end
+            local quests = gui:FindFirstChild("Quests", true)
+            local dialogue = gui:FindFirstChild("DialogueGui", true)
+            if quests then observeTextRoot(quests, "QUEST_UI_CHANGED") end
+            if dialogue then observeTextRoot(dialogue, "DIALOGUE_UI_CHANGED") end
+
+            self._connections[#self._connections + 1] = gui.DescendantAdded:Connect(function(object)
+                if object.Name == "Quests" then
+                    observeTextRoot(object, "QUEST_UI_CHANGED")
+                elseif object.Name == "DialogueGui" then
+                    observeTextRoot(object, "DIALOGUE_UI_CHANGED")
+                end
+            end)
+        end
+
+        if player:FindFirstChildOfClass("PlayerGui") then
+            observeGameGui()
+        else
+            self._connections[#self._connections + 1] = player.ChildAdded:Connect(function(child)
+                if child:IsA("PlayerGui") then task.defer(observeGameGui) end
+            end)
+        end
+
+        local function observeQuestStats(folder)
+            if not folder then return end
+            local function observeValue(value)
+                if not value or not value:IsA("ValueBase") then return end
+                if value.Name ~= "QuestProgress" and value.Name ~= "QuestMaxProgress" then return end
+                self._connections[#self._connections + 1] = value.Changed:Connect(function(newValue)
+                    if self._running and self._enabled then
+                        self:Stage("GameFlow", "QUEST_STAT_CHANGED", {
+                            stat = value.Name,
+                            value = tostring(newValue),
+                        })
+                    end
+                end)
+            end
+            for _, child in ipairs(folder:GetChildren()) do observeValue(child) end
+            self._connections[#self._connections + 1] = folder.ChildAdded:Connect(observeValue)
+        end
+
+        observeQuestStats(player:FindFirstChild("PlayerStats"))
     end
+
+    self._connections[#self._connections + 1] = ProximityPromptService.PromptTriggered:Connect(function(prompt, who)
+        if not self._running or not self._enabled or not prompt then return end
+        if who and player and who ~= player then return end
+        local details = {path = safePath(prompt)}
+        pcall(function()
+            details.action = prompt.ActionText
+            details.object = prompt.ObjectText
+            details.hold = prompt.HoldDuration
+        end)
+        self:Stage("GameFlow", "NPC_PROMPT_TRIGGERED", details)
+    end)
 
     self._connections[#self._connections + 1] = workspace.ChildAdded:Connect(function(child)
         if child.Name == "Dialogues" then
@@ -853,9 +941,9 @@ function RemoteAudit:Init(Modules)
     end)
 
     local stats = self:Scan()
-    self:_write("INFO", "RemoteAudit", self.Build .. " online; passive map ready: "
+    self:_write("INFO", "RemoteAudit", self.Build .. " online; map ready: "
         .. tostring(stats.Events) .. " RemoteEvents, "
-        .. tostring(stats.Functions) .. " RemoteFunctions. Capture is limited to WHITE HUB wrapped calls; global hooks are disabled.")
+        .. tostring(stats.Functions) .. " RemoteFunctions. Dialogue / quest / NPC flow observers enabled; global hooks remain disabled.")
 end
 
 function RemoteAudit:Destroy()
