@@ -911,7 +911,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R5-ADAPTIVE-LAYOUT"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R6-RESPONSIVE-PANELS"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2745,6 +2745,14 @@ function UI:Create()
     consoleHolder.BackgroundColor3 = THEME.BG2
     consoleHolder.BorderSizePixel = 0
     consoleHolder.Parent = ConsolePage
+
+    local function fitConsoleHolder()
+        local available = ConsolePage.AbsoluteSize.Y - 188
+        consoleHolder.Size = UDim2.new(1,-4,0,math.max(220,available))
+    end
+    trackConnection(ConsolePage:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitConsoleHolder))
+    task.defer(fitConsoleHolder)
+
     Instance.new("UICorner", consoleHolder).CornerRadius = UDim.new(0,7)
     local consoleStroke = Instance.new("UIStroke", consoleHolder)
     consoleStroke.Color = THEME.GOLD_EDGE
