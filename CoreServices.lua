@@ -632,6 +632,36 @@ function RemoteAudit:GetRecords(limit)
     return output
 end
 
+
+function RemoteAudit:GetFlowRecords(limit)
+    local output = {}
+    for _, source in ipairs(self._records) do
+        if source.Flow then
+            output[#output + 1] = {
+                Time = source.Time,
+                Kind = source.Kind,
+                Module = source.Module,
+                Method = source.Method,
+                Remote = source.Remote,
+                Args = source.Args,
+                Status = source.Status,
+                Return = source.Return,
+                Error = source.Error,
+                Detail = source.Detail,
+                Flow = source.Flow,
+                Count = source.Count,
+                LastAt = source.LastAt,
+            }
+        end
+    end
+    table.sort(output, function(a, b)
+        return (a.LastAt or 0) < (b.LastAt or 0)
+    end)
+    local maximum = math.max(1, tonumber(limit) or 100)
+    while #output > maximum do table.remove(output, 1) end
+    return output
+end
+
 function RemoteAudit:GetRemoteMapText()
     local entries = {}
     for _, entry in pairs(self._catalog) do
