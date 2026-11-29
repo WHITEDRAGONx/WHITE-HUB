@@ -724,14 +724,14 @@ function RemoteAudit:GetConsoleText()
         "WHITE HUB V5 - WHITE SPY",
         "========================================",
         "Build: " .. tostring(self.Build),
-        "Capture: " .. (self._enabled and "ON — WHITE HUB ROUTES ONLY" or "OFF"),
-        "Scope: calls explicitly routed through RemoteAudit:Fire / RemoteAudit:Invoke, plus route stages.",
-        "Not captured: normal game LocalScripts or manual M1, jump, dash and block traffic.",
-        "Global __namecall / hookfunction hooks are disabled; map entries are discovery only.",
+        "Capture: " .. (self._enabled and "ON — SCOPED GAME FLOW" or "OFF"),
+        "Observed: WHITE HUB remote calls, NPC proximity prompts, quest/dialogue UI changes and matching inbound RemoteEvents.",
+        "Not observed: outgoing calls made only by unrelated game LocalScripts; no global namecall hook is installed.",
+        "M1 / jump / dash / block are excluded from the FLOW list.",
         ("Map: %d RemoteEvents | %d RemoteFunctions | %d total | scanned %d objects"):format(
             stats.Events or 0, stats.Functions or 0, stats.Total or 0, stats.Scanned or 0
         ),
-        ("Captured records: %d | Limit: %d"):format(#self._records, self._maxRecords),
+        ("Stored records: %d | FLOW records: %d | Limit: %d"):format(#self._records, #records, self._maxRecords),
         "",
         "DISCOVERED REMOTES (cached map; use Scan Map to refresh)",
         "----------------------------------------",
@@ -747,7 +747,7 @@ function RemoteAudit:GetConsoleText()
     end
 
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "RECENT CALLS / ROUTE STAGES"
+    lines[#lines + 1] = "GAME FLOW — DIALOGUE / QUEST / NPC"
     lines[#lines + 1] = "----------------------------------------"
     lines[#lines + 1] = "LOCAL_CALL_OK means only that FireServer returned locally; it is not server acceptance."
 
@@ -764,13 +764,16 @@ function RemoteAudit:GetConsoleText()
         if record.Return then lines[#lines + 1] = "    RETURN: " .. tostring(record.Return) end
         if record.Error then lines[#lines + 1] = "    ERROR: " .. tostring(record.Error) end
     end
-    if #records == 0 then lines[#lines + 1] = "No WHITE HUB remote calls or route stages captured in this session." end
+    if #records == 0 then
+        lines[#lines + 1] = "No dialogue / quest / NPC flow events captured yet."
+        lines[#lines + 1] = "Trigger an NPC prompt or run a WHITE HUB dialogue / quest interaction to populate this view."
+    end
     return table.concat(lines, "\n")
 end
 
 function RemoteAudit:GetReport()
     local stats = self:Scan()
-    local records = self:GetRecords(100)
+    local records = self:GetFlowRecords(150)
     local lines = {
         "WHITE HUB V5 - WHITE SPY REPORT",
         "========================================",
@@ -778,10 +781,10 @@ function RemoteAudit:GetReport()
         "Runtime ID: " .. tostring(self._runtimeLog and self._runtimeLog.RuntimeId or "unknown"),
         "PlaceId: " .. tostring(game.PlaceId),
         "JobId: " .. tostring(game.JobId),
-        "Capture: " .. (self._enabled and "ON — WHITE HUB ROUTES ONLY" or "OFF"),
-        "Scope: RemoteAudit:Fire / RemoteAudit:Invoke wrappers and explicit route stages only.",
-        "Not captured: manual M1, jump, dash, block or other game-owned LocalScript traffic.",
-        "Global __namecall / hookfunction hooks are disabled; discovered remotes are not proof of calls.",
+        "Capture: " .. (self._enabled and "ON — SCOPED GAME FLOW" or "OFF"),
+        "Observed: WHITE HUB remote calls, NPC prompts, quest/dialogue UI changes and matching inbound events.",
+        "Not observed: outgoing calls made only by unrelated game LocalScripts; no global namecall hook is installed.",
+        "M1 / jump / dash / block are excluded from the FLOW list.",
         ("Map: %d events | %d functions | %d total | %d objects scanned"):format(
             stats.Events or 0, stats.Functions or 0, stats.Total or 0, stats.Scanned or 0
         ),
