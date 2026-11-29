@@ -72,19 +72,9 @@ local SAFE_SPOT = CFrame.new(978, -42, -49)
 local lastSafeTeleportAt = 0
 local lastStandSummonLogAt = 0
 
--- AutoPrestige Vampire owner follows the NPC from below with a position servo.
--- Unlike a repeated CFrame snap, BodyPosition tracks moving NPCs without flicking.
-local vampireHoverPositionMover = nil
-local vampireHoverCharacter = nil
+-- AutoPrestige Vampire uses the exact CFrame follow path from NPC Farm.
+-- Item Farm stays paused until the full Vampire quest reaches 3/3.
 local VAMPIRE_HOVER_OFFSET = Vector3.new(0, -35, 0)
-
-local function releaseVampireHover()
-    if vampireHoverPositionMover then
-        pcall(function() vampireHoverPositionMover:Destroy() end)
-    end
-    vampireHoverPositionMover = nil
-    vampireHoverCharacter = nil
-end
 
 local questInfo = {
     ["Officer Sam [Lvl. 1+]"] = { enemy = "Thug", autoChoose = true },
@@ -411,7 +401,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R4.1-VAMPIRE-BELOW-NPC-SERVO-PHYSICS-GATE")
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R5-NPC-FARM-PARITY-VAMPIRE-TP")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -645,10 +635,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         _movement:SetNoclip(true)
     end
 
-    -- Vampire AutoPrestige previously placed the owner 35 studs below the NPC.
-    -- That can pull the local character under the map and make the target stream out.
-    -- Keep the owner above the target surface while the Stand does the attacking.
-    local safeYOffset = isAutoPrestigeVampire and 4
+    -- Match NPC Farm: position the owner 35 studs below the active NPC.
+    local safeYOffset = isAutoPrestigeVampire and -35
         or ((targetName == "The Idol") and 35 or -35)
     local lastStatusLogAt=tick()+30
     local killed = false
@@ -754,30 +742,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         end
         missingPartsSince = nil
 
-        if isAutoPrestigeVampire and hasStand then
-            if vampireHoverCharacter ~= character or not vampireHoverPositionMover
-                or not vampireHoverPositionMover.Parent then
-                releaseVampireHover()
-                local mover = Instance.new("BodyPosition")
-                mover.Name = "WhiteHubVampireUnderLock"
-                mover.P = 12000
-                mover.D = 1800
-                mover.MaxForce = Vector3.new(1000000, 1000000, 1000000)
-                mover.Position = enemyHRP.Position + VAMPIRE_HOVER_OFFSET
-                vampireHoverPositionMover = mover
-                vampireHoverCharacter = character
-                mover.Parent = hrp
-                -- One initial placement only; BodyPosition follows the NPC after this.
-                hrp.CFrame = CFrame.lookAt(mover.Position, enemyHRP.Position)
-                pcall(function()
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    hrp.AssemblyAngularVelocity = Vector3.zero
-                end)
-                moduleLog("INFO", "[CombatFarm][AutoPrestige] Owner positioned 35 studs below Vampire; BodyPosition tracking enabled.")
-            end
-            -- Update the servo target continuously; never teleport/snap the owner per frame.
-            vampireHoverPositionMover.Position = enemyHRP.Position + VAMPIRE_HOVER_OFFSET
-        end
+        -- Vampire follows the same NPC Farm CFrame movement branch below.
 
         if focusCam and focusCam.Parent then
             focusCam.Value = enemyHRP
@@ -826,10 +791,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         end
         closeCastWasActive = closeCasting
         if targetKind ~= "Player" then
-            if isAutoPrestigeVampire and vampireHoverPositionMover and vampireHoverPositionMover.Parent then
-                -- The BodyPosition servo follows the Vampire from below; do not CFrame-snap.
-                vampireHoverPositionMover.Position = enemyHRP.Position + VAMPIRE_HOVER_OFFSET
-            elseif closeCasting or playerMeleeFallback then
+            if (closeCasting or playerMeleeFallback) and not isAutoPrestigeVampire then
                 -- Player-centered hitboxes/AOE need the character itself close to an NPC.
                 local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.0
                 hrp.CFrame = CFrame.lookAt(nearCF.Position, enemyHRP.Position)
@@ -841,14 +803,10 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             else
                 hrp.CFrame = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.3 + Vector3.new(0, safeYOffset, 0)
             end
-            -- BodyPosition needs the physics solver to move the owner smoothly.
-            -- Do not zero its velocity every frame while this servo is active.
-            if not (isAutoPrestigeVampire and vampireHoverPositionMover and vampireHoverPositionMover.Parent) then
-                pcall(function()
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    hrp.AssemblyAngularVelocity = Vector3.zero
-                end)
-            end
+            pcall(function()
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end)
         end
 
         -- Optional AutoPrestige-specific step hook, used only by progression
@@ -1004,7 +962,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
     local chainedToNext = false
     local questFinishedNow = false
-    if killed and activeMode == "Quest" then
+    if killed and (activeMode == "Quest" or isAutoPrestigeVampire) then
         local progress, maxProgress = readQuestState()
         questFinishedNow = ((maxProgress or 0) > 0 and (progress or 0) >= (maxProgress or 0))
     end
@@ -1036,9 +994,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 focusStandCamera(isAutoPrestigeVampire and nextHRP or standPart)
             end
 
-            if isAutoPrestigeVampire and vampireHoverPositionMover and vampireHoverPositionMover.Parent then
-                -- Retarget the position servo; the owner remains 35 studs below the next NPC.
-                vampireHoverPositionMover.Position = nextHRP.Position + VAMPIRE_HOVER_OFFSET
+            if isAutoPrestigeVampire then
+                -- Same Xenon/NPC Farm teleport: follow the next spawn from 35 studs below.
+                hrp.CFrame = nextStandCF + nextStandCF.LookVector * -2.5 + VAMPIRE_HOVER_OFFSET
             elseif playerMeleeFallback then
                 local nearCF = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.0
                 hrp.CFrame = CFrame.lookAt(nearCF.Position, nextHRP.Position)
@@ -1050,12 +1008,10 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                 hrp.CFrame = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.3 + Vector3.new(0, safeYOffset, 0)
             end
 
-            if not (isAutoPrestigeVampire and vampireHoverPositionMover and vampireHoverPositionMover.Parent) then
-                pcall(function()
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    hrp.AssemblyAngularVelocity = Vector3.zero
-                end)
-            end
+            pcall(function()
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end)
 
             chainedToNext = true
             moduleLog("INFO", ("[CombatFarm][XenonChain] Handoff %s -> next spawn"):format(tostring(targetName)))
@@ -1088,9 +1044,14 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         end
         if token == runId then
             if targetKind ~= "Player" then
-                _movement:SetNoclip(false)
-                if not killed and hrp and hrp.Parent then
-                    pcall(function() hrp.CFrame = oldPos end)
+                if isAutoPrestigeVampire and isTokenActive(token, "AutoPrestige") then
+                    -- Do not flick back to the pre-combat position between Vampire retries.
+                    _movement:SetNoclip(true)
+                else
+                    _movement:SetNoclip(false)
+                    if not killed and hrp and hrp.Parent then
+                        pcall(function() hrp.CFrame = oldPos end)
+                    end
                 end
             end
         end
@@ -2210,7 +2171,8 @@ function CombatFarm:DefeatTarget(targetName,onStep)
 
     local ok,result=false,false
     if targetAvailable and isTokenActive(token) then
-        ok,result=pcall(killTarget,targetName,token,onStep)
+        -- Pass the exact spawn selected above; do not run a second nearest-target scan.
+        ok,result=pcall(killTarget,targetName,token,onStep,targetAvailable)
     end
     if token==runId then
         local keepVampireStandCamera = false
@@ -2250,17 +2212,20 @@ function CombatFarm:DefeatTarget(targetName,onStep)
         if targetName == "Vampire" and _config:Get("AutoPrestige") == true
             and env.AutoPrestigeEnabled == true then
             if keepVampireStandCamera then
-                -- Keep the servo alive across target locks; it will be retargeted to
-                -- the next Vampire's root when the next XenonLock starts.
-                moduleLog("INFO", "[CombatFarm][AutoPrestige] Vampire quest incomplete; preserving 35-stud under-NPC position servo.")
+                -- Keep the proven NPC Farm movement and Item Farm lock for the whole quest.
+                _movement:SetNoclip(true)
+                moduleLog("INFO", "[CombatFarm][AutoPrestige] NPC Farm parity: CFrame follow 35 studs below target; no safe-spot reset.")
             else
-                releaseVampireHover()
+                _movement:SetNoclip(false)
                 goToSafeSpot("Vampire quest complete; returning to safe spot", false, true)
+                resumeItemFarmAfterCombat()
             end
-        elseif ok and result==true then
-            goToSafeSpot("Auto Prestige target defeated")
+        else
+            if ok and result==true then
+                goToSafeSpot("Auto Prestige target defeated")
+            end
+            resumeItemFarmAfterCombat()
         end
-        resumeItemFarmAfterCombat()
     end
 
     if not ok then
@@ -2281,10 +2246,6 @@ function CombatFarm:Stop()
     activeMode = nil
     sessionQuestName = nil
     questCompleted = false
-    if vampireHoverPositionMover then
-        releaseVampireHover()
-        goToSafeSpot("Auto Prestige stopped; releasing Vampire under-NPC hold", false, true)
-    end
     _movement:SetNoclip(false)
     _movement:ClearFocus()
     _movement:FixCamera()
