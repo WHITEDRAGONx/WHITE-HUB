@@ -240,7 +240,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RemoteAudit = {}
-RemoteAudit.Build = "WHITE-SPY-20261129-R1-CONSOLE-TABS"
+RemoteAudit.Build = "WHITE-SPY-20261129-R2-SCOPE-CLARITY"
 RemoteAudit._records = {}
 RemoteAudit._coalesced = {}
 RemoteAudit._catalog = {}
@@ -617,7 +617,10 @@ function RemoteAudit:GetConsoleText()
         "WHITE HUB V5 - WHITE SPY",
         "========================================",
         "Build: " .. tostring(self.Build),
-        "Capture: " .. (self._enabled and "ON" or "OFF"),
+        "Capture: " .. (self._enabled and "ON — WHITE HUB ROUTES ONLY" or "OFF"),
+        "Scope: calls explicitly routed through RemoteAudit:Fire / RemoteAudit:Invoke, plus route stages.",
+        "Not captured: normal game LocalScripts or manual M1, jump, dash and block traffic.",
+        "Global __namecall / hookfunction hooks are disabled; map entries are discovery only.",
         ("Map: %d RemoteEvents | %d RemoteFunctions | %d total | scanned %d objects"):format(
             stats.Events or 0, stats.Functions or 0, stats.Total or 0, stats.Scanned or 0
         ),
@@ -668,7 +671,10 @@ function RemoteAudit:GetReport()
         "Runtime ID: " .. tostring(self._runtimeLog and self._runtimeLog.RuntimeId or "unknown"),
         "PlaceId: " .. tostring(game.PlaceId),
         "JobId: " .. tostring(game.JobId),
-        "Capture: " .. (self._enabled and "ON" or "OFF"),
+        "Capture: " .. (self._enabled and "ON — WHITE HUB ROUTES ONLY" or "OFF"),
+        "Scope: RemoteAudit:Fire / RemoteAudit:Invoke wrappers and explicit route stages only.",
+        "Not captured: manual M1, jump, dash, block or other game-owned LocalScript traffic.",
+        "Global __namecall / hookfunction hooks are disabled; discovered remotes are not proof of calls.",
         ("Map: %d events | %d functions | %d total | %d objects scanned"):format(
             stats.Events or 0, stats.Functions or 0, stats.Total or 0, stats.Scanned or 0
         ),
@@ -742,7 +748,7 @@ function RemoteAudit:Init(Modules)
     local stats = self:Scan()
     self:_write("INFO", "RemoteAudit", self.Build .. " online; passive map ready: "
         .. tostring(stats.Events) .. " RemoteEvents, "
-        .. tostring(stats.Functions) .. " RemoteFunctions. Global hooks are disabled.")
+        .. tostring(stats.Functions) .. " RemoteFunctions. Capture is limited to WHITE HUB wrapped calls; global hooks are disabled.")
 end
 
 function RemoteAudit:Destroy()
