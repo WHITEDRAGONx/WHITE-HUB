@@ -1979,7 +1979,7 @@ function UI:Create()
     if _standV2UI then _standV2UI:BuildResume(FarmPage,UI,_config,_standFarm,MakeToggle,trackConnection,THEME) end
     local cancelRestockHop = Instance.new("TextButton", FarmPage)
     cancelRestockHop.Size = UDim2.new(1, -4, 0, 32)
-    cancelRestockHop.Text = "CANCEL RESTOCK TRANSFER / STOP"
+    cancelRestockHop.Text = "STOP STAND FARM"
     cancelRestockHop.Font = Enum.Font.GothamBold
     cancelRestockHop.TextSize = 11
     styleActionButton(cancelRestockHop, false)
@@ -2682,7 +2682,7 @@ function UI:Create()
     resetBtn.Position = UDim2.new(0,0,0,50)
     resetBtn.BackgroundColor3 = THEME.GOLD_DARK
     resetBtn.BorderSizePixel = 0
-    resetBtn.Text = "RESET WEBHOOK FLAGS"
+    resetBtn.Text = "RESET NOTIFICATION FLAGS"
     resetBtn.TextColor3 = THEME.WHITE
     resetBtn.TextScaled = false
     resetBtn.TextSize = 12
@@ -2798,10 +2798,9 @@ function UI:Create()
         return btn
     end
 
-    local copyLogBtn   = makeConsoleButton("Copy All",   0.00, 0.28, true)
-    local copyWarnBtn  = makeConsoleButton("Copy WARN",  0.28, 0.26, false)
-    local copyErrorBtn = makeConsoleButton("Copy ERROR", 0.54, 0.27, false)
-    local clearLogBtn  = makeConsoleButton("Clear",      0.81, 0.19, false)
+    local copyLogBtn   = makeConsoleButton("Copy All",    0.00, 0.40, true)
+    local copyIssueBtn = makeConsoleButton("Copy Issues", 0.40, 0.40, false)
+    local clearLogBtn  = makeConsoleButton("Clear",       0.80, 0.20, false)
 
     -- Controls stay separate from the existing four buttons for mobile readability.
     local consoleTools = Instance.new("Frame")
@@ -2832,11 +2831,6 @@ function UI:Create()
     local scanSpyBtn = makeConsoleTool("Scan Map", 0.75, 0.25)
     local followConsole = not _config or _config:Get("ConsoleFollow") ~= false
     followLogBtn.Text = followConsole and "Follow: ON" or "Follow: OFF"
-
-    local warnStroke = copyWarnBtn:FindFirstChildOfClass("UIStroke")
-    if warnStroke then warnStroke.Color = THEME.GOLD end
-    local errorStroke = copyErrorBtn:FindFirstChildOfClass("UIStroke")
-    if errorStroke then errorStroke.Color = THEME.RED or Color3.fromRGB(190,72,72) end
 
     local activeConsoleTab = "ALL"
     local consoleTabButtons = {}
@@ -3012,6 +3006,12 @@ function UI:Create()
         return table.concat(lines, "\n")
     end
 
+    local function buildIssueRuntimeLog()
+        local warnReport = buildFilteredRuntimeLog("WARN")
+        local errorReport = buildFilteredRuntimeLog("ERROR")
+        return warnReport .. "\n\n" .. errorReport
+    end
+
     -- Export only Auto Sell performance and Inventory events. Unlike the scrolling
     -- label, this report can be pasted and searched even as new entries arrive.
     local function buildSaleRuntimeLog()
@@ -3091,12 +3091,8 @@ function UI:Create()
         copyConsoleReport(copyLogBtn, "Copy All", report, "Full runtime log copied to clipboard.")
     end)
 
-    copyWarnBtn.MouseButton1Click:Connect(function()
-        copyConsoleReport(copyWarnBtn, "Copy WARN", buildFilteredRuntimeLog("WARN"), "WARN-only runtime report copied to clipboard.")
-    end)
-
-    copyErrorBtn.MouseButton1Click:Connect(function()
-        copyConsoleReport(copyErrorBtn, "Copy ERROR", buildFilteredRuntimeLog("ERROR"), "ERROR-only runtime report copied to clipboard.")
+    copyIssueBtn.MouseButton1Click:Connect(function()
+        copyConsoleReport(copyIssueBtn, "Copy Issues", buildIssueRuntimeLog(), "Combined WARN and ERROR report copied to clipboard.")
     end)
 
     copySaleBtn.MouseButton1Click:Connect(function()
