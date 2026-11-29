@@ -16,7 +16,7 @@ local function auditStage(stage,details)
     end
 end
 support:Register(function(ctx)
-    moduleLog("INFO","Build AP-AFK-20261129-R10.22-PRESTIGE-ENDDIALOGUE-HOP; direct Prestige EndDialogue and confirmed server-hop resume")
+    moduleLog("INFO","Build AP-AFK-20261129-R10.23-PRESTIGE-MASTER-PROMPT; open Prestige Master and confirm server Prestige increase")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -136,38 +136,40 @@ end
 local function endDialogue(NPC, Dialogue, Option)
     if NPC=="Merchant" then return ctx:Sell() end
 
-    -- Prestige is not a ProximityPrompt/ReplicatedStorage.Dialogue interaction.
-    -- The original AutoPrestige sends this exact EndDialogue payload directly.
+    -- Prestige uses the real Prestige Master dialogue definition. RemoteSpy
+    -- confirmed: Character.RemoteEvent:FireServer("PromptTriggered",
+    -- ReplicatedStorage.Dialogue["Prestige Master"]). Let the shared Dialogue
+    -- driver open and finish that dialogue, confirming the server Prestige value.
     if NPC=="Prestige" then
-        local character=LocalPlayer.Character
-        local remoteEvent=character and character:FindFirstChild("RemoteEvent")
-        if not remoteEvent then
-            moduleLog("WARN","[AutoPrestige] Prestige EndDialogue waiting: Character.RemoteEvent is unavailable")
-            return false,"Prestige RemoteEvent missing"
+        local stats=LocalPlayer:FindFirstChild("PlayerStats")
+        local prestigeValue=stats and stats:FindFirstChild("Prestige")
+        if not prestigeValue then
+            moduleLog("WARN","[AutoPrestige] Prestige Master waiting: PlayerStats.Prestige is unavailable")
+            return false,"Prestige stat missing"
         end
 
-        local payload={NPC=NPC,Dialogue=Dialogue,Option=Option}
-        local ok,reason=pcall(function()
-            local audit=modules.RemoteAudit
-            if audit and type(audit.Fire)=="function" then
-                audit:Fire("AutoPrestige",remoteEvent,"EndDialogue",payload)
-            else
-                remoteEvent:FireServer("EndDialogue",payload)
-            end
+        local beforePrestige=tonumber(prestigeValue.Value) or 0
+        local ok,result=pcall(function()
+            return ctx:Dialogue("Prestige Master",{"Option1"},function()
+                return (tonumber(prestigeValue.Value) or 0)>beforePrestige
+            end,"Prestige Master",true)
         end)
         if not ok then
-            auditStage("PRESTIGE_DIALOGUE_FAILED",{error=tostring(reason),prestige=LocalPlayer.PlayerStats.Prestige.Value})
-            moduleLog("WARN","[AutoPrestige] Prestige EndDialogue request failed: "..tostring(reason))
-            return false,tostring(reason)
+            auditStage("PRESTIGE_DIALOGUE_UNCONFIRMED",{npc="Prestige Master",before=beforePrestige,error=tostring(result)})
+            moduleLog("WARN","[AutoPrestige] Prestige Master dialogue did not confirm; retrying: "..tostring(result))
+            return false,tostring(result)
         end
 
-        auditStage("PRESTIGE_DIALOGUE_SENT",{
-            dialogue=tostring(Dialogue),
-            option=tostring(Option),
-            prestige=tonumber(LocalPlayer.PlayerStats.Prestige.Value) or 0
-        })
-        moduleLog("INFO","[AutoPrestige] Prestige EndDialogue sent through Character.RemoteEvent; waiting for server prestige confirmation")
-        return true,"EndDialogue sent"
+        if result==true then
+            local afterPrestige=tonumber(prestigeValue.Value) or beforePrestige
+            auditStage("PRESTIGE_CONFIRMED",{npc="Prestige Master",from=beforePrestige,to=afterPrestige})
+            moduleLog("INFO","[AutoPrestige] Prestige Master confirmed server Prestige increase: "
+                ..tostring(beforePrestige).." -> "..tostring(afterPrestige))
+            return true
+        end
+
+        auditStage("PRESTIGE_DIALOGUE_UNCONFIRMED",{npc="Prestige Master",before=beforePrestige,reason=tostring(result)})
+        return false,tostring(result or "Prestige Master did not confirm")
     end
 
     local before=ctx:QuestFingerprint()
