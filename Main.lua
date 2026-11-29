@@ -66,9 +66,11 @@ local function classifyRuntimeEntry(level, moduleName, message)
         tags[#tags + 1] = "SALES"
     end
 
+    local spyCaptureMessage = messageText:find("[white spy] call", 1, true)
+        or messageText:find("[white spy] stage", 1, true)
     if moduleText == "remoteaudit"
         or messageText:find("[remoteaudit]", 1, true)
-        or messageText:find("[white spy]", 1, true) then
+        or spyCaptureMessage then
         tags[#tags + 1] = "WHITE SPY"
     end
 
@@ -646,7 +648,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R10-RESIZABLE-UI-WHITE-SPY-SCOPE")
+LOG("BOOT", "Main loader build MAIN-20261129-R11-WHITE-SPY-COUNTS-UI-RESIZE")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
