@@ -719,7 +719,7 @@ function RemoteAudit:GetConsoleText()
     end
     table.sort(mapEntries, function(a, b) return a.Path < b.Path end)
 
-    local records = self:GetRecords(35)
+    local records = self:GetFlowRecords(50)
     local lines = {
         "WHITE HUB V5 - WHITE SPY",
         "========================================",
