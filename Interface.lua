@@ -41,47 +41,139 @@ function Compact:ScaleFor(object)
 end
 local function list(parent,track,padding)
  local layout=Instance.new('UIListLayout',parent)
- layout.SortOrder=Enum.SortOrder.LayoutOrder; layout.Padding=UDim.new(0,padding or 3)
- local function fit() parent.Size=UDim2.new(1,-4,0,layout.AbsoluteContentSize.Y / Compact:ScaleFor(parent)+4) end
- track(layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(fit)); fit()
+ layout.FillDirection=Enum.FillDirection.Vertical
+ layout.HorizontalAlignment=Enum.HorizontalAlignment.Left
+ layout.SortOrder=Enum.SortOrder.LayoutOrder
+ layout.Padding=UDim.new(0,padding or 4)
+ local function fit()
+  local scale=Compact:ScaleFor(parent)
+  parent.Size=UDim2.new(1,0,0,layout.AbsoluteContentSize.Y/scale+8)
+ end
+ track(layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(fit))
+ fit()
  return layout
 end
+
+local function fitRow(node,height)
+ node.Position=UDim2.new(0,4,0,0)
+ node.Size=UDim2.new(1,-8,0,height or node.Size.Y.Offset)
+end
+
+local function alignToggle(row)
+ fitRow(row,34)
+ local label=row:FindFirstChildWhichIsA('TextLabel')
+ if label then
+  label.Position=UDim2.new(0,10,0,0)
+  label.Size=UDim2.new(1,-72,1,0)
+  label.TextXAlignment=Enum.TextXAlignment.Left
+  label.TextTruncate=Enum.TextTruncate.AtEnd
+ end
+ local switch=nil
+ for _,child in ipairs(row:GetChildren()) do
+  if child:IsA('TextButton') then switch=child; break end
+ end
+ if switch then
+  switch.AnchorPoint=Vector2.new(1,0.5)
+  switch.Position=UDim2.new(1,-10,0.5,0)
+  switch.Size=UDim2.fromOffset(44,22)
+ end
+end
+
+local function alignDropdown(row)
+ fitRow(row,36)
+ local label=row:FindFirstChildWhichIsA('TextLabel')
+ local button=row:FindFirstChildWhichIsA('TextButton')
+ if label and button then
+  label.Position=UDim2.new(0,10,0,0)
+  label.Size=UDim2.new(0.42,-10,1,0)
+  label.TextXAlignment=Enum.TextXAlignment.Left
+  label.TextTruncate=Enum.TextTruncate.AtEnd
+  button.AnchorPoint=Vector2.new(0,0)
+  button.Position=UDim2.new(0.42,0,0,4)
+  button.Size=UDim2.new(0.58,-10,1,-8)
+  button.TextTruncate=Enum.TextTruncate.AtEnd
+ end
+end
+
 function Compact:Arrange(page,track,theme)
  if page:GetAttribute('CompactGrouped') then return end
  page:SetAttribute('CompactGrouped',true)
+
  local nodes={}
- for _,child in ipairs(page:GetChildren()) do if child:IsA('GuiObject') then nodes[#nodes+1]=child end end
+ for _,child in ipairs(page:GetChildren()) do
+  if child:IsA('GuiObject') then nodes[#nodes+1]=child end
+ end
  table.sort(nodes,function(a,b) return a.LayoutOrder<b.LayoutOrder end)
+
  local card,groups=nil,nil
  local function createCard(header)
-  local root=Instance.new('Frame',page); root.Name='ControlCard'
-  root.BackgroundColor3=theme.PANEL; root.BorderSizePixel=0
-  Instance.new('UICorner',root).CornerRadius=UDim.new(0,7)
-  local stroke=Instance.new('UIStroke',root); stroke.Color=theme.GOLD_EDGE; stroke.Transparency=0.78
-  list(root,track,3)
-  if header then header.Parent=root; header.LayoutOrder=0; header.BackgroundTransparency=1 end
+  local order=header and header.LayoutOrder or 1
+  local root=Instance.new('Frame')
+  root.Name='ControlCard'
+  root.Size=UDim2.new(1,0,0,10)
+  root.BackgroundColor3=theme.PANEL
+  root.BorderSizePixel=0
+  root.ClipsDescendants=false
+  root.Parent=page
+  root.LayoutOrder=order
+  Instance.new('UICorner',root).CornerRadius=UDim.new(0,8)
+  local stroke=Instance.new('UIStroke',root)
+  stroke.Color=theme.GOLD_EDGE
+  stroke.Transparency=0.72
+  stroke.Thickness=1
+  list(root,track,5)
+  if header then
+   header.Parent=root
+   header.LayoutOrder=0
+   header.Position=UDim2.new(0,4,0,0)
+   header.Size=UDim2.new(1,-8,0,24)
+   header.BackgroundTransparency=1
+   local title=header:FindFirstChildWhichIsA('TextLabel')
+   if title then title.Position=UDim2.new(0,14,0,0); title.Size=UDim2.new(1,-20,1,0) end
+  end
   return root,{}
  end
+
  for _,node in ipairs(nodes) do
-  if node.Name=='Section' then card,groups=createCard(node)
+  if node.Name=='Section' then
+   card,groups=createCard(node)
   else
    if not card then card,groups=createCard() end
+
    local kind,order
    if node.Name=='ToggleRow' then kind,order='Switches',10
    elseif node.Name=='DropdownRow' or node:IsA('TextBox') then kind,order='Fields',20
    elseif node:IsA('TextButton') then kind,order='Actions',30
    else kind,order='Status',40 end
+
    local group=groups[kind]
    if not group then
-    group=Instance.new('Frame',card); group.Name=kind; group.LayoutOrder=order
-    group.BackgroundTransparency=1; list(group,track,3); groups[kind]=group
+    group=Instance.new('Frame')
+    group.Name=kind
+    group.LayoutOrder=order
+    group.Size=UDim2.new(1,0,0,8)
+    group.BackgroundTransparency=1
+    group.Parent=card
+    list(group,track,4)
+    groups[kind]=group
    end
+
    node.Parent=group
-   if node:IsA('TextButton') then
-    node.Text=self:Caption(node.Text); node.TextScaled=false; node.TextSize=10
-    node.TextTruncate=Enum.TextTruncate.AtEnd; node.Size=UDim2.new(1,-4,0,27)
+   if node.Name=='ToggleRow' then
+    alignToggle(node)
+   elseif node.Name=='DropdownRow' then
+    alignDropdown(node)
+   elseif node:IsA('TextButton') then
+    fitRow(node,32)
+    node.Text=self:Caption(node.Text)
+    node.TextScaled=false
+    node.TextSize=11
+    node.TextTruncate=Enum.TextTruncate.AtEnd
    elseif node:IsA('TextBox') then
-    node.TextSize=11; node.Size=UDim2.new(1,-4,0,28)
+    fitRow(node,32)
+    node.TextSize=12
+   elseif node:IsA('GuiObject') then
+    fitRow(node,math.max(24,node.Size.Y.Offset))
    end
   end
  end
@@ -759,8 +851,7 @@ function Settings:Build(page,owner,makeToggle,theme)
     statusLabel=owner:AddLabel(page,"")
     statusLabel.Size=UDim2.new(1,-4,0,86); statusLabel.TextWrapped=true; statusLabel.TextSize=10
     statusLabel.TextColor3=theme.MUTED
-    local note=owner:AddLabel(page,"Graphics: includes one native YBA Low GFX request.\nNative changes may need a rejoin to undo.\nEnable Black screen manually each load.")
-    note.Size=UDim2.new(1,-4,0,52); note.TextWrapped=true; note.TextSize=10
+    
     ui=owner; refresh()
 end
 function Settings:Init(modules)
@@ -1010,16 +1101,6 @@ local function CreateCreditsPopup()
     t1.TextSize = 15
     t1.Font = Enum.Font.GothamBold
     t1.TextXAlignment = Enum.TextXAlignment.Left
-
-    local t2 = Instance.new("TextLabel", frame)
-    t2.Size = UDim2.new(1, -24, 0, 17)
-    t2.Position = UDim2.new(0, 17, 0, 30)
-    t2.BackgroundTransparency = 1
-    t2.Text = "SILVER • " .. UI_BUILD
-    t2.TextColor3 = THEME.GOLD_BRIGHT
-    t2.TextSize = 9
-    t2.Font = Enum.Font.GothamMedium
-    t2.TextXAlignment = Enum.TextXAlignment.Left
 
     TweenService:Create(frame, TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
         Position = UDim2.new(0, 10, 1, -170)
@@ -1840,7 +1921,7 @@ function UI:Create()
     storyAnalyzerButton.Size = UDim2.new(1, -4, 0, 34)
     storyAnalyzerButton.Font = Enum.Font.GothamBold
     storyAnalyzerButton.TextSize = 12
-    storyAnalyzerButton.Text = "RECORD STORY / NPC / DIALOGUE (30s)"
+    storyAnalyzerButton.Text = "SCAN STORY (30s)"
     storyAnalyzerButton.Parent = FarmPage
     styleActionButton(storyAnalyzerButton, false)
     trackConnection(storyAnalyzerButton.MouseButton1Click:Connect(function()
@@ -1865,7 +1946,7 @@ function UI:Create()
             end
             storyAnalyzerBusy = false
             if storyAnalyzerButton.Parent then
-                storyAnalyzerButton.Text = "RECORD STORY / NPC / DIALOGUE (30s)"
+                storyAnalyzerButton.Text = "SCAN STORY (30s)"
             end
         end)
     end))
@@ -1875,7 +1956,7 @@ function UI:Create()
     do
     local FarmPage = StandPage
     -- WHITE STAND FARM target list (DEV BETA): no inventory/merchant core changes.
-    MakeSection(FarmPage, "STAND FARM - EXPERIMENTAL")
+    MakeSection(FarmPage, "STAND FARM")
 
     local sourceDropdown = MakeStyledDropdown(FarmPage, "Stand consumable",
         {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}, function(selected)
@@ -2224,7 +2305,7 @@ function UI:Create()
 
     -- One-shot player targeting: dropdown only lists current server players.
     -- CombatFarm moves only StandMorph; the local HumanoidRootPart stays put.
-    MakeSection(QuestPage, "PLAYER TARGET - STAND ONLY")
+    MakeSection(QuestPage, "PLAYER TARGET")
     local selectedPlayerTarget=nil
     local playerTargetDropdownRefresh=nil
     local playerTargetDropdown=nil
@@ -2417,7 +2498,7 @@ function UI:Create()
     end)
     -- Read-only reward wishlist based on 39 captured dialogue states from Jack.
     -- User can choose target; no purchase/candy action until server behavior is proven.
-    MakeSection(EventsPage, "HALLOWEEN REWARDS - BETA")
+    MakeSection(EventsPage, "HALLOWEEN REWARDS")
     local rewards={
         ["2026 Halloween Event Items"]={
             {"Boxing Blobs (Boxing Gloves Skin)",60},
@@ -2474,7 +2555,7 @@ function UI:Create()
     if table.find(choices,savedReward) then rewardBtn.Text=savedReward end
     -- Jack automatic exchange uses safe checkpoints in normal Farm, Event Farm or idle.
     -- Saved reward is not permission to spend. Buy permission is per-runtime.
-    MakeSection(EventsPage, "JACK EXCHANGE - OPT IN BETA")
+    MakeSection(EventsPage, "JACK EXCHANGE")
     MakeToggle(EventsPage,"Invisible Jack Dialogue (BETA)",
         _config and _config:Get("HalloweenFastDialogue")==true,function(v)
             if _config then _config:Set("HalloweenFastDialogue",v==true) end
@@ -3102,7 +3183,7 @@ function UI:Create()
     creditLabel.Size             = UDim2.new(1,-4,0,44)
     creditLabel.BackgroundColor3 = THEME.PANEL
     creditLabel.BorderSizePixel  = 0
-    creditLabel.Text             = "WHITE HUB V5  •  " .. UI_BUILD .. "  •  WHITE DRAGON"
+    creditLabel.Text             = "WHITE HUB V5  •  WHITE DRAGON"
     creditLabel.TextColor3       = THEME.WHITE
     creditLabel.TextScaled       = false
     creditLabel.TextSize         = 12
