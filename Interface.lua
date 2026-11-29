@@ -2603,15 +2603,32 @@ function UI:Create()
     consoleStatus.BackgroundColor3 = THEME.PANEL
     consoleStatus.BorderSizePixel = 0
     consoleStatus.TextColor3 = THEME.MUTED
-    consoleStatus.TextSize = 12
+    consoleStatus.TextSize = 9
     consoleStatus.Font = Enum.Font.Gotham
     consoleStatus.TextXAlignment = Enum.TextXAlignment.Left
+    consoleStatus.TextTruncate = Enum.TextTruncate.AtEnd
     consoleStatus.Text = " Runtime log unavailable"
     consoleStatus.Parent = ConsolePage
     Instance.new("UICorner", consoleStatus).CornerRadius = UDim.new(0,6)
 
+    local consoleTabScroll = Instance.new("ScrollingFrame")
+    consoleTabScroll.Name = "ConsoleCategoryTabs"
+    consoleTabScroll.Size = UDim2.new(1,-4,0,34)
+    consoleTabScroll.BackgroundTransparency = 1
+    consoleTabScroll.BorderSizePixel = 0
+    consoleTabScroll.ScrollBarThickness = 2
+    consoleTabScroll.ScrollBarImageColor3 = THEME.GOLD
+    consoleTabScroll.ScrollingDirection = Enum.ScrollingDirection.X
+    consoleTabScroll.CanvasSize = UDim2.new(0,0,0,0)
+    consoleTabScroll.Parent = ConsolePage
+    local consoleTabLayout = Instance.new("UIListLayout", consoleTabScroll)
+    consoleTabLayout.FillDirection = Enum.FillDirection.Horizontal
+    consoleTabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+    consoleTabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    consoleTabLayout.Padding = UDim.new(0,4)
+
     local consoleHolder = Instance.new("Frame")
-    consoleHolder.Size = UDim2.new(1,-4,0,150)
+    consoleHolder.Size = UDim2.new(1,-4,0,210)
     consoleHolder.BackgroundColor3 = THEME.BG2
     consoleHolder.BorderSizePixel = 0
     consoleHolder.Parent = ConsolePage
@@ -2692,9 +2709,10 @@ function UI:Create()
         return btn
     end
 
-    local followLogBtn = makeConsoleTool("Follow: ON", 0.00, 0.34)
-    local copySaleBtn = makeConsoleTool("Copy SALE", 0.34, 0.33)
-    local copyAuditBtn = makeConsoleTool("Copy AUDIT", 0.67, 0.33)
+    local followLogBtn = makeConsoleTool("Follow: ON", 0.00, 0.25)
+    local copySaleBtn = makeConsoleTool("Copy SALES", 0.25, 0.25)
+    local copyAuditBtn = makeConsoleTool("Copy SPY", 0.50, 0.25)
+    local scanSpyBtn = makeConsoleTool("Scan Map", 0.75, 0.25)
     local followConsole = not _config or _config:Get("ConsoleFollow") ~= false
     followLogBtn.Text = followConsole and "Follow: ON" or "Follow: OFF"
 
@@ -2702,6 +2720,9 @@ function UI:Create()
     if warnStroke then warnStroke.Color = THEME.GOLD end
     local errorStroke = copyErrorBtn:FindFirstChildOfClass("UIStroke")
     if errorStroke then errorStroke.Color = THEME.RED or Color3.fromRGB(190,72,72) end
+
+    local activeConsoleTab = "ALL"
+    local consoleTabButtons = {}
 
     local function refreshConsole()
         if not _runtimeLog then
@@ -2712,12 +2733,27 @@ function UI:Create()
 
         local stats = _runtimeLog:GetStats()
         local lastIssue = _runtimeLog:GetLastError()
-        consoleStatus.Text = (" INFO %d   WARN %d   ERROR %d"):format(stats.INFO, stats.WARN, stats.ERROR)
+        consoleStatus.Text = (" %s | ALL %d  WARN %d  ERR %d  AP %d  SALES %d  SPY %d"):format(
+            activeConsoleTab, stats.Total, stats.WARN, stats.ERROR,
+            stats["AUTO PRESTIGE"] or 0, stats.SALES or 0, stats["WHITE SPY"] or 0
+        )
         if lastIssue then
-            consoleStatus.Text = consoleStatus.Text .. "   | Last: " .. tostring(lastIssue.Module)
+            consoleStatus.Text = consoleStatus.Text .. " | Last: " .. tostring(lastIssue.Module)
         end
 
-        local text = _runtimeLog:GetText()
+        local text
+        if activeConsoleTab == "WHITE SPY" then
+            if _remoteAudit and type(_remoteAudit.GetConsoleText) == "function" then
+                local spyOk, spyText = pcall(function() return _remoteAudit:GetConsoleText() end)
+                text = spyOk and tostring(spyText) or ("WHITE SPY view failed: " .. tostring(spyText))
+            else
+                text = "WHITE SPY is unavailable. RemoteAudit was not initialized."
+            end
+        else
+            local filter = activeConsoleTab == "ALL" and nil or activeConsoleTab
+            local textOk, filteredText = pcall(function() return _runtimeLog:GetText(filter) end)
+            text = textOk and tostring(filteredText) or ("Console render failed: " .. tostring(filteredText))
+        end
         logLabel.Text = text
 
         task.defer(function()
@@ -2736,6 +2772,54 @@ function UI:Create()
             logScroll.CanvasPosition = Vector2.new(0, followConsole and maxY or math.clamp(retainedY, 0, maxY))
         end)
     end
+
+    local consoleTabDefinitions = {
+        {id="ALL", label="ALL", width=58},
+        {id="WARN", label="WARN", width=66},
+        {id="ERROR", label="ERROR", width=66},
+        {id="AUTO PRESTIGE", label="AUTO PRESTIGE", width=108},
+        {id="SALES", label="SALES", width=70},
+        {id="WHITE SPY", label="WHITE SPY", width=90},
+    }
+
+    local function updateConsoleTabStyles()
+        for tabId, button in pairs(consoleTabButtons) do
+            local selectedTab = tabId == activeConsoleTab
+            button.BackgroundColor3 = selectedTab and THEME.GOLD_DARK or THEME.PANEL3
+            button.TextColor3 = selectedTab and THEME.WHITE or THEME.MUTED
+        end
+    end
+
+    for index, definition in ipairs(consoleTabDefinitions) do
+        local tabId = definition.id
+        local tabButton = Instance.new("TextButton")
+        tabButton.Name = "Tab_" .. tabId:gsub("%s+", "")
+        tabButton.LayoutOrder = index
+        tabButton.Size = UDim2.new(0,definition.width,1,-2)
+        tabButton.BackgroundColor3 = THEME.PANEL3
+        tabButton.BorderSizePixel = 0
+        tabButton.Text = definition.label
+        tabButton.TextColor3 = THEME.MUTED
+        tabButton.TextSize = 9
+        tabButton.Font = Enum.Font.GothamBold
+        tabButton.AutoButtonColor = false
+        tabButton.Parent = consoleTabScroll
+        Instance.new("UICorner", tabButton).CornerRadius = UDim.new(0,7)
+        styleActionButton(tabButton, false)
+        consoleTabButtons[tabId] = tabButton
+        trackConnection(tabButton.MouseButton1Click:Connect(function()
+            activeConsoleTab = tabId
+            updateConsoleTabStyles()
+            refreshConsole()
+        end))
+    end
+
+    local function updateConsoleTabCanvas()
+        consoleTabScroll.CanvasSize = UDim2.new(0,consoleTabLayout.AbsoluteContentSize.X + 4,0,0)
+    end
+    trackConnection(consoleTabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateConsoleTabCanvas))
+    task.defer(updateConsoleTabCanvas)
+    updateConsoleTabStyles()
 
     local function executorName()
         local exec = "Unknown"
@@ -2895,8 +2979,25 @@ function UI:Create()
 
     copyAuditBtn.MouseButton1Click:Connect(function()
         local report = _remoteAudit and _remoteAudit:GetReport()
-            or "WHITE HUB V5 - RemoteAudit unavailable"
-        copyConsoleReport(copyAuditBtn, "Copy AUDIT", report, "Remote map and stage audit copied to clipboard.")
+            or "WHITE HUB V5 - WHITE SPY unavailable"
+        copyConsoleReport(copyAuditBtn, "Copy SPY", report, "WHITE SPY remote map and call report copied to clipboard.")
+    end)
+
+    scanSpyBtn.MouseButton1Click:Connect(function()
+        if not _remoteAudit then
+            runtimeLog("WARN", "[WHITE SPY] RemoteAudit is unavailable.")
+            refreshConsole()
+            return
+        end
+        local ok, stats = pcall(function() return _remoteAudit:Scan() end)
+        if ok and type(stats) == "table" then
+            runtimeLog("INFO", ("[WHITE SPY] Map refreshed: %d RemoteEvents, %d RemoteFunctions."):format(
+                stats.Events or 0, stats.Functions or 0
+            ))
+        else
+            runtimeLog("ERROR", "[WHITE SPY] Map scan failed: " .. tostring(stats))
+        end
+        refreshConsole()
     end)
 
     followLogBtn.MouseButton1Click:Connect(function()
@@ -2919,6 +3020,20 @@ function UI:Create()
             task.delay(0.15, function()
                 consoleRefreshPending = false
                 if logLabel and logLabel.Parent then
+                    refreshConsole()
+                end
+            end)
+        end))
+    end
+
+    if _remoteAudit and type(_remoteAudit.Subscribe) == "function" then
+        local spyRefreshPending = false
+        trackConnection(_remoteAudit:Subscribe(function()
+            if activeConsoleTab ~= "WHITE SPY" or spyRefreshPending then return end
+            spyRefreshPending = true
+            task.delay(0.25, function()
+                spyRefreshPending = false
+                if logLabel and logLabel.Parent and activeConsoleTab == "WHITE SPY" then
                     refreshConsole()
                 end
             end)
