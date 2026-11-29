@@ -593,6 +593,20 @@ local function autoStoryStep()
 
         if hasHamonSpec then
             local progress,maxProgress=questProgressState()
+            local genericPatch=hasOnlyGenericPatchRow(livePanel)
+
+            -- On rejoin, the game may expose only Patch + the 0/3 counter.
+            -- A completed Storyline #14 checkpoint plus Hamon makes that
+            -- three-step objective the repeatable Zeppeli vampire mission.
+            if ctx.storyPreviouslyCompleted and genericPatch
+                and maxProgress==3 and progress<maxProgress then
+                if not ctx.vampireQuestQuestConfirmed then
+                    moduleLog("INFO","[AutoPrestige] Resumed active Zeppeli vampire quest from generic Patch counter "
+                        ..tostring(progress).."/"..tostring(maxProgress).."; skipping NPC dialogue")
+                end
+                ctx.vampireQuestQuestConfirmed=true
+                return true
+            end
 
             -- Some YBA clients render Zeppeli's accepted mission only as a
             -- generic Patch row. Keep the confirmation after the dialogue
