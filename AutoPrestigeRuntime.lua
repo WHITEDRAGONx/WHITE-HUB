@@ -491,17 +491,51 @@ local function analyzeGiorno()
 end
 
 local promptCache={}
+local NPC_DIALOGUE_ALIASES={
+    ["William Zeppeli"]={"William Zeppeli","Zeppeli","Zeppelin","Will Anthonio Zeppeli","Anthonio Zeppeli"},
+    ["Zeppeli"]={"Zeppeli","William Zeppeli","Zeppelin","Will Anthonio Zeppeli","Anthonio Zeppeli"},
+    ["Zeppelin"]={"Zeppelin","Zeppeli","William Zeppeli","Will Anthonio Zeppeli","Anthonio Zeppeli"},
+}
+local function npcNameCandidates(npc)
+    local names={}
+    local seen={}
+    local function add(value)
+        if type(value)=="string" and value~="" and not seen[value] then
+            seen[value]=true
+            names[#names+1]=value
+        end
+    end
+    add(npc)
+    for _,alias in ipairs(NPC_DIALOGUE_ALIASES[npc] or {}) do add(alias) end
+    local storyIndex=tostring(npc):match("^Storyline #(%d+)$")
+    local storyAliases={["1"]="Giorno Giovanna",["2"]="Koichi"}
+    if storyIndex then add(storyAliases[storyIndex]) end
+    return names
+end
+local function findNamedDialogueDefinition(npc)
+    local names=npcNameCandidates(npc)
+    local searched={}
+    for _,rootName in ipairs({"NewDialogue","Dialogue"}) do
+        local root=ReplicatedStorage:FindFirstChild(rootName)
+        if root then
+            for _,candidateName in ipairs(names) do
+                local target=root:FindFirstChild(candidateName)
+                if target then return target,rootName,candidateName end
+                searched[#searched+1]="ReplicatedStorage."..rootName.."."..candidateName
+            end
+        else
+            searched[#searched+1]="ReplicatedStorage."..rootName.." (missing)"
+        end
+    end
+    return nil,nil,nil,table.concat(searched,", ")
+end
 local function findPrompt(npc)
     if promptCache[npc] and promptCache[npc].Parent then return promptCache[npc] end
     local best=nil
     local roots={workspace:FindFirstChild("Dialogues") or workspace}
 
     -- Storyline keys are stable indices; live models can expose display names.
-    local storyIndex=npc:match("^Storyline #(%d+)$")
-    local storyAliases={["1"]="Giorno Giovanna",["2"]="Koichi"}
-    local storyAlias=storyIndex and storyAliases[storyIndex]
-    local names={npc}
-    if storyAlias then names[#names+1]=storyAlias end
+    local names=npcNameCandidates(npc)
     local function matches(value)
         for _,name in ipairs(names) do
             if value==name then return true end
@@ -574,8 +608,13 @@ function Driver:Run(ctx,npc,options,confirmed,label,returnOnUnconfirmedClose)
     local storyDefinitionRoot=ReplicatedStorage:FindFirstChild("Dialogue")
     local storyTarget=storyIndex and storyDefinitionRoot and storyDefinitionRoot:FindFirstChild(npc)
     local liveStoryTarget=storyIndex and findLiveStoryModel(npc)
+    local namedDialogueTarget,namedDialogueRootName,namedDialogueResolvedName,namedDialogueSearch=nil,nil,nil,nil
+    if not storyIndex then
+        namedDialogueTarget,namedDialogueRootName,namedDialogueResolvedName,namedDialogueSearch=
+            findNamedDialogueDefinition(npc)
+    end
     local prompt,reason=nil,nil
-    if not storyTarget and not liveStoryTarget then
+    if not storyTarget and not liveStoryTarget and not namedDialogueTarget then
         prompt,reason=findPrompt(npc)
         if reason then return false,reason end
     end
@@ -603,6 +642,17 @@ function Driver:Run(ctx,npc,options,confirmed,label,returnOnUnconfirmedClose)
         end
         ctx:Log("INFO","Opening live "..npc.." model through Character.RemoteEvent PromptTriggered")
         ctx:Fire(remote,"PromptTriggered",liveStoryTarget)
+    elseif namedDialogueTarget then
+        local char=player.Character
+        local remote=char and char:FindFirstChild("RemoteEvent")
+        if not remote then
+            ctx.pending=nil
+            return false,"ReplicatedStorage."..tostring(namedDialogueRootName).."."..tostring(namedDialogueResolvedName)
+                .." found but Character.RemoteEvent is missing"
+        end
+        ctx:Log("INFO","Opening "..npc.." through Character.RemoteEvent PromptTriggered using ReplicatedStorage."
+            ..tostring(namedDialogueRootName).."."..tostring(namedDialogueResolvedName))
+        ctx:Fire(remote,"PromptTriggered",namedDialogueTarget)
     elseif prompt and type(fireproximityprompt)=="function" then
         fireproximityprompt(prompt)
     elseif prompt and storyIndex then
@@ -651,7 +701,8 @@ function Driver:Run(ctx,npc,options,confirmed,label,returnOnUnconfirmedClose)
         end
     else
         ctx.pending=nil
-        return false,"NPC prompt/definition not found: "..npc
+        local detail=namedDialogueSearch and ("; checked "..namedDialogueSearch) or ""
+        return false,"NPC prompt/definition not found: "..npc..detail
     end
 
     local retryTrishAfterFugo=(npc=="Storyline #11" and label=="Story Trish after Fugo")
