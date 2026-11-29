@@ -378,6 +378,33 @@ function RemoteAudit:_remember(instance)
         Class = tostring(className),
         Name = tostring(instance.Name),
     }
+    if instance:IsA("RemoteEvent") and not self._observedRemoteEvents[instance] then
+        self._observedRemoteEvents[instance] = true
+        local connection = instance.OnClientEvent:Connect(function(...)
+            if not self._running or not self._enabled then return end
+            local args = table.pack(...)
+            local payload = summarizeArgs(args)
+            local searchable = (path .. " " .. payload):lower()
+            local relevant = false
+            for _, keyword in ipairs({
+                "dialogue", "quest", "storyline", "npc", "prompt", "objective",
+                "mission", "giorno", "trish", "bucciarati", "fugo", "pesci", "diavolo",
+            }) do
+                if searchable:find(keyword, 1, true) then
+                    relevant = true
+                    break
+                end
+            end
+            if relevant then
+                self:Stage("GameFlow", "INBOUND_REMOTE_EVENT", {
+                    remote = path,
+                    args = payload:sub(1, 1200),
+                })
+            end
+        end)
+        self._connections[#self._connections + 1] = connection
+    end
+
     if not existed then
         self._discovered = (self._discovered or 0) + 1
     end
