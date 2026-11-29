@@ -240,12 +240,14 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RemoteAudit = {}
-RemoteAudit.Build = "REMOTE-AUDIT-20261128-R1"
+RemoteAudit.Build = "WHITE-SPY-20261129-R1-CONSOLE-TABS"
 RemoteAudit._records = {}
 RemoteAudit._coalesced = {}
 RemoteAudit._catalog = {}
 RemoteAudit._connections = {}
 RemoteAudit._runtimeLog = nil
+RemoteAudit._listeners = {}
+RemoteAudit._nextListenerId = 0
 RemoteAudit._enabled = true
 RemoteAudit._running = false
 RemoteAudit._maxRecords = 180
@@ -334,6 +336,28 @@ function RemoteAudit:_write(level, moduleName, message)
     end
 end
 
+function RemoteAudit:_notify(record)
+    for id, callback in pairs(self._listeners or {}) do
+        local ok = pcall(callback, record)
+        if not ok then self._listeners[id] = nil end
+    end
+end
+
+function RemoteAudit:Subscribe(callback)
+    if type(callback) ~= "function" then return nil end
+    self._nextListenerId = (self._nextListenerId or 0) + 1
+    local id = self._nextListenerId
+    self._listeners[id] = callback
+    local disconnected = false
+    return {
+        Disconnect = function()
+            if disconnected then return end
+            disconnected = true
+            if self._listeners then self._listeners[id] = nil end
+        end,
+    }
+end
+
 function RemoteAudit:_remember(instance)
     if not instance or typeof(instance) ~= "Instance" then return end
     local valid = false
@@ -419,18 +443,11 @@ function RemoteAudit:_append(record, signature, logToRuntime)
         previous.Return = record.Return or previous.Return
         previous.Error = record.Error or previous.Error
 
-        -- Move the coalesced item to the end so reports remain ordered by
-        -- most recent activity even when M1 calls are interleaved with skills.
-        local previousIndex = table.find(self._records, previous)
-        if previousIndex and previousIndex < #self._records then
-            table.remove(self._records, previousIndex)
-            table.insert(self._records, previous)
-        end
-
         if logToRuntime and previous.Count % 20 == 0 then
-            self:_write("INFO", record.Module, "[RemoteAudit] " .. record.Kind
+            self:_write("INFO", record.Module, "[WHITE SPY] " .. record.Kind
                 .. " repeated " .. tostring(previous.Count) .. "x | " .. tostring(record.Detail))
         end
+        self:_notify(previous)
         return previous
     end
 
@@ -449,9 +466,10 @@ function RemoteAudit:_append(record, signature, logToRuntime)
     end
 
     if logToRuntime then
-        self:_write("INFO", record.Module, "[RemoteAudit] " .. record.Kind
+        self:_write("INFO", record.Module, "[WHITE SPY] " .. record.Kind
             .. " | " .. tostring(record.Detail) .. " | status=" .. tostring(record.Status))
     end
+    self:_notify(record)
     return record
 end
 
@@ -555,8 +573,12 @@ function RemoteAudit:GetRecords(limit)
             Error = source.Error,
             Detail = source.Detail,
             Count = source.Count,
+            LastAt = source.LastAt,
         }
     end
+    table.sort(output, function(a, b)
+        return (a.LastAt or 0) < (b.LastAt or 0)
+    end)
     return output
 end
 
@@ -579,6 +601,60 @@ function RemoteAudit:GetRemoteMapText()
     if #entries > 120 then
         lines[#lines + 1] = "... " .. tostring(#entries - 120) .. " more omitted"
     end
+    return table.concat(lines, "\n")
+end
+
+function RemoteAudit:GetConsoleText()
+    local stats = self._lastScanStats or {Events = 0, Functions = 0, Total = 0, Scanned = 0}
+    local mapEntries = {}
+    for _, entry in pairs(self._catalog) do
+        mapEntries[#mapEntries + 1] = entry
+    end
+    table.sort(mapEntries, function(a, b) return a.Path < b.Path end)
+
+    local records = self:GetRecords(35)
+    local lines = {
+        "WHITE HUB V5 - WHITE SPY",
+        "========================================",
+        "Build: " .. tostring(self.Build),
+        "Capture: " .. (self._enabled and "ON" or "OFF"),
+        ("Map: %d RemoteEvents | %d RemoteFunctions | %d total | scanned %d objects"):format(
+            stats.Events or 0, stats.Functions or 0, stats.Total or 0, stats.Scanned or 0
+        ),
+        ("Captured records: %d | Limit: %d"):format(#self._records, self._maxRecords),
+        "",
+        "DISCOVERED REMOTES (cached map; use Scan Map to refresh)",
+        "----------------------------------------",
+    }
+
+    for index = 1, math.min(#mapEntries, 30) do
+        local entry = mapEntries[index]
+        lines[#lines + 1] = ("[%s] %s"):format(entry.Class, entry.Path)
+    end
+    if #mapEntries == 0 then lines[#lines + 1] = "No remotes discovered yet." end
+    if #mapEntries > 30 then
+        lines[#lines + 1] = "... " .. tostring(#mapEntries - 30) .. " more omitted"
+    end
+
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "RECENT CALLS / ROUTE STAGES"
+    lines[#lines + 1] = "----------------------------------------"
+    lines[#lines + 1] = "LOCAL_CALL_OK means only that FireServer returned locally; it is not server acceptance."
+
+    for _, record in ipairs(records) do
+        local repeatText = (record.Count or 1) > 1 and (" x" .. tostring(record.Count)) or ""
+        lines[#lines + 1] = ("[%s] [%s] [%s] [%s] %s%s"):format(
+            tostring(record.Time or "?"),
+            tostring(record.Kind or "?"),
+            tostring(record.Module or "?"),
+            tostring(record.Status or "?"),
+            tostring(record.Detail or record.Remote or ""),
+            repeatText
+        )
+        if record.Return then lines[#lines + 1] = "    RETURN: " .. tostring(record.Return) end
+        if record.Error then lines[#lines + 1] = "    ERROR: " .. tostring(record.Error) end
+    end
+    if #records == 0 then lines[#lines + 1] = "No WHITE HUB remote calls or route stages captured in this session." end
     return table.concat(lines, "\n")
 end
 
@@ -632,9 +708,11 @@ function RemoteAudit:Init(Modules)
     self._coalesced = {}
     self._catalog = {}
     self._connections = {}
+    self._listeners = {}
+    self._nextListenerId = 0
     self._running = true
     self._enabled = true
-    self.Build = "REMOTE-AUDIT-20261128-R1"
+    self.Build = "WHITE-SPY-20261129-R1-CONSOLE-TABS"
 
     self:_watchRoot(ReplicatedStorage)
     local dialogueRoot = workspace:FindFirstChild("Dialogues")
@@ -673,6 +751,7 @@ function RemoteAudit:Destroy()
         pcall(function() connection:Disconnect() end)
     end
     self._connections = {}
+    self._listeners = {}
     self:_write("INFO", "RemoteAudit", "Stopped and disconnected.")
 end
 
