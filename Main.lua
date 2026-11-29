@@ -686,12 +686,22 @@ local function validateModule(moduleName, result)
 end
 
 local function loadModule(entry)
-    local source, fetchErr = fetchSource(entry.file)
+    -- Critical beta modules may use an immutable commit to avoid stale raw/main CDN responses.
+    local source, fetchErr = fetchSource(entry.file, entry.revision)
     if not source then
         return nil, {
             stage = "DOWNLOAD",
             reason = fetchErr,
             trace = fetchErr,
+        }
+    end
+    if entry.expectedMarker and not source:find(entry.expectedMarker, 1, true) then
+        local reason = ("Downloaded %s does not contain expected build marker: %s")
+            :format(tostring(entry.file), tostring(entry.expectedMarker))
+        return nil, {
+            stage = "VERSION CHECK",
+            reason = reason,
+            trace = reason,
         }
     end
 
@@ -743,7 +753,12 @@ local moduleFiles = {
     { key = "Movement",   file = "Movement.lua" },
     { key = "ServerHop",  file = "ServerHop.lua" },
     { key = "Inventory",  file = "Inventory.lua" },
-    { key = "CombatFarm", file = "CombatFarm.lua" },
+    {
+        key = "CombatFarm",
+        file = "CombatFarm.lua",
+        revision = "90c10085baa9eebb3cdf3d3008436c04503ee2fe",
+        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R5-NPC-FARM-PARITY-VAMPIRE-TP",
+    },
     { key = "StandFarm",  file = "StandFarm.lua" },
     { key = "StandTransfer", file = "StandTransfer.lua" },
     { key = "GameCatalog", file = "GameCatalog.lua" },
