@@ -552,7 +552,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R6-IMMUTABLE-COMBAT-PIN")
+LOG("BOOT", "Main loader build MAIN-20261129-R7-STAND-ONLY-COMBAT-PIN")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -757,8 +757,8 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        revision = "ca85cf7a261e93675c4b96789a45bcd8e60a5537",
-        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R6-VAMPIRE-SUBFLOOR-8-STUD-RESPAWN-GUARD",
+        revision = "dcdb2cc6c949213443bc206d06b6a81030c10a49",
+        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R7-STAND-ONLY-VAMPIRE-OWNER-HOLD",
     },
     { key = "StandFarm",  file = "StandFarm.lua" },
     { key = "StandTransfer", file = "StandTransfer.lua" },
