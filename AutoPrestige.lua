@@ -16,7 +16,7 @@ local function auditStage(stage,details)
     end
 end
 support:Register(function(ctx)
-    moduleLog("INFO","Build AP-AFK-20261129-R10.21-VAMPIRE-QUEST-CONFIRM-LATCH; persist accepted generic 0/3 quest state and farm without reopening Zeppeli")
+    moduleLog("INFO","Build AP-AFK-20261129-R10.22-PRESTIGE-ENDDIALOGUE-HOP; direct Prestige EndDialogue and confirmed server-hop resume")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -135,10 +135,43 @@ end
 
 local function endDialogue(NPC, Dialogue, Option)
     if NPC=="Merchant" then return ctx:Sell() end
+
+    -- Prestige is not a ProximityPrompt/ReplicatedStorage.Dialogue interaction.
+    -- The original AutoPrestige sends this exact EndDialogue payload directly.
+    if NPC=="Prestige" then
+        local character=LocalPlayer.Character
+        local remoteEvent=character and character:FindFirstChild("RemoteEvent")
+        if not remoteEvent then
+            moduleLog("WARN","[AutoPrestige] Prestige EndDialogue waiting: Character.RemoteEvent is unavailable")
+            return false,"Prestige RemoteEvent missing"
+        end
+
+        local payload={NPC=NPC,Dialogue=Dialogue,Option=Option}
+        local ok,reason=pcall(function()
+            local audit=modules.RemoteAudit
+            if audit and type(audit.Fire)=="function" then
+                audit:Fire("AutoPrestige",remoteEvent,"EndDialogue",payload)
+            else
+                remoteEvent:FireServer("EndDialogue",payload)
+            end
+        end)
+        if not ok then
+            auditStage("PRESTIGE_DIALOGUE_FAILED",{error=tostring(reason),prestige=LocalPlayer.PlayerStats.Prestige.Value})
+            moduleLog("WARN","[AutoPrestige] Prestige EndDialogue request failed: "..tostring(reason))
+            return false,tostring(reason)
+        end
+
+        auditStage("PRESTIGE_DIALOGUE_SENT",{
+            dialogue=tostring(Dialogue),
+            option=tostring(Option),
+            prestige=tonumber(LocalPlayer.PlayerStats.Prestige.Value) or 0
+        })
+        moduleLog("INFO","[AutoPrestige] Prestige EndDialogue sent through Character.RemoteEvent; waiting for server prestige confirmation")
+        return true,"EndDialogue sent"
+    end
+
     local before=ctx:QuestFingerprint()
-    local oldPrestige=LocalPlayer.PlayerStats.Prestige.Value
     return ctx:Dialogue(NPC,{"Option1"},function()
-        if NPC=="Prestige" then return LocalPlayer.PlayerStats.Prestige.Value>oldPrestige end
         return ctx:QuestFingerprint()~=before
     end,"NPC "..NPC)
 end
@@ -263,11 +296,51 @@ local function killNPC(npcName,playerDistance,dontDestroyOnKill,extraParameters)
 end
 
 local function checkPrestige(level, prestige)
-    if (level >= 35 and prestige == 0) or (level >= 40 and prestige == 1) or (level >= 45 and prestige == 2) then
-        endDialogue("Prestige", "Dialogue2", "Option1")
-        return LocalPlayer.PlayerStats.Prestige.Value>prestige
+    local stats=LocalPlayer:FindFirstChild("PlayerStats")
+    local prestigeValue=stats and stats:FindFirstChild("Prestige")
+    local currentPrestige=tonumber(prestigeValue and prestigeValue.Value) or tonumber(prestige) or 0
+
+    -- Once requested, keep the story worker parked on the Prestige transition
+    -- until the server increments Prestige. On success, use the same server-hop
+    -- handoff as the original script so the next Prestige starts in a fresh session.
+    if ctx.prestigePendingFrom~=nil then
+        local pendingFrom=tonumber(ctx.prestigePendingFrom) or currentPrestige
+        if currentPrestige>pendingFrom then
+            ctx.prestigePendingFrom=nil
+            ctx.prestigeRequestRetryAt=nil
+            auditStage("PRESTIGE_CONFIRMED",{from=pendingFrom,to=currentPrestige,level=tonumber(stats.Level.Value) or 0})
+            moduleLog("INFO","[AutoPrestige] Prestige "..tostring(currentPrestige).." confirmed; requesting a clean server transfer to resume progression")
+            Teleport()
+            return true
+        end
+    else
+        local thresholdReached=(level>=35 and currentPrestige==0)
+            or (level>=40 and currentPrestige==1)
+            or (level>=45 and currentPrestige==2)
+        if not thresholdReached then
+            return false
+        end
+        ctx.prestigePendingFrom=currentPrestige
+        ctx.prestigeRequestRetryAt=0
+        moduleLog("INFO","[AutoPrestige] Level threshold reached for Prestige "..tostring(currentPrestige+1).."; using the original Prestige EndDialogue route")
+        auditStage("PRESTIGE_THRESHOLD_REACHED",{level=tonumber(level) or 0,prestige=currentPrestige})
     end
-    return false
+
+    -- Retry at the original script's three-second cadence. Do not run story
+    -- objectives or reopen Zeppeli while waiting for the Prestige value to change.
+    if os.clock()>=(tonumber(ctx.prestigeRequestRetryAt) or 0) then
+        ctx.prestigeRequestRetryAt=os.clock()+3
+        local ok,sent,reason=pcall(endDialogue,"Prestige","Dialogue2","Option1")
+        if not ok then
+            moduleLog("WARN","[AutoPrestige] Prestige request raised an error; retrying: "..tostring(sent))
+            auditStage("PRESTIGE_DIALOGUE_ERROR",{error=tostring(sent)})
+        elseif sent~=true then
+            moduleLog("WARN","[AutoPrestige] Prestige request was not sent; retrying: "..tostring(reason or sent))
+        else
+            auditStage("PRESTIGE_DIALOGUE_ATTEMPT",{from=currentPrestige,next=currentPrestige+1})
+        end
+    end
+    return true
 end
 
 local skillAllocationPending=false
