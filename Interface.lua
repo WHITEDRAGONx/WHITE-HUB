@@ -814,7 +814,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R3-RESIZE-SPYCOUNT"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R4-GAME-FLOW"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2747,7 +2747,7 @@ function UI:Create()
 
     local followLogBtn = makeConsoleTool("Follow: ON", 0.00, 0.25)
     local copySaleBtn = makeConsoleTool("Copy SALES", 0.25, 0.25)
-    local copyAuditBtn = makeConsoleTool("Copy SPY", 0.50, 0.25)
+    local copyAuditBtn = makeConsoleTool("Copy FLOW", 0.50, 0.25)
     local scanSpyBtn = makeConsoleTool("Scan Map", 0.75, 0.25)
     local followConsole = not _config or _config:Get("ConsoleFollow") ~= false
     followLogBtn.Text = followConsole and "Follow: ON" or "Follow: OFF"
@@ -2769,16 +2769,16 @@ function UI:Create()
 
         local stats = _runtimeLog:GetStats()
         local lastIssue = _runtimeLog:GetLastError()
-        local spyRecordCount = stats["WHITE SPY"] or 0
-        if _remoteAudit and type(_remoteAudit.GetRecords) == "function" then
+        local spyRecordCount = 0
+        if _remoteAudit and type(_remoteAudit.GetFlowRecords) == "function" then
             local recordsOk, records = pcall(function()
-                return _remoteAudit:GetRecords(180)
+                return _remoteAudit:GetFlowRecords(180)
             end)
             if recordsOk and type(records) == "table" then
                 spyRecordCount = #records
             end
         end
-        consoleStatus.Text = (" %s | ALL %d  WARN %d  ERR %d  AP %d  SALES %d  SPY REC %d"):format(
+        consoleStatus.Text = (" %s | ALL %d  WARN %d  ERR %d  AP %d  SALES %d  FLOW REC %d"):format(
             activeConsoleTab, stats.Total, stats.WARN, stats.ERROR,
             stats["AUTO PRESTIGE"] or 0, stats.SALES or 0, spyRecordCount
         )
@@ -3025,7 +3025,7 @@ function UI:Create()
     copyAuditBtn.MouseButton1Click:Connect(function()
         local report = _remoteAudit and _remoteAudit:GetReport()
             or "WHITE HUB V5 - WHITE SPY unavailable"
-        copyConsoleReport(copyAuditBtn, "Copy SPY", report, "WHITE SPY remote map and call report copied to clipboard.")
+        copyConsoleReport(copyAuditBtn, "Copy FLOW", report, "WHITE SPY dialogue / quest / NPC flow report copied to clipboard.")
     end)
 
     scanSpyBtn.MouseButton1Click:Connect(function()
