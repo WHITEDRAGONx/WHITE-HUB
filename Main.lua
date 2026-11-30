@@ -648,7 +648,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R27-AUTOPRESTIGE-R19")
+LOG("BOOT", "Main loader build MAIN-20261129-R28-AUTOPRESTIGE-R19-HAMON-R12")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -880,8 +880,8 @@ local moduleFiles = {
         key = "CombatFarm",
         file = "CombatFarm.lua",
         -- R10 restored Hamon charging; R11 refreshes the L bind whenever Prestige changes.
-        revision = "6eb754653605b20edaf60007fec04bbd99a941e7",
-        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R11-PRESTIGE-REBIND",
+        revision = "00cdae252c16b5f113998172bf0702d51433952c",
+        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE",
     },
     { key = "StandFarm", file = "StandFarm.lua" },
     {
