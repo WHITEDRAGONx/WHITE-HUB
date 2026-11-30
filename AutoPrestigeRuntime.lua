@@ -594,6 +594,31 @@ function Driver:HasStoryDefinition(npc)
     return target~=nil,target and "exact ReplicatedStorage.Dialogue target found" or "exact Storyline definition is not replicated"
 end
 
+-- Read-only: reports which interaction Driver:Run would use for a Storyline key, in the same
+-- order (ReplicatedStorage.Dialogue definition -> live Workspace.Dialogues model -> ProximityPrompt).
+-- It fires nothing and never reaches Driver:Run's EndDialogue compatibility branch.
+function Driver:ResolveStory(npc)
+    local index=tostring(npc):match("^Storyline #(%d+)$")
+    if not index then return nil,"invalid Storyline index" end
+    local root=ReplicatedStorage:FindFirstChild("Dialogue")
+    local definition=root and root:FindFirstChild(npc)
+    local live=findLiveStoryModel(npc)
+    local summary={
+        "ReplicatedStorage.Dialogue="..(definition and definition:GetFullName() or (root and "no exact child" or "root missing")),
+        "Workspace.Dialogues="..(live and live:GetFullName() or "no matching model"),
+    }
+    if definition then return {kind="definition",instance=definition},table.concat(summary," | ") end
+    if live then return {kind="live-model",instance=live},table.concat(summary," | ") end
+    local prompt,reason=findPrompt(npc)
+    summary[#summary+1]="ProximityPrompt="..(prompt and prompt:GetFullName() or tostring(reason or "none"))
+    if prompt then return {kind="prompt",instance=prompt},table.concat(summary," | ") end
+    if npc=="Storyline #1" and os.clock()-(Driver.lastGiornoAnalysisAt or -1e9)>=30 then
+        Driver.lastGiornoAnalysisAt=os.clock()
+        summary[#summary+1]=analyzeGiorno()
+    end
+    return nil,table.concat(summary," | ")
+end
+
 function Driver:Run(ctx,npc,options,confirmed,label,returnOnUnconfirmedClose)
     if dialogueGui() or callbackInFlight>0 then return false,"existing dialogue/callback" end
     if type(npc)~="string" or type(confirmed)~="function" then return false,"invalid dialogue request" end
@@ -681,25 +706,13 @@ function Driver:Run(ctx,npc,options,confirmed,label,returnOnUnconfirmedClose)
             ctx:Fire(remote,"PromptTriggered",target)
         end
     elseif npc=="Storyline #1" then
-        -- Compatibility for fresh accounts whose first Giorno definition is not replicated.
-        local char=player.Character
-        local remote=char and char:FindFirstChild("RemoteEvent")
-        if not remote then
-            ctx.pending=nil
-            return false,"Storyline #1 definition unavailable and Character.RemoteEvent is missing"
-        end
-        ctx:Log("WARN","Storyline #1 definition unavailable; trying one guarded EndDialogue bootstrap")
-        local okFire,fireErr=pcall(function()
-            ctx:Fire(remote,"EndDialogue",{
-                NPC="Storyline #1",
-                Dialogue="Dialogue2",
-                Option="Option1",
-            })
-        end)
-        if not okFire then
-            ctx.pending=nil
-            return false,"Storyline #1 EndDialogue bootstrap failed: "..tostring(fireErr)
-        end
+        -- The blind EndDialogue compatibility request was removed: with no definition, live model or prompt
+        -- there is nothing to interact with, and guessing a payload could skip the first page without
+        -- accepting the quest. Refuse here (not only in callers) so a target that disappears after a
+        -- caller's check cannot reach it either.
+        ctx.pending=nil
+        ctx:Log("WARN","Storyline #1 has no ReplicatedStorage.Dialogue definition, live Workspace.Dialogues model or ProximityPrompt; refusing the EndDialogue fallback")
+        return false,"Storyline #1 source unavailable (EndDialogue fallback removed)"
     else
         ctx.pending=nil
         local detail=namedDialogueSearch and ("; checked "..namedDialogueSearch) or ""
@@ -827,6 +840,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
+local AP_RUNTIME_BUILD='AP-STORY-20261129-R13-CYCLE-SCOPED-RECORD'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -840,7 +854,7 @@ local function buildQueuedTransferLoader(record)
         'local service=game:GetService("TeleportService")',
         'local markerOk,marker=pcall(function() return service:GetTeleportSetting(MARKER) end); if not markerOk or marker~=EXPECTED_ID then return end',
         'local mainOk,main=pcall(function() return game:HttpGet(BASE.."Main.lua") end); if not mainOk or type(main)~="string" then return end',
-        'local runtimeOk,runtime=pcall(function() return game:HttpGet(BASE.."AutoPrestigeRuntime.lua") end); if not runtimeOk or not runtime:find("AP-COMPAT-20261127-R8-KOICHI-STORY",1,true) then return end',
+        'local runtimeOk,runtime=pcall(function() return game:HttpGet(BASE.."AutoPrestigeRuntime.lua") end); if not runtimeOk or type(runtime)~="string" or not runtime:find('..q('%q',AP_RUNTIME_BUILD)..',1,true) then return end',
         'local farmOk,farm=pcall(function() return game:HttpGet(BASE.."Farm.lua") end); if not farmOk or not farm:find("WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER",1,true) then return end',
         'local oldBase='..q('%q','local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"'),
         'local newBase='..q('%q','local BASE_URL = "'..AP_TRANSFER_BASE..'"'),
@@ -852,6 +866,7 @@ local function buildQueuedTransferLoader(record)
     }
     return table.concat(lines,'\n')
 end
+
 
 local function issueTransfer(record)
     if type(writefile)~='function' or type(readfile)~='function'
@@ -1190,6 +1205,117 @@ function Context:HasStoryDefinition(npc)
     self:Check()
     return Dialogue:HasStoryDefinition(npc)
 end
+-- ===== Storyline record, scoped to the CURRENT Prestige cycle =====
+-- One active record per account in AutoPrestigeStoryProgress. It is only trusted when its prestige
+-- equals the live Prestige (legacy records without the field count only at Prestige 0). Records of
+-- earlier cycles are archived under previousCycles and are never read for routing.
+-- Every writer goes through Context:SaveStoryRecord, so a finished cycle cannot be carried forward.
+local STORY_RECORD_KEY='AutoPrestigeStoryProgress'
+local STORY_CYCLE_FIELDS={
+    'storyPreviouslyCompleted','storyDiavoloDefeated','storyFinalComplete','storySource',
+    'storyHighWaterIndex','storyResumeSource','storyResumeAfterPrestige','storyPreviousPrestige',
+    'storyObjective','lastIgnoredStoryObjective','storyDialogueRetryAfter','storyDialogueCooldownLogged',
+    'vampireQuestQuestConfirmed','lastVampireQuestAttemptAt','lastPostDiavoloRecoveryAt',
+    'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
+}
+local function readStoryPrestige()
+    return tonumber(stat('Prestige')) -- nil until PlayerStats.Prestige replicates; never defaulted to 0
+end
+local function freshStoryRecord(prestige,archive)
+    return {source=nil,index=0,prestige=prestige,highestIndex=0,highestSource=nil,
+        completed=false,diavoloDefeated=false,previousCycles=archive or {}}
+end
+local function normalizeStoryRecord(record,prestige)
+    if type(record)~='table' then return nil,'none' end
+    local recorded=tonumber(record.prestige)
+    if recorded==nil then
+        if prestige==0 then return record,'legacy-current' end
+        return nil,'legacy-stale'
+    end
+    if recorded==prestige then return record,'current' end
+    return nil,'stale'
+end
+local function archiveStoryRecord(record)
+    return {
+        completed=record.completed==true,
+        diavoloDefeated=record.diavoloDefeated==true,
+        highestIndex=tonumber(record.highestIndex) or tonumber(record.index) or 0,
+        source=record.source,
+    }
+end
+-- Returns record, why, store, key, archive. The record is never a previous cycle's record.
+function Context:LoadStoryRecord(prestige)
+    local key=tostring(player().UserId)
+    local store=modules.Config:Get(STORY_RECORD_KEY)
+    if type(store)~='table' then store={} end
+    local stored=store[key]
+    local record,why=normalizeStoryRecord(stored,prestige)
+    local archive=(type(stored)=='table' and type(stored.previousCycles)=='table') and stored.previousCycles or {}
+    if not record then
+        if type(stored)=='table' and (why=='stale' or why=='legacy-stale') then
+            archive[tostring(tonumber(stored.prestige) or 'legacy')]=archiveStoryRecord(stored)
+        end
+        record=freshStoryRecord(prestige,archive)
+    end
+    return record,why,store,key,archive
+end
+-- mutate(record) edits a copy of THIS cycle's record. Returns ok, error, record.
+function Context:SaveStoryRecord(mutate)
+    local prestige=readStoryPrestige()
+    if prestige==nil then return false,'Prestige is not readable yet' end
+    local record,_,store,key,archive=self:LoadStoryRecord(prestige)
+    local working={}
+    for field,value in pairs(record) do working[field]=value end
+    working.previousCycles=archive
+    if type(mutate)=='function' then mutate(working) end
+    working.prestige=prestige -- a mutator cannot re-stamp another cycle
+    store[key]=working
+    local persisted,persistErr=pcall(function() modules.Config:Set(STORY_RECORD_KEY,store) end)
+    if not persisted then return false,tostring(persistErr),working end
+    return true,nil,working
+end
+function Context:ResetStoryFields()
+    for _,field in ipairs(STORY_CYCLE_FIELDS) do self[field]=nil end
+end
+-- Called from Start and when a new Prestige runtime starts. A cycle change discards routing state.
+function Context:EnsureStoryCycle()
+    local prestige=readStoryPrestige()
+    if prestige==nil then return false end
+    local tracked=self.storyCyclePrestige
+    if tracked==prestige then return true end
+    local record,why=self:LoadStoryRecord(prestige)
+    self:ResetStoryFields()
+    self.storyCyclePrestige=prestige
+    self.storyResumeAfterPrestige=false
+    if why=='current' or why=='legacy-current' then
+        local savedIndex=tonumber(record.index)
+        local restoreSource=record.source
+        if restoreSource=='Storyline #17' and record.completed~=true then restoreSource='Storyline #14' end
+        if savedIndex and savedIndex>=4 and savedIndex<=17
+            and type(restoreSource)=='string' and restoreSource:match('^Storyline #(%d+)$') then
+            self.storySource=restoreSource
+            self.storyHighWaterIndex=tonumber(record.highestIndex) or savedIndex
+            self.storyResumeSource=restoreSource
+            self.storyPreviouslyCompleted=record.completed==true
+            self.storyDiavoloDefeated=record.diavoloDefeated==true
+            log('INFO','[SessionResume] Restored story progress '..restoreSource
+                ..' for this player at Prestige '..tostring(prestige)..' (same Prestige cycle)')
+        else
+            log('INFO','[SessionResume] Prestige '..tostring(prestige)..' cycle has no Storyline checkpoint to restore; starting from live state')
+        end
+        return true
+    end
+    if why=='stale' or why=='legacy-stale' then
+        local saved,err=self:SaveStoryRecord(nil)
+        local message=tracked~=nil
+            and ('[SessionResume] Live Prestige change '..tostring(tracked)..' -> '..tostring(prestige)..'; Storyline cycle reset')
+            or ('[SessionResume] Saved Storyline record belongs to '..(why=='legacy-stale' and 'an untagged legacy cycle' or 'an earlier Prestige')
+                ..'; Prestige '..tostring(prestige)..' starts a clean Storyline cycle')
+        log('INFO',message..' (old checkpoint archived, completed/diavoloDefeated/highestIndex NOT restored)')
+        if not saved then log('WARN','[SessionResume] Could not persist the clean Storyline cycle record: '..tostring(err)) end
+    end
+    return true
+end
 function Context:Dialogue(npc,options,confirm,label,returnOnUnconfirmedClose)
     self:Check(); if self.pending then error('AP_RESULT_PENDING',0) end
     self:QuestEntries(player().PlayerGui:FindFirstChild('Quests',true))
@@ -1206,32 +1332,23 @@ function Context:Dialogue(npc,options,confirm,label,returnOnUnconfirmedClose)
         self.storySource=npc
         local storyIndex=tonumber(tostring(npc):match("^Storyline #(%d+)$"))
         if storyIndex then
-            local accountKey=tostring(player().UserId)
-            local prestige=tonumber(stat('Prestige')) or 0
-            local saved=modules.Config:Get('AutoPrestigeStoryProgress')
-            if type(saved)~='table' then saved={} end
-            local previous=saved[accountKey]
-            local previousIndex=type(previous)=='table' and tonumber(previous.index) or nil
-            local previousHigh=type(previous)=='table' and tonumber(previous.highestIndex) or previousIndex
-            local previousHighSource=type(previous)=='table' and (previous.highestSource or previous.source) or nil
-            local previousHighValue=tonumber(previousHigh) or 0
-            local highestIndex=math.max(previousHighValue,storyIndex)
-            local highestSource=storyIndex>=previousHighValue and npc or (previousHighSource or npc)
-            saved[accountKey]={
-                source=npc,index=storyIndex,prestige=prestige,
-                highestIndex=highestIndex,highestSource=highestSource,
-                completed=(type(previous)=='table' and previous.completed==true),
-                diavoloDefeated=(type(previous)=='table' and previous.diavoloDefeated==true)
-            }
-            self.storyHighWaterIndex=highestIndex
-            self.storyResumeSource=highestSource
-            self.storyPreviouslyCompleted=saved[accountKey].completed
-            local persisted,persistErr=pcall(function()
-                modules.Config:Set('AutoPrestigeStoryProgress',saved)
+            local saved,persistErr,record=self:SaveStoryRecord(function(r)
+                local previousHigh=tonumber(r.highestIndex) or 0
+                r.source=npc; r.index=storyIndex
+                if storyIndex>=previousHigh then r.highestIndex=storyIndex; r.highestSource=npc end
+                r.highestSource=r.highestSource or npc
             end)
-            if persisted then
+            if record then
+                self.storyHighWaterIndex=record.highestIndex
+                self.storyResumeSource=record.highestSource
+                self.storyPreviouslyCompleted=record.completed==true
+            else
+                self.storyHighWaterIndex=math.max(tonumber(self.storyHighWaterIndex) or 0,storyIndex)
+                self.storyResumeSource=npc
+            end
+            if saved then
                 log('INFO','[SessionResume] Saved Storyline checkpoint '..npc..'; highest confirmed stage='
-                    ..tostring(highestIndex)..' (account-wide, retained across Prestige)')
+                    ..tostring(record.highestIndex)..' (Prestige '..tostring(record.prestige)..' cycle only)')
             else
                 log('WARN','[SessionResume] Could not persist Storyline progress: '..tostring(persistErr))
             end
@@ -1242,27 +1359,14 @@ function Context:Dialogue(npc,options,confirm,label,returnOnUnconfirmedClose)
 end
 function Context:MarkDiavoloDefeated()
     self:Check()
-    local accountKey=tostring(player().UserId)
-    local saved=modules.Config:Get('AutoPrestigeStoryProgress')
-    if type(saved)~='table' then saved={} end
-    local previous=saved[accountKey]
-    local previousHigh=type(previous)=='table' and tonumber(previous.highestIndex) or 0
-    local highestIndex=math.max(previousHigh or 0,14)
-    local record={
-        source='Storyline #14',
-        index=14,
-        prestige=tonumber(stat('Prestige')) or 0,
-        highestIndex=highestIndex,
-        highestSource='Storyline #14',
-        completed=(type(previous)=='table' and previous.completed==true),
-        diavoloDefeated=true
-    }
-    saved[accountKey]=record
-    local persisted,persistErr=pcall(function()
-        modules.Config:Set('AutoPrestigeStoryProgress',saved)
+    local persisted,persistErr,record=self:SaveStoryRecord(function(r)
+        r.source='Storyline #14'; r.index=14
+        r.highestIndex=math.max(tonumber(r.highestIndex) or 0,14)
+        r.highestSource='Storyline #14'
+        r.diavoloDefeated=true
     end)
     self.storySource='Storyline #14'
-    self.storyHighWaterIndex=record.highestIndex
+    self.storyHighWaterIndex=record and record.highestIndex or math.max(tonumber(self.storyHighWaterIndex) or 0,14)
     self.storyResumeSource='Storyline #14'
     self.storyDiavoloDefeated=true
     if not persisted then
@@ -1278,23 +1382,11 @@ function Context:MarkDiavoloDefeated()
 end
 function Context:MarkStoryCompleted()
     self:Check()
-    local accountKey=tostring(player().UserId)
-    local saved=modules.Config:Get('AutoPrestigeStoryProgress')
-    if type(saved)~='table' then saved={} end
-    local previous=saved[accountKey]
-    local previousHigh=type(previous)=='table' and tonumber(previous.highestIndex) or 0
-    local record={
-        source='Storyline #14',
-        index=14,
-        prestige=tonumber(stat('Prestige')) or 0,
-        highestIndex=math.max(previousHigh or 0,14),
-        highestSource='Storyline #14',
-        completed=true,
-        diavoloDefeated=true
-    }
-    saved[accountKey]=record
-    local persisted,persistErr=pcall(function()
-        modules.Config:Set('AutoPrestigeStoryProgress',saved)
+    local persisted,persistErr,record=self:SaveStoryRecord(function(r)
+        r.source='Storyline #14'; r.index=14
+        r.highestIndex=math.max(tonumber(r.highestIndex) or 0,14)
+        r.highestSource='Storyline #14'
+        r.completed=true; r.diavoloDefeated=true
     end)
     if not persisted then
         log('ERROR','[SessionResume] Final Storyline #14 dialogue closed, but story completion could not be saved: '..tostring(persistErr))
@@ -1306,11 +1398,12 @@ function Context:MarkStoryCompleted()
     self.storyDiavoloDefeated=true
     self.storyPreviouslyCompleted=true
     self.storyFinalComplete=true
-    log('INFO','[SessionResume] Storyline #14 completion confirmed and persisted; main-story recovery is disabled.')
+    log('INFO','[SessionResume] Storyline #14 completion confirmed and persisted for Prestige '..tostring(record.prestige)..'; main-story recovery is disabled for this cycle only.')
     local audit=modules and modules.RemoteAudit
     if audit then audit:Stage("AutoPrestige","STORY_COMPLETED",{source="Storyline #14",prestige=record.prestige}) end
     return true
 end
+
 function Context:Consume(name)
     self:Check(); if self.pending or gui() then error('AP_RESULT_OR_DIALOGUE_PENDING',0) end
     if name~='Mysterious Arrow' and name~='Rokakaka' and name~='Requiem Arrow' then error('AP_ITEM_UNSUPPORTED',0) end
@@ -1569,7 +1662,8 @@ function Runtime:Init(all)
             log('WARN','[SessionResume] Transfer arrived but Config could not be saved; AutoPrestige remains dependent on the existing config file.')
         end
     end
-    log('INFO','Build AP-COMPAT-20261128-R12-TRISH-L11-CHECKPOINT; confirm Trish #11 handoff and carry story checkpoint across prestige')
+    log('INFO','Build AP-COMPAT-20261128-R12-TRISH-L11-CHECKPOINT; confirm Trish #11 handoff (checkpoints are now scoped per Prestige cycle, see R13)')
+    log('INFO','Build '..AP_RUNTIME_BUILD..'; Storyline checkpoint is scoped to the current Prestige cycle and restarts at every Prestige')
 end
 function Runtime:Register(callback) registered=callback end
 function Runtime:Start()
@@ -1589,41 +1683,10 @@ function Runtime:Start()
     local ctx=current
     ctx.Task={wait=function(seconds) return ctx:Wait(seconds) end,
         spawn=function(fn,...) return ctx:Spawn(fn,...) end}
-    local accountKey=tostring(player().UserId)
-    local savedProgress=modules.Config:Get('AutoPrestigeStoryProgress')
-    local savedRecord=type(savedProgress)=='table' and savedProgress[accountKey] or nil
-    local currentPrestige=tonumber(stat('Prestige')) or 0
-    if type(savedRecord)=='table' and type(savedRecord.source)=='string' then
-        local savedIndex=tonumber(savedRecord.index)
-        local highestIndex=tonumber(savedRecord.highestIndex) or savedIndex
-        local savedPrestige=tonumber(savedRecord.prestige)
-        local samePrestige=savedPrestige==currentPrestige
-        local restoreSource=samePrestige and savedRecord.source or (savedRecord.highestSource or savedRecord.source)
-        local restoreIndex=samePrestige and savedIndex or highestIndex
-        if restoreSource=="Storyline #17" and savedRecord.completed~=true then
-            restoreSource="Storyline #14"
-        end
-        if restoreIndex and restoreIndex>=4 and restoreIndex<=17
-            and type(restoreSource)=='string' and restoreSource:match("^Storyline #(%d+)$") then
-            ctx.storySource=restoreSource
-            ctx.storyHighWaterIndex=highestIndex or restoreIndex
-            ctx.storyResumeSource=restoreSource
-            ctx.storyResumeAfterPrestige=not samePrestige and savedRecord.completed~=true
-            ctx.storyPreviouslyCompleted=savedRecord.completed==true
-            ctx.storyDiavoloDefeated=savedRecord.diavoloDefeated==true
-            ctx.storyPreviousPrestige=savedPrestige
-            if samePrestige then
-                log('INFO','[SessionResume] Restored story progress '..restoreSource
-                    ..' for this player at Prestige '..tostring(currentPrestige))
-            elseif ctx.storyPreviouslyCompleted then
-                log('INFO','[SessionResume] Storyline #14 final dialogue was already confirmed on an earlier Prestige; repeat Storyline disabled')
-            else
-                log('WARN','[SessionResume] Prestige changed from '..tostring(savedPrestige)
-                    ..' to '..tostring(currentPrestige)..'; preserving highest Storyline checkpoint '
-                    ..restoreSource..' (#'..tostring(restoreIndex)..') for the shortened repeat route')
-            end
-        end
-    end
+    -- Story state is scoped to the CURRENT Prestige cycle. If Prestige is not
+    -- replicated yet this returns false and the story worker retries on its next tick.
+    local cycleOk,cycleErr=pcall(function() return ctx:EnsureStoryCycle() end)
+    if not cycleOk then log('WARN','[SessionResume] Could not load the Storyline cycle at Start: '..tostring(cycleErr)) end
     ctx:Spawn(function()
         registered(ctx)
         if ctx:Active() then self:Stop('completed') end
