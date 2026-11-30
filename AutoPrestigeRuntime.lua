@@ -840,7 +840,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261129-R16-CREDITS-RESET'
+local AP_RUNTIME_BUILD='AP-STORY-20261129-R17-CYCLE-CREDITS-RESET'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1228,6 +1228,7 @@ local STORY_CYCLE_FIELDS={
     'storyObjective','lastIgnoredStoryObjective','storyDialogueRetryAfter','storyDialogueCooldownLogged',
     'vampireQuestQuestConfirmed','lastVampireQuestAttemptAt','lastPostDiavoloRecoveryAt',
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
+    'storyCompletedRemoteAt','creditsResetDone',
     'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
     'pesciDefeated','pesciTurnedIn',
 }
