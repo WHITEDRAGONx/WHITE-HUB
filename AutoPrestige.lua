@@ -20,7 +20,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
     moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
     moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
-    moduleLog("INFO","Build AP-STORY-20261129-R14-PESCI-MISTA-HANDOFF; post-Pesci turn-in uses Mista #12 and persists the Ghiaccio handoff")
+    moduleLog("INFO","Build AP-STORY-20261129-R15-PRESTIGE-HOP-FALLBACK; Prestige progression remains AFK when a clean server hop is unavailable")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -63,10 +63,24 @@ end
 
 refreshCharacter(LocalPlayer.Character)
 
-local function disableAutoPrestige() support:Stop("completed") end
-
 local function isMaxPrestige()
-    return LocalPlayer.PlayerStats.Prestige.Value >= 3 and LocalPlayer.PlayerStats.Level.Value >= 50
+    local stats=LocalPlayer:FindFirstChild("PlayerStats")
+    local prestige=stats and stats:FindFirstChild("Prestige")
+    local level=stats and stats:FindFirstChild("Level")
+    return tonumber(prestige and prestige.Value) ~= nil
+        and tonumber(level and level.Value) ~= nil
+        and tonumber(prestige.Value) >= 3
+        and tonumber(level.Value) >= 50
+end
+
+local function disableAutoPrestige()
+    if not isMaxPrestige() then
+        moduleLog("WARN","[AutoPrestige] Refusing to disable: max condition not reached (requires Prestige 3 and Level 50).")
+        return false
+    end
+    moduleLog("INFO","[AutoPrestige] Max condition confirmed: Prestige 3 / Level 50; disabling Auto Prestige.")
+    support:Stop("completed")
+    return true
 end
 
 if isMaxPrestige() then
@@ -437,7 +451,24 @@ local function checkPrestige(level, prestige)
             ctx.prestigeRequestRetryAt=nil
             auditStage("PRESTIGE_CONFIRMED",{from=pendingFrom,to=currentPrestige,level=tonumber(stats.Level.Value) or 0})
             moduleLog("INFO","[AutoPrestige] Prestige "..tostring(currentPrestige).." confirmed; requesting a clean server transfer to resume progression")
-            Teleport()
+
+            -- A clean hop is preferred, but it is not a requirement for progression.
+            -- Context:Hop deliberately raises AP_TRANSFER_NOT_REQUESTED when no eligible
+            -- destination exists. Catch that locally so the AFK worker stays alive.
+            local hopOk,hopErr=pcall(Teleport)
+            if hopOk or ctx.transferPending or not ctx:Active() then
+                return true
+            end
+
+            moduleLog("WARN","[AutoPrestige] Clean server hop unavailable; continuing this Prestige cycle in the current server: "..tostring(hopErr))
+            local cycleOk,cycleErr=pcall(function()
+                return ctx:EnsureStoryCycle()
+            end)
+            if not cycleOk then
+                moduleLog("WARN","[AutoPrestige] Same-server Prestige cycle reset will retry on the next story scan: "..tostring(cycleErr))
+            else
+                moduleLog("INFO","[AutoPrestige] New Prestige cycle loaded in the current server; continuing AFK progression.")
+            end
             return true
         end
     else
