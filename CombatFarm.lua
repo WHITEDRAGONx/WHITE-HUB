@@ -3,6 +3,7 @@
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
+-- NPC ATTACK BUILD: R9-BOUNDED-M1-BOOST (NPC only; PvP pacing unchanged)
 -- AUTOPRESTIGE FIX: AutoPrestige-owned Stand summon, Stand camera and safe body hold.
 -- AUTOPRESTIGE VAMPIRE FIX: require actual quest progress before accepting NPC despawn as a kill;
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
@@ -401,7 +402,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R8-VAMPIRE-NPCFARM-POSITIONING")
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R9-NPC-M1-BOOST; bounded 2-request NPC M1 pacing, PvP unchanged")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -644,7 +645,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local lastDamageAt = tick()
     local previousHp = lastKnownHp
     local missingPartsSince = nil
-    local attackBusy = false
+    local attackCallsInFlight = 0
+    local maxAttackCallsInFlight = targetKind == "Player" and 1 or 2
     local playerMeleeFallback = targetKind ~= "Player" and not hasStand
     local nextSkillAt = 0
     local skillIndex = 1
@@ -893,14 +895,17 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         end
         local canM1 = ((not hasAutoSkills) or (not castedSkillThisFrame and tick() >= suppressM1Until and tick() >= nextM1At))
             and standReadyForVampire
-        if canM1 and not attackBusy then
-            attackBusy = true
+        -- NPCs may keep two bounded M1 RemoteFunction requests in flight so
+        -- network round-trip latency does not leave the Stand idle between hits.
+        -- PlayerTarget remains strictly single-request; no PvP attack pacing changes.
+        if canM1 and attackCallsInFlight < maxAttackCallsInFlight then
+            attackCallsInFlight = attackCallsInFlight + 1
             if hasAutoSkills then
-                nextM1At = tick() + 0.075
+                nextM1At = tick() + (targetKind == "Player" and 0.075 or 0.05)
             end
             task.spawn(function()
                 pcall(function() auditedInvoke(remoteFunc, "Attack", "m1") end)
-                attackBusy = false
+                attackCallsInFlight = math.max(0, attackCallsInFlight - 1)
             end)
         end
 
