@@ -880,7 +880,7 @@ local moduleFiles = {
         key = "CombatFarm",
         file = "CombatFarm.lua",
         -- R8 is pinned to the immutable commit so Main cannot load a stale/moving CombatFarm.
-        revision = "a3c6dc1f30cbc3a124b09cf394fbd0e7b856b001",
+        revision = "e8f7723a72157b1d0d17500d4b2724c31b0da2cf",
         expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R8-VAMPIRE-NPCFARM-POSITIONING",
     },
     { key = "StandFarm", file = "StandFarm.lua" },
@@ -895,7 +895,9 @@ local moduleFiles = {
         expectedMarker = "SILVER-V5-PUBLIC-20261129-CONSOLE-TABS-WHITE-SPY-R2",
         exports = {"UIComponents", "Settings", "UI"},
     },
-    { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua" },
+    { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
+        expectedMarker = "AP-STORY-20261129-R13-CYCLE-SCOPED-RECORD",
+    },
     { key = "Farm", file = "Farm.lua" },
 }
 
