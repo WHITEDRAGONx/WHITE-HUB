@@ -840,7 +840,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261129-R17-CYCLE-CREDITS-RESET'
+local AP_RUNTIME_BUILD='AP-STORY-20261129-R18-DIALOGUE-OBJECTIVE-RECOVERY'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1043,11 +1043,15 @@ local function normalizeStoryObjective(value)
     text=text:gsub("’","'"):gsub("‘","'")
     return text:gsub("[%c]+"," "):gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
 end
+
 function Context:StoryObjective()
     local p=player()
     local pg=p and p:FindFirstChild('PlayerGui')
     if not pg then return nil,nil end
     local lastSource=tostring(self.storySource or "")
+    local bestObjective,bestSource=nil,nil
+    local bestIndex,bestPriority=-1,-1
+
     local function hasAny(value,terms)
         for _,term in ipairs(terms) do
             if value:find(term,1,true) then return true end
@@ -1057,6 +1061,17 @@ function Context:StoryObjective()
     local function hasTalkVerb(value)
         return hasAny(value,{"talk to","meet ","speak to","go see","visit "})
     end
+    local function consider(objective,source,priority)
+        local index=tonumber(tostring(source):match("^Storyline #(%d+)$")) or 0
+        priority=tonumber(priority) or 0
+        -- PlayerGui can retain old, still-visible objective labels. Select the
+        -- furthest confirmed Storyline step instead of the first descendant.
+        if index>bestIndex or (index==bestIndex and priority>bestPriority) then
+            bestObjective,bestSource=objective,source
+            bestIndex,bestPriority=index,priority
+        end
+    end
+
     for _,object in ipairs(pg:GetDescendants()) do
         if object:IsA('TextLabel') or object:IsA('TextButton') then
             local value=normalizeStoryObjective(object.Text)
@@ -1070,81 +1085,88 @@ function Context:StoryObjective()
                 end
                 if isVisible then
                     if value:find("return koichi's suitcase",1,true)
-                        or value:find("koichi's suitcase",1,true) and hasAny(value,{"return","deliver","give"}) then
-                        return "Return Koichi's Suitcase","Storyline #2"
+                        or (value:find("koichi's suitcase",1,true) and hasAny(value,{"return","deliver","give"})) then
+                        consider("Return Koichi's Suitcase","Storyline #2",5)
                     end
                     if value:find("lighter",1,true) and value:find("giorno",1,true)
                         and hasAny(value,{"give","bring","take","deliver","return"}) then
-                        return "Deliver Lighter to Giorno","Storyline #5"
+                        consider("Deliver Lighter to Giorno","Storyline #5",5)
                     end
 
                     -- Quest titles may render outside the Quests/Patch row. Map
-                    -- only exact story objective phrases so a reload can resume safely.
+                    -- exact story phrases and retain all candidates until the
+                    -- highest Storyline index has been selected.
                     if value:find("help giorno by defeating security guards",1,true) then
-                        return "Help Giorno by Defeating Security Guards","Storyline #1"
+                        consider("Help Giorno by Defeating Security Guards","Storyline #1",4)
                     elseif value:find("defeat leaky eye luca",1,true) then
-                        return "Defeat Leaky Eye Luca","Storyline #3"
+                        consider("Defeat Leaky Eye Luca","Storyline #3",4)
                     elseif value:find("defeat bucciarati",1,true) then
-                        return "Defeat Bucciarati","Storyline #4"
+                        consider("Defeat Bucciarati","Storyline #4",4)
                     elseif value:find("collect $5,000",1,true)
                         and (value:find("popo",1,true) or value:find("fortune",1,true)) then
-                        return "Collect $5,000 To Cover For Popo's Real Fortune","Storyline #10"
+                        consider("Collect $5,000 To Cover For Popo's Real Fortune","Storyline #10",4)
                     elseif value:find("defeat fugo",1,true)
                         or (value:find("purple haze",1,true) and value:find("defeat",1,true)) then
-                        return "Defeat Fugo And His Purple Haze","Storyline #11"
+                        consider("Defeat Fugo And His Purple Haze","Storyline #11",4)
                     elseif value:find("defeat pesci",1,true) then
-                        return "Defeat Pesci","Storyline #12"
+                        consider("Defeat Pesci","Storyline #12",4)
                     elseif value:find("defeat ghiaccio",1,true) then
-                        return "Defeat Ghiaccio","Storyline #12"
+                        consider("Defeat Ghiaccio","Storyline #12",4)
                     elseif value:find("defeat diavolo",1,true) then
-                        return "Defeat Diavolo","Storyline #17"
+                        consider("Defeat Diavolo","Storyline #17",4)
                     end
 
                     if value:find("talk to the members of bucciarati's gang",1,true)
                         or value:find("meet the members of bucciarati's gang",1,true) then
-                        return "Meet Bucciarati's gang","Storyline #6"
+                        consider("Meet Bucciarati's gang","Storyline #6",2)
                     end
 
                     if hasTalkVerb(value) then
                         if value:find("fugo",1,true) then
-                            return "Talk to Fugo","Storyline #6"
+                            consider("Talk to Fugo","Storyline #6",2)
                         elseif value:find("narancia",1,true) then
-                            return "Talk to Narancia","Storyline #8"
+                            consider("Talk to Narancia","Storyline #8",2)
                         elseif value:find("abbacchio",1,true) then
-                            return "Talk to Abbacchio","Storyline #9"
+                            consider("Talk to Abbacchio","Storyline #9",2)
                         elseif value:find("mista",1,true) then
                             if value:find("ghiaccio",1,true) or lastSource=="Storyline #11"
                                 or lastSource=="Storyline #12" then
-                                return "Talk to Mista about Ghiaccio","Storyline #12"
+                                consider("Talk to Mista about Ghiaccio","Storyline #12",2)
+                            else
+                                consider("Talk to Mista","Storyline #7",2)
                             end
-                            return "Talk to Mista","Storyline #7"
                         elseif value:find("bruno",1,true) then
                             if lastSource=="Storyline #15" or hasAny(value,{"castle","trish","diavolo","the boss"}) then
-                                return "Talk to Bruno at the castle","Storyline #16"
+                                consider("Talk to Bruno at the castle","Storyline #16",2)
+                            else
+                                consider("Talk to Bruno","Storyline #10",2)
                             end
-                            return "Talk to Bruno","Storyline #10"
                         elseif value:find("trish",1,true) then
                             if value:find("after fugo",1,true) or lastSource=="Storyline #11" then
-                                return "Talk to Trish after Fugo","Storyline #11"
+                                consider("Talk to Trish after Fugo","Storyline #11",2)
                             elseif value:find("after pesci",1,true) or lastSource=="Storyline #12" then
-                                return "Talk to Trish after Pesci","Storyline #13"
+                                consider("Talk to Trish after Pesci","Storyline #13",2)
+                            else
+                                consider("Talk to Trish","Storyline #11",2)
                             end
-                            return "Talk to Trish","Storyline #11"
                         elseif value:find("giorno",1,true) then
                             if lastSource=="Storyline #16" or value:find("diavolo",1,true) then
-                                return "Talk to Giorno about Diavolo","Storyline #17"
+                                consider("Talk to Giorno about Diavolo","Storyline #17",2)
                             elseif lastSource=="Storyline #4" or value:find("lighter",1,true) then
-                                return "Deliver Lighter to Giorno","Storyline #5"
+                                consider("Deliver Lighter to Giorno","Storyline #5",3)
+                            else
+                                consider("Talk to Giorno","Storyline #3",2)
                             end
-                            return "Talk to Giorno","Storyline #3"
                         end
                     end
                 end
             end
         end
     end
-    return nil,nil
+
+    return bestObjective,bestSource
 end
+
 function Context:StorySource()
     local panel=player().PlayerGui:FindFirstChild('Quests',true)
     local candidates, questNames = {}, {}
