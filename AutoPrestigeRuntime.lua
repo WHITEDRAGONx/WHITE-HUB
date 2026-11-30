@@ -596,7 +596,7 @@ end
 
 -- Read-only: reports which interaction Driver:Run would use for a Storyline key, in the same
 -- order (ReplicatedStorage.Dialogue definition -> live Workspace.Dialogues model -> ProximityPrompt).
--- It fires nothing and never reaches Driver:Run's EndDialogue compatibility branch.
+-- It fires nothing; Driver:Run refuses a blind fallback when no exact source can be resolved.
 function Driver:ResolveStory(npc)
     local index=tostring(npc):match("^Storyline #(%d+)$")
     if not index then return nil,"invalid Storyline index" end
@@ -1195,6 +1195,12 @@ function Context:StorySource()
 end
 function Context:TryStorySource()
     self:Check()
+    local cycleOk,cycleError=pcall(function() return self:EnsureStoryCycle() end)
+    if not cycleOk then
+        local reason="Storyline cycle reconciliation failed: "..tostring(cycleError)
+        self:Log("WARN","[SessionResume] "..reason)
+        return nil,reason
+    end
     local ok,source=pcall(self.StorySource,self)
     if ok and type(source)=="string" and source~="" then return source end
     local reason=ok and "story source is empty" or tostring(source)
