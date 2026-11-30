@@ -7,8 +7,9 @@
 -- AUTOPRESTIGE FIX: AutoPrestige-owned Stand summon, Stand camera and safe body hold.
 -- AUTOPRESTIGE VAMPIRE FIX: require actual quest progress before accepting NPC despawn as a kill;
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
--- Build COMBAT-AUTOPRESTIGE-20261129-R11-PRESTIGE-REBIND
--- AutoPrestige rebinds Hamon Breathing to L once per Prestige value, even when the Character instance is reused.
+-- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
+-- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
+-- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
 local Players = game:GetService("Players")
@@ -74,10 +75,6 @@ local itemFarmWasEnabled = false
 local SAFE_SPOT = CFrame.new(978, -42, -49)
 local lastSafeTeleportAt = 0
 local lastStandSummonLogAt = 0
--- Cache the Hamon key remap by Character AND Prestige; YBA may preserve Character across Prestige.
-local hamonKeyAssignedCharacter = nil
-local hamonKeyAssignedPrestige = nil
-
 -- R8: Vampire AutoPrestige uses the SAME owner/Stand positioning as NPC Farm (noclip, owner held
 -- under the Stand, velocity zeroed each frame). The R7 stand-only branch is removed: it left the
 -- owner free with collisions on while AutoPrestige's step callback also wrote the owner CFrame.
@@ -668,15 +665,17 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local skillLogSeen = {}
     local onStepDone = false
     local nextOnStepAt = 0
-    local nextHamonKeyAssignAt = 0
-    local nextHamonChargeInputAt = 0
     local hamonChargeActive = false
     local hamonMissingLogged = false
+    local hamonPulseInFlight = false
+    local nextHamonWarningLogAt = 0
 
-    -- Restore the original AutoPrestige behavior, but keep Hamon Breathing off G:
-    -- the Stand skill cycle may also use G. This runs only in AutoPrestige NPC combat.
+    -- Match the original AutoPrestige HamonCharge routine: while Hamon is at or
+    -- below getgenv().HamonCharge, repeatedly assign Hamon Breathing to L and
+    -- send InputBegan(L). Keep the pulse asynchronous so it cannot stall XenonLock.
+    -- L remains separate from the Stand skill key G.
     local function maintainAutoPrestigeHamonCharge()
-        if not isAutoPrestigeNPCCombat then return end
+        if not isAutoPrestigeNPCCombat or hamonPulseInFlight then return end
 
         local stats = Player:FindFirstChild("PlayerStats")
         local spec = stats and stats:FindFirstChild("Spec")
@@ -694,62 +693,53 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
         local env = getgenv and getgenv() or _G
         local threshold = tonumber(env.HamonCharge) or 90
-        local prestigeStat = stats:FindFirstChild("Prestige")
-        local currentPrestige = prestigeStat and tonumber(prestigeStat.Value) or 0
+        if hamonValue > threshold then
+            if hamonChargeActive then
+                hamonChargeActive = false
+                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Charge threshold reached | Hamon=%s | threshold=%s")
+                    :format(tostring(hamonValue), tostring(threshold)))
+            end
+            return
+        end
 
-        -- Rebind when Prestige changes even if YBA reuses the same Character instance.
-        -- Do this before the meter threshold check so the L bind is restored immediately
-        -- on the first AutoPrestige NPC combat after a Prestige reset.
-        local needsHamonRebind = hamonKeyAssignedCharacter ~= character
-            or hamonKeyAssignedPrestige ~= currentPrestige
-        if needsHamonRebind and tick() >= nextHamonKeyAssignAt then
-            nextHamonKeyAssignAt = tick() + 2
-            local bindOk, bindResult = pcall(function()
-                return auditedInvoke(remoteFunc, "AssignSkillKey", {
+        local remoteFunction = character:FindFirstChild("RemoteFunction") or remoteFunc
+        local remoteEvent = character:FindFirstChild("RemoteEvent")
+        if not remoteFunction or not remoteEvent then return end
+
+        hamonPulseInFlight = true
+        task.spawn(function()
+            local bindOk, bindErr = pcall(function()
+                auditedInvoke(remoteFunction, "AssignSkillKey", {
                     Type = "Spec",
                     Key = "Enum.KeyCode.L",
                     Skill = "Hamon Breathing",
                 })
             end)
-            if bindOk and bindResult ~= false then
-                hamonKeyAssignedCharacter = character
-                hamonKeyAssignedPrestige = currentPrestige
-                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Hamon Breathing assigned to L | Prestige=%s (separate from Stand G).")
-                    :format(tostring(currentPrestige)))
-            else
-                moduleLog("WARN", ("[CombatFarm][AutoPrestige][Hamon] Could not assign Hamon Breathing to L at Prestige=%s; will retry.")
-                    :format(tostring(currentPrestige)))
+            if not bindOk then
+                hamonPulseInFlight = false
+                if tick() >= nextHamonWarningLogAt then
+                    nextHamonWarningLogAt = tick() + 2
+                    moduleLog("WARN", "[CombatFarm][AutoPrestige][Hamon] AssignSkillKey(L) failed; retrying: " .. tostring(bindErr))
+                end
                 return
             end
-        end
 
-        if hamonValue > threshold then
-            if hamonChargeActive then
-                hamonChargeActive = false
-                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Charge threshold restored | Hamon=%s"):format(tostring(hamonValue)))
+            local inputOk, inputErr = pcall(function()
+                auditedFire(remoteEvent, "InputBegan", { Input = Enum.KeyCode.L })
+            end)
+            hamonPulseInFlight = false
+
+            if inputOk then
+                if not hamonChargeActive then
+                    hamonChargeActive = true
+                    moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Legacy charge pulse active | key=L | Hamon=%s | threshold=%s")
+                        :format(tostring(hamonValue), tostring(threshold)))
+                end
+            elseif tick() >= nextHamonWarningLogAt then
+                nextHamonWarningLogAt = tick() + 2
+                moduleLog("WARN", "[CombatFarm][AutoPrestige][Hamon] InputBegan(L) failed; retrying: " .. tostring(inputErr))
             end
-            return
-        end
-
-        if hamonKeyAssignedCharacter ~= character or hamonKeyAssignedPrestige ~= currentPrestige
-            or tick() < nextHamonChargeInputAt then return end
-        local remoteEvent = character:FindFirstChild("RemoteEvent")
-        if not remoteEvent then return end
-
-        local inputOk, inputErr = pcall(function()
-            auditedFire(remoteEvent, "InputBegan", { Input = Enum.KeyCode.L })
         end)
-        if inputOk then
-            nextHamonChargeInputAt = tick() + 0.2
-            if not hamonChargeActive then
-                hamonChargeActive = true
-                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Charging | key=L | Hamon=%s | threshold=%s")
-                    :format(tostring(hamonValue), tostring(threshold)))
-            end
-        else
-            nextHamonChargeInputAt = tick() + 1
-            moduleLog("WARN", "[CombatFarm][AutoPrestige][Hamon] Charge input failed: " .. tostring(inputErr))
-        end
     end
 
     moduleLog("INFO", ("[CombatFarm][XenonLock] Locked %s | hp=%s source=%s stand=%s"):format(
