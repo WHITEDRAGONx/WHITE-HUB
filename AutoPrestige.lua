@@ -20,7 +20,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
     moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
     moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
-    moduleLog("INFO","Build AP-STORY-20261129-R16-KOICHI-SUITCASE-RECOVERY; identify the Koichi delivery by its quest Tool and retry the #2 handoff until it is returned")
+    moduleLog("INFO","Build AP-STORY-20261129-R17-DIALOGUE-SKILL-DEFER; defer skill LearnSkill requests until combat and confirm Abbacchio-to-Bruno handoff")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -274,6 +274,9 @@ local function storyDialogue(sourceOverride,expectedQuest)
             return ctx:HasQuestTitle("Defeat Fugo")
         elseif expectedQuest=="Defeat Diavolo" then
             return ctx:HasQuestTitle("Defeat Diavolo")
+        elseif expectedQuest=="Talk to Bruno" then
+            local objective=ctx:StoryObjective()
+            return objective=="Talk to Bruno" or objective=="Meet Bruno"
         elseif expectedQuest=="Post-Ghiaccio handoff" then
             local objective=ctx:StoryObjective()
             return objective=="Talk to Bruno at the castle"
@@ -333,6 +336,7 @@ local function storyDialogue(sourceOverride,expectedQuest)
         or expectedQuest=="Post-Ghiaccio handoff"
         or expectedQuest=="Post-Bruno handoff"
         or expectedQuest=="Defeat Diavolo"
+        or expectedQuest=="Talk to Bruno"
         or expectedQuest=="Final story reward"
     auditStage("STORY_DIALOGUE_REQUEST",{source=source,expected=expectedQuest or "quest fingerprint"})
     local ok,result,dialogueReason=pcall(function()
@@ -456,16 +460,21 @@ local function advanceKnownStoryDialogue()
     local nextSource=STORY_DIALOGUE_NEXT[current]
     if not nextSource then return false end
     moduleLog("INFO","[AutoPrestige] Storyline handoff "..current.." -> "..nextSource)
-    local expected=nextSource=="Storyline #16" and "Post-Bruno handoff"
-        or (nextSource=="Storyline #17" and "Defeat Diavolo" or nil)
+    local expected=nextSource=="Storyline #10" and "Talk to Bruno"
+        or (nextSource=="Storyline #16" and "Post-Bruno handoff"
+        or (nextSource=="Storyline #17" and "Defeat Diavolo" or nil))
     storyDialogue(nextSource,expected)
     ctx:Wait(0.2)
     return true
 end
 
 -- Auto Prestige delegates NPC combat to the shared CombatFarm/XenonLock core.
+-- Skill remotes are deferred until an actual NPC fight so they do not compete
+-- with the game's Storyline dialogue RemoteFunction traffic.
+local allocateSkills
 local function killNPC(npcName,playerDistance,dontDestroyOnKill,extraParameters)
     ctx:Check()
+    if allocateSkills then allocateSkills() end
     local combat=modules.CombatFarm
     if not combat or type(combat.DefeatTarget)~="function" then
         error("AP_COMBAT_API_MISSING",0)
@@ -544,7 +553,8 @@ local function checkPrestige(level, prestige)
 end
 
 local skillAllocationPending=false
-local function allocateSkills()
+allocateSkills = function()
+    if ctx.pending then return end
     local currentStand=LocalPlayer.PlayerStats.Stand.Value
     if ctx.skillCharacter==Character and ctx.skillStand==currentStand then return end
     if skillAllocationPending then return end
@@ -553,23 +563,30 @@ local function allocateSkills()
     skillAllocationPending=true
 
     -- Skill allocation is optional support, never a gate in the story worker.
-    -- A yielding LearnSkill RemoteFunction must not freeze AutoPrestige progress.
-    local skills={
-        {Skill="Destructive Power V",SkillTreeType="Stand"},
-        {Skill="Destructive Power IV",SkillTreeType="Stand"},
-        {Skill="Destructive Power III",SkillTreeType="Stand"},
-        {Skill="Destructive Power II",SkillTreeType="Stand"},
-        {Skill="Destructive Power I",SkillTreeType="Stand"},
-    }
+    -- Run only when combat begins, not during NPC conversations. Hamon upgrades
+    -- get priority so Stand LearnSkill calls cannot postpone their requests.
+    local skills={}
     if LocalPlayer.PlayerStats.Spec.Value=="Hamon (William Zeppeli)" then
         skills[#skills+1]={Skill="Hamon Punch III",SkillTreeType="Spec"}
         skills[#skills+1]={Skill="Lung Capacity III",SkillTreeType="Spec"}
         skills[#skills+1]={Skill="Breathing Technique III",SkillTreeType="Spec"}
     end
+    for _,skillName in ipairs({
+        "Destructive Power V",
+        "Destructive Power IV",
+        "Destructive Power III",
+        "Destructive Power II",
+        "Destructive Power I",
+    }) do
+        skills[#skills+1]={Skill=skillName,SkillTreeType="Stand"}
+    end
 
     nativeTask.spawn(function()
         local completed,failed=0,0
         for _,skill in ipairs(skills) do
+            while ctx:Active() and ctx.pending do
+                nativeTask.wait(0.1)
+            end
             if not ctx:Active() then break end
             local character=LocalPlayer.Character
             local remote=character and character:FindFirstChild("RemoteFunction")
@@ -593,6 +610,7 @@ local function allocateSkills()
                 moduleLog("WARN","[AutoPrestige] Optional skill allocation failed for "
                     ..tostring(skill.Skill)..": "..tostring(reason))
             end
+            nativeTask.wait(0.15) -- spread LearnSkill requests instead of bursting the RemoteFunction
         end
         skillAllocationPending=false
         if ctx:Active() then
@@ -703,7 +721,6 @@ local function autoStoryStep()
     end
     ctx:QuestEntries(questPanel)
     ctx:EnsureStoryCycle() -- resets story state when Prestige changed; restores same-Prestige checkpoints
-    allocateSkills()
 
     local observedProgress,observedMaximum=questProgressState()
     local observedState=table.concat({
@@ -1167,7 +1184,8 @@ local function autoStoryStep()
 
     -- Recover cleanly when the executor/runtime is restarted mid-story. Only
     -- talk objectives get mapped here; combat targets remain handled by XenonLock.
-    if talkObjective and mappedStorySource and mappedStorySource~=ctx.storySource
+    if talkObjective and mappedStorySource
+        and (mappedStorySource~=ctx.storySource or storyObjective=="Talk to Abbacchio")
         and not hasQuest(questPanel,"Defeat Fugo And His Purple Haze")
         and not hasQuest(questPanel,"Defeat Pesci")
         and not hasQuest(questPanel,"Defeat Ghiaccio")
@@ -1178,6 +1196,8 @@ local function autoStoryStep()
             .." ("..tostring(storyObjective)..")")
         if storyObjective=="Talk to Trish after Fugo" then
             storyDialogue(mappedStorySource,"Defeat Pesci")
+        elseif storyObjective=="Talk to Abbacchio" then
+            storyDialogue(mappedStorySource,"Talk to Bruno")
         elseif storyObjective=="Talk to Bruno at the castle" then
             storyDialogue(mappedStorySource,"Post-Bruno handoff")
         elseif storyObjective=="Talk to Giorno about Diavolo" then
