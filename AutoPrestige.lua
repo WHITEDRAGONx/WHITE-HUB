@@ -973,6 +973,7 @@ local function autoStoryStep()
         local currentIndex=tonumber(tostring(ctx.storySource or ""):match("^Storyline #(%d+)$")) or 0
         local changed=previousIndex~=checkpointIndex or previousHigh~=highestIndex
             or record.source~=checkpointSavedSource or record.highestSource~=highestSource
+            or record.pesciDefeated~=true or record.pesciTurnedIn~=true
         if changed then
             local persisted,persistErr=ctx:SaveStoryRecord(function(r)
                 r.index=checkpointIndex; r.source=checkpointSavedSource
