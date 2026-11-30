@@ -648,7 +648,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R21-PLAYER-TARGET-R1-UI-RESTORE")
+LOG("BOOT", "Main loader build MAIN-20261129-R22-PLAYER-TARGET-R2-CONSOLE-THROTTLED")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -892,8 +892,8 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        revision = "5c06929bac21736d652902a19969c5a1245e873d",
-        expectedMarker = "SILVER-V5-PUBLIC-20261127-PLAYER-TARGET-R1",
+        revision = "3503e94f0ae719eaa3bec15b02376f8cb0b920f5",
+        expectedMarker = "SILVER-V5-PUBLIC-20261129-PLAYER-TARGET-R2-CONSOLE-THROTTLED",
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua" },
