@@ -424,14 +424,15 @@ local function requestNativeLow(epoch)
         if not list then report("unavailable","Native menu unavailable; local effects only","WARN");return end
 
         local previous=nativeRequests[hud]
+        if previous and previous.inFlight then
+            nativeIssued=nativeIssued or previous.issued==true
+            report(previous.state or "requested","Native request is still running; waiting for its UI result")
+            return
+        end
         if previous and previous.issued then
             nativeIssued=true
             if previous.state=="control_removed" then
                 report("control_removed","Control removed after request; session change")
-                return
-            end
-            if previous.inFlight then
-                report(previous.state or "requested","Native request is still running; waiting for its UI result")
                 return
             end
             local attempts=tonumber(previous.attempts) or 1
@@ -461,7 +462,6 @@ local function requestNativeLow(epoch)
         if not dispatch then report("unsupported",route.."; local effects only","WARN");return end
 
         local record=previous or {attempts=0}
-        record.issued=false
         record.state="pending"
         record.route=route
         record.attempts=(tonumber(record.attempts) or 0)+1
