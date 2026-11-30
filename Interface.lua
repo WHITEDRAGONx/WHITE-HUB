@@ -814,7 +814,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261129-PLAYER-TARGET-R2-CONSOLE-THROTTLED"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261127-PLAYER-TARGET-R1"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2704,8 +2704,6 @@ function UI:Create()
     if errorStroke then errorStroke.Color = THEME.RED or Color3.fromRGB(190,72,72) end
 
     local function refreshConsole()
-        -- Avoid rebuilding and measuring the console while its tab is hidden.
-        if not ConsolePage.Visible then return end
         if not _runtimeLog then
             consoleStatus.Text = " Runtime log unavailable"
             logLabel.Text = "RuntimeLog was not provided by Main.lua."
@@ -2720,10 +2718,6 @@ function UI:Create()
         end
 
         local text = _runtimeLog:GetText()
-        -- Bound only the live display; Copy All continues to export the full log.
-        if #text > 12000 then
-            text = "[... older console output omitted from live view ...]\\n" .. text:sub(-12000)
-        end
         logLabel.Text = text
 
         task.defer(function()
@@ -2914,16 +2908,12 @@ function UI:Create()
         refreshConsole()
     end)
 
-    trackConnection(ConsolePage:GetPropertyChangedSignal("Visible"):Connect(function()
-        if ConsolePage.Visible then refreshConsole() end
-    end))
-
     if _runtimeLog and type(_runtimeLog.Subscribe) == "function" then
         local consoleRefreshPending = false
         trackConnection(_runtimeLog:Subscribe(function()
-            if not ConsolePage.Visible or consoleRefreshPending then return end
+            if consoleRefreshPending then return end
             consoleRefreshPending = true
-            task.delay(0.5, function()
+            task.delay(0.15, function()
                 consoleRefreshPending = false
                 if logLabel and logLabel.Parent then
                     refreshConsole()
