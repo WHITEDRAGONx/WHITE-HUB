@@ -20,6 +20,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
     moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
     moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
+    moduleLog("INFO","Build AP-STORY-20261129-R14-PESCI-MISTA-HANDOFF; post-Pesci turn-in uses Mista #12 and persists the Ghiaccio handoff")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -220,6 +221,8 @@ local function storyDialogue(sourceOverride,expectedQuest)
             return maximum==1 and progress==0 and ctx:QuestFingerprint()~=before
         elseif expectedQuest=="Defeat Pesci" then
             return ctx:HasQuestTitle("Defeat Pesci")
+        elseif expectedQuest=="Defeat Ghiaccio" then
+            return ctx:HasQuestTitle("Defeat Ghiaccio")
         elseif expectedQuest=="Defeat Fugo" then
             return ctx:HasQuestTitle("Defeat Fugo")
         elseif expectedQuest=="Defeat Diavolo" then
@@ -274,8 +277,11 @@ local function storyDialogue(sourceOverride,expectedQuest)
     local label="Story "..source
     if source=="Storyline #11" and expectedQuest=="Defeat Pesci" then
         label="Story Trish after Fugo"
+    elseif source=="Storyline #12" and expectedQuest=="Defeat Ghiaccio" then
+        label="Story Mista after Pesci"
     end
     local retryOnClose=expectedQuest=="First Giorno mission"
+        or expectedQuest=="Defeat Ghiaccio"
         or expectedQuest=="Post-Ghiaccio handoff"
         or expectedQuest=="Post-Bruno handoff"
         or expectedQuest=="Defeat Diavolo"
@@ -591,7 +597,7 @@ local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyCompl
         {"Collect $5,000 To Cover For Popo's Real Fortune",10},
         {"Defeat Fugo And His Purple Haze",11},
         {"Defeat Pesci",12},
-        {"Defeat Ghiaccio",14},
+        {"Defeat Ghiaccio",12},
         {"Defeat Diavolo",17},
         {"Take down 3 vampires",nil},
     }
@@ -803,7 +809,7 @@ local function autoStoryStep()
     local isPesciQuest=storyObjective=="Defeat Pesci"
         or hasCurrentStoryQuest(questPanel,"Defeat Pesci",12)
     local isGhiaccioQuest=storyObjective=="Defeat Ghiaccio"
-        or hasCurrentStoryQuest(questPanel,"Defeat Ghiaccio",14)
+        or hasCurrentStoryQuest(questPanel,"Defeat Ghiaccio",12)
     local isDiavoloQuest=storyObjective=="Defeat Diavolo"
         or hasCurrentStoryQuest(questPanel,"Defeat Diavolo",17)
     local hasHamonSpec=LocalPlayer.PlayerStats.Spec.Value=="Hamon (William Zeppeli)"
@@ -934,17 +940,35 @@ local function autoStoryStep()
         return true
     end
 
+    if ctx.pesciDefeated and not ctx.pesciTurnedIn then
+        if isGhiaccioQuest then
+            moduleLog("INFO","[AutoPrestige] Ghiaccio quest is already active; confirming Mista #12 handoff without refarming Pesci")
+            saveStoryMilestone("pesciTurnedIn")
+        else
+            moduleLog("INFO","[AutoPrestige] Pesci is already defeated; retrying Mista Storyline #12 for the Ghiaccio quest")
+            if storyDialogue("Storyline #12","Defeat Ghiaccio") then
+                saveStoryMilestone("pesciTurnedIn")
+            end
+            ctx:Wait(0.5)
+            return true
+        end
+    end
+
     -- A manually accepted Ghiaccio mission is stronger evidence than the
     -- previous dialogue checkpoint. Persist it before any dialogue handoff.
     if isGhiaccioQuest and not ctx.storyPreviouslyCompleted then
-        local checkpointSource="Storyline #14"
+        -- A visible Ghiaccio objective proves the Mista #12 handoff happened,
+        -- even when the user accepted it manually after an interrupted Pesci turn-in.
+        ctx.pesciDefeated=true
+        ctx.pesciTurnedIn=true
+        local checkpointSource="Storyline #12"
         -- Computed against THIS Prestige cycle's record only (never an earlier cycle's).
         local record=ctx:LoadStoryRecord(storyPrestige)
         local previousIndex=tonumber(record.index) or 0
         local previousHigh=tonumber(record.highestIndex) or previousIndex
-        local checkpointIndex=math.max(previousIndex,14)
+        local checkpointIndex=math.max(previousIndex,12)
         local checkpointSavedSource=checkpointIndex==14 and checkpointSource or (record.source or checkpointSource)
-        local highestIndex=math.max(previousHigh,14)
+        local highestIndex=math.max(previousHigh,12)
         local highestSource=highestIndex==14 and checkpointSource or (record.highestSource or record.source or checkpointSavedSource)
         local currentIndex=tonumber(tostring(ctx.storySource or ""):match("^Storyline #(%d+)$")) or 0
         local changed=previousIndex~=checkpointIndex or previousHigh~=highestIndex
@@ -953,9 +977,10 @@ local function autoStoryStep()
             local persisted,persistErr=ctx:SaveStoryRecord(function(r)
                 r.index=checkpointIndex; r.source=checkpointSavedSource
                 r.highestIndex=highestIndex; r.highestSource=highestSource
+                r.pesciDefeated=true; r.pesciTurnedIn=true
             end)
             if persisted then
-                moduleLog("INFO","[SessionResume] Active Defeat Ghiaccio quest confirmed; saved Storyline #14 checkpoint at Prestige "
+                moduleLog("INFO","[SessionResume] Active Defeat Ghiaccio quest confirmed from Mista #12; saved checkpoint at Prestige "
                     ..tostring(storyPrestige).." (this cycle only)")
             else
                 moduleLog("WARN","[SessionResume] Could not persist active Ghiaccio checkpoint: "..tostring(persistErr))
@@ -1002,7 +1027,7 @@ local function autoStoryStep()
         elseif isFugoQuest then
             turnInSource="Storyline #11"
         elseif isPesciQuest then
-            turnInSource="Storyline #13"
+            turnInSource="Storyline #12"
         elseif isGhiaccioQuest then
             turnInSource="Storyline #14"
         elseif isDiavoloQuest then
@@ -1014,6 +1039,11 @@ local function autoStoryStep()
             local turnInConfirmed=false
             if isFugoQuest then
                 turnInConfirmed=storyDialogue(turnInSource,"Defeat Pesci")
+            elseif isPesciQuest then
+                ctx.pesciDefeated=true
+                saveStoryMilestone("pesciDefeated")
+                turnInConfirmed=storyDialogue(turnInSource,"Defeat Ghiaccio")
+                if turnInConfirmed then saveStoryMilestone("pesciTurnedIn") end
             elseif isGhiaccioQuest then
                 turnInConfirmed=storyDialogue(turnInSource,"Defeat Diavolo")
             elseif isDiavoloQuest then
@@ -1333,8 +1363,11 @@ local function autoStoryStep()
     elseif isPesciQuest then
         moduleLog("INFO", "[AutoPrestige] Quest: Pesci")
         if killNPC("Pesci", 15) then
+            saveStoryMilestone("pesciDefeated")
             task.wait(1)
-            storyDialogue("Storyline #13")
+            if storyDialogue("Storyline #12","Defeat Ghiaccio") then
+                saveStoryMilestone("pesciTurnedIn")
+            end
             return true
         else
             return true
