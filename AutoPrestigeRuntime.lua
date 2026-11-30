@@ -355,12 +355,12 @@ function Driver:Drive(ctx,confirmed,label,reopenOnClose)
                 closedSince=closedSince or os.clock()
                 if os.clock()-closedSince>=6.0 and callbackInFlight==0 then
                     cleanupDialogue(true)
-                    ctx:Log("WARN",label.." dialogue closed before expected quest replication; returning control to Trish retry handler")
+                    ctx:Log("WARN",label.." dialogue closed before expected quest replication; returning control to the Storyline retry handler")
                     return false,"dialogue-closed-unconfirmed"
                 end
             elseif os.clock()-driveStartedAt>=5 then
                 cleanupDialogue(true)
-                ctx:Log("WARN",label.." prompt fired but no DialogueGui appeared; returning control to Trish retry handler")
+                ctx:Log("WARN",label.." prompt fired but no DialogueGui appeared; returning control to the Storyline retry handler")
                 return false,"dialogue-not-opened"
             end
         end
