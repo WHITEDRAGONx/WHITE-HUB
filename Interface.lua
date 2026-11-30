@@ -290,7 +290,7 @@ local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local Settings = {}
-local BUILD = "SETTINGS-YBA-20261018-R6-FPS-UNCAP"
+local BUILD = "SETTINGS-YBA-20261129-R7-LOWGFX-RETRY"
 local config, logger, ui, statusLabel, fpsLabel, overlayFpsLabel
 local alive, capOn, lowOn, blackOn, unlockOn = false, false, false, false, false
 local lowEpoch, lowConnections = 0, {}
@@ -812,7 +812,7 @@ function Settings:Build(page,owner,makeToggle,theme)
     statusLabel=owner:AddLabel(page,"")
     statusLabel.Size=UDim2.new(1,-4,0,86); statusLabel.TextWrapped=true; statusLabel.TextSize=10
     statusLabel.TextColor3=theme.MUTED
-    local note=owner:AddLabel(page,"Graphics: includes one native YBA Low GFX request.\nNative changes may need a rejoin to undo.\nEnable Black screen manually each load.")
+    local note=owner:AddLabel(page,"Graphics: includes one native YBA Low GFX request (one guarded retry if unconfirmed).\nNative changes may need a rejoin to undo.\nEnable Black screen manually each load.")
     note.Size=UDim2.new(1,-4,0,52); note.TextWrapped=true; note.TextSize=10
     ui=owner; refresh()
 end
