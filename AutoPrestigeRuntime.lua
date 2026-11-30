@@ -1211,6 +1211,10 @@ function Context:HasStoryDefinition(npc)
     self:Check()
     return Dialogue:HasStoryDefinition(npc)
 end
+function Context:ResolveStorySource(npc)
+    self:Check()
+    return Dialogue:ResolveStory(npc)
+end
 -- ===== Storyline record, scoped to the CURRENT Prestige cycle =====
 -- One active record per account in AutoPrestigeStoryProgress. It is only trusted when its prestige
 -- equals the live Prestige (legacy records without the field count only at Prestige 0). Records of
