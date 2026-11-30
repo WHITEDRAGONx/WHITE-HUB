@@ -840,7 +840,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261129-R15-PESCI-MISTA-HANDOFF'
+local AP_RUNTIME_BUILD='AP-STORY-20261129-R16-CREDITS-RESET'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1435,6 +1435,101 @@ function Context:MarkDiavoloDefeated()
     if audit then audit:Stage("AutoPrestige","DIAVOLO_DEFEATED",{source="Storyline #14",prestige=record.prestige}) end
     return true
 end
+function Context:WatchStoryCompletion()
+    local audit=modules and modules.RemoteAudit
+    if not audit or type(audit.Subscribe)~="function" then
+        self:Log("WARN","[CreditsSkip] RemoteAudit subscription unavailable; automatic credits reset is disabled")
+        return false
+    end
+    local localPlayer=player()
+    local remotePath="Workspace.Living."..tostring(localPlayer and localPlayer.Name or "")..".RemoteEvent"
+    local connection=audit:Subscribe(function(record)
+        if not self:Active() or self.storyCompletedRemoteAt then return end
+        if type(record)~="table" or record.Kind~="STAGE" or record.Module~="GameFlow" then return end
+        local detail=tostring(record.Detail or "")
+        if not detail:find("INBOUND_DIALOGUE_QUEST_REMOTE_EVENT",1,true)
+            or not detail:find(remotePath,1,true)
+            or not detail:find("Storyline Completed",1,true) then
+            return
+        end
+        local finalDialogueActive=self.pending and self.pending.npc=="Storyline #14"
+        if self.storyDiavoloDefeated~=true and not finalDialogueActive then return end
+        self.storyCompletedRemoteAt=os.clock()
+        self:Log("INFO","[CreditsSkip] Inbound Storyline Completed event detected on the local Character.RemoteEvent; 10-second reset timer started")
+    end)
+    if not connection then
+        self:Log("WARN","[CreditsSkip] Could not subscribe to Storyline completion events; automatic credits reset is disabled")
+        return false
+    end
+    self.connections[#self.connections+1]=connection
+    return true
+end
+
+function Context:SkipStoryCreditsReset()
+    self:Check()
+    local eventAt=tonumber(self.storyCompletedRemoteAt)
+    if not eventAt or self.creditsResetDone then return false end
+
+    local remaining=10-(os.clock()-eventAt)
+    if remaining>0 then
+        self:Log("INFO","[CreditsSkip] Waiting "..string.format("%.1f",remaining).."s from the server Storyline Completed event before resetting")
+        self:Wait(remaining)
+    end
+    self:Check()
+    if self.storyFinalComplete~=true or self.storyPreviouslyCompleted~=true then
+        self:Log("WARN","[CreditsSkip] Reset canceled because the final Storyline completion was not persisted")
+        return false
+    end
+
+    local localPlayer=player()
+    local oldCharacter=localPlayer and localPlayer.Character
+    local humanoid=oldCharacter and oldCharacter:FindFirstChildOfClass("Humanoid")
+    if not oldCharacter or not humanoid or humanoid.Health<=0 then
+        self:Log("WARN","[CreditsSkip] Reset skipped because the local character is not alive")
+        return false
+    end
+
+    self.creditsResetDone=true
+    self:Log("INFO","[CreditsSkip] Ten seconds elapsed; requesting one character reset to skip the credits")
+    local resetOk,resetErr=pcall(function()
+        oldCharacter:BreakJoints()
+    end)
+    if not resetOk then
+        resetOk,resetErr=pcall(function()
+            humanoid.Health=0
+            humanoid:ChangeState(Enum.HumanoidStateType.Dead)
+        end)
+    end
+    if not resetOk then
+        self.creditsResetDone=false
+        self:Log("WARN","[CreditsSkip] Character reset request failed: "..tostring(resetErr))
+        return false
+    end
+
+    local deadline=os.clock()+25
+    local respawned=false
+    while self:Active() and os.clock()<deadline do
+        local newCharacter=localPlayer.Character
+        local newHumanoid=newCharacter and newCharacter:FindFirstChildOfClass("Humanoid")
+        if newCharacter and newCharacter~=oldCharacter and newCharacter.Parent
+            and newHumanoid and newHumanoid.Health>0
+            and newCharacter:FindFirstChild("HumanoidRootPart") then
+            respawned=true
+            break
+        end
+        self:Wait(0.1)
+    end
+    self:Check()
+    if not respawned then
+        self:Log("WARN","[CreditsSkip] Reset was requested but respawn was not confirmed within 25s; no second reset will be attempted")
+        return false
+    end
+
+    self:Wait(0.5)
+    self:Log("INFO","[CreditsSkip] Respawn confirmed; continuing the Vampire prestige route in the same server")
+    return true
+end
+
 function Context:MarkStoryCompleted()
     self:Check()
     local persisted,persistErr,record=self:SaveStoryRecord(function(r)
@@ -1456,6 +1551,7 @@ function Context:MarkStoryCompleted()
     log('INFO','[SessionResume] Storyline #14 completion confirmed and persisted for Prestige '..tostring(record.prestige)..'; main-story recovery is disabled for this cycle only.')
     local audit=modules and modules.RemoteAudit
     if audit then audit:Stage("AutoPrestige","STORY_COMPLETED",{source="Storyline #14",prestige=record.prestige}) end
+    self:SkipStoryCreditsReset()
     return true
 end
 
@@ -1738,6 +1834,7 @@ function Runtime:Start()
     local ctx=current
     ctx.Task={wait=function(seconds) return ctx:Wait(seconds) end,
         spawn=function(fn,...) return ctx:Spawn(fn,...) end}
+    ctx:WatchStoryCompletion()
     -- Story state is scoped to the CURRENT Prestige cycle. If Prestige is not
     -- replicated yet this returns false and the story worker retries on its next tick.
     local cycleOk,cycleErr=pcall(function() return ctx:EnsureStoryCycle() end)
