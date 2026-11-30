@@ -896,7 +896,7 @@ local moduleFiles = {
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
-        expectedMarker = "AP-STORY-20261129-R13-CYCLE-SCOPED-RECORD",
+        expectedMarker = "AP-STORY-20261129-R14-EARLY-BOSS-HANDOFF",
     },
     { key = "Farm", file = "Farm.lua" },
 }
@@ -919,14 +919,14 @@ end
 -- AutoPrestige is a standalone worker rather than a table module. Download and
 -- compile it during boot so a missing/broken file aborts before the main UI starts.
 local AUTO_PRESTIGE_REVISION = nil -- Follow main; avoid stale immutable pins during beta updates.
-local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER"
+local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE"
 local autoPrestigeSource, autoPrestigeFetchErr = fetchSource("AutoPrestige.lua", AUTO_PRESTIGE_REVISION)
 if not autoPrestigeSource then
     abortBoot("AutoPrestige", "DOWNLOAD", autoPrestigeFetchErr, autoPrestigeFetchErr)
     return
 end
 if not autoPrestigeSource:find(EXPECTED_AUTO_PRESTIGE_BUILD, 1, true) then
-    local reason = "AutoPrestige source does not match expected build R12-LUCA-HANDOFF-FILTER; refusing stale source."
+    local reason = "AutoPrestige source does not match expected build R13-LUCA-BRUNO-STATE; refusing stale source."
     abortBoot("AutoPrestige", "VERSION CHECK", reason, reason)
     return
 end
