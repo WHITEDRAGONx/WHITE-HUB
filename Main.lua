@@ -879,9 +879,9 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        -- R8 is pinned to the immutable commit so Main cannot load a stale/moving CombatFarm.
-        revision = "a3c6dc1f30cbc3a124b09cf394fbd0e7b856b001",
-        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R8-VAMPIRE-NPCFARM-POSITIONING",
+        -- R9 adds a bounded NPC-only M1 boost; PvP remains single-request.
+        revision = "2275e503477222f3ca69a4437a49985c285dc95b",
+        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R9-NPC-M1-BOOST",
     },
     { key = "StandFarm", file = "StandFarm.lua" },
     {
