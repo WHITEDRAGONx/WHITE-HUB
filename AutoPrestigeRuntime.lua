@@ -840,7 +840,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261129-R14-EARLY-BOSS-HANDOFF'
+local AP_RUNTIME_BUILD='AP-STORY-20261129-R15-PESCI-MISTA-HANDOFF'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1095,7 +1095,7 @@ function Context:StoryObjective()
                     elseif value:find("defeat pesci",1,true) then
                         return "Defeat Pesci","Storyline #12"
                     elseif value:find("defeat ghiaccio",1,true) then
-                        return "Defeat Ghiaccio","Storyline #14"
+                        return "Defeat Ghiaccio","Storyline #12"
                     elseif value:find("defeat diavolo",1,true) then
                         return "Defeat Diavolo","Storyline #17"
                     end
@@ -1113,8 +1113,9 @@ function Context:StoryObjective()
                         elseif value:find("abbacchio",1,true) then
                             return "Talk to Abbacchio","Storyline #9"
                         elseif value:find("mista",1,true) then
-                            if value:find("ghiaccio",1,true) or lastSource=="Storyline #13" then
-                                return "Talk to Mista about Ghiaccio","Storyline #14"
+                            if value:find("ghiaccio",1,true) or lastSource=="Storyline #11"
+                                or lastSource=="Storyline #12" then
+                                return "Talk to Mista about Ghiaccio","Storyline #12"
                             end
                             return "Talk to Mista","Storyline #7"
                         elseif value:find("bruno",1,true) then
@@ -1228,6 +1229,7 @@ local STORY_CYCLE_FIELDS={
     'vampireQuestQuestConfirmed','lastVampireQuestAttemptAt','lastPostDiavoloRecoveryAt',
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
     'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
+    'pesciDefeated','pesciTurnedIn',
 }
 local function readStoryPrestige()
     return tonumber(stat('Prestige')) -- nil until PlayerStats.Prestige replicates; never defaulted to 0
@@ -1256,6 +1258,8 @@ local function archiveStoryRecord(record)
         lucaTurnedIn=record.lucaTurnedIn==true,
         bucciaratiDefeated=record.bucciaratiDefeated==true,
         bucciaratiTurnedIn=record.bucciaratiTurnedIn==true,
+        pesciDefeated=record.pesciDefeated==true,
+        pesciTurnedIn=record.pesciTurnedIn==true,
     }
 end
 -- Returns record, why, store, key, archive. The record is never a previous cycle's record.
@@ -1308,6 +1312,8 @@ function Context:EnsureStoryCycle()
         self.lucaTurnedIn=record.lucaTurnedIn==true
         self.bucciaratiDefeated=record.bucciaratiDefeated==true
         self.bucciaratiTurnedIn=record.bucciaratiTurnedIn==true
+        self.pesciDefeated=record.pesciDefeated==true
+        self.pesciTurnedIn=record.pesciTurnedIn==true
 
         local savedIndex=tonumber(record.index)
         local restoreSource=record.source
