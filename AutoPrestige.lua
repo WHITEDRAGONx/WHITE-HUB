@@ -17,6 +17,7 @@ local function auditStage(stage,details)
 end
 support:Register(function(ctx)
     moduleLog("INFO","Build AP-AFK-20261129-R10.23-PRESTIGE-MASTER-PROMPT; open Prestige Master and confirm server Prestige increase")
+    moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -178,6 +179,23 @@ local function endDialogue(NPC, Dialogue, Option)
     end,"NPC "..NPC)
 end
 
+-- Giorno's first mission is accepted only by observed quest state: the Security Guards title is
+-- visible, or PlayerStats reports the 5-step counter with progress remaining. A dialogue, a button
+-- click or the generic "Patch" row alone is never acceptance.
+local function storyStartAccepted()
+    if ctx:HasQuestTitle("Help Giorno by Defeating Security Guards") then
+        return true,"quest title visible"
+    end
+    local stats=LocalPlayer:FindFirstChild("PlayerStats")
+    local progressValue=stats and stats:FindFirstChild("QuestProgress")
+    local maximumValue=stats and stats:FindFirstChild("QuestMaxProgress")
+    local progress,maximum=tonumber(progressValue and progressValue.Value),tonumber(maximumValue and maximumValue.Value)
+    if maximum==5 and progress~=nil and progress<maximum then
+        return true,"QuestMaxProgress=5, QuestProgress="..tostring(progress)
+    end
+    return false,"QuestProgress="..tostring(progress).." QuestMaxProgress="..tostring(maximum)
+end
+
 local function storyDialogue(sourceOverride,expectedQuest)
     local source=sourceOverride
     if not source then
@@ -190,7 +208,9 @@ local function storyDialogue(sourceOverride,expectedQuest)
     end
     local before=ctx:QuestFingerprint()
     local function confirmed()
-        if expectedQuest=="Defeat Pesci" then
+        if expectedQuest=="First Giorno mission" then
+            return (storyStartAccepted())
+        elseif expectedQuest=="Defeat Pesci" then
             return ctx:HasQuestTitle("Defeat Pesci")
         elseif expectedQuest=="Defeat Fugo" then
             return ctx:HasQuestTitle("Defeat Fugo")
@@ -231,11 +251,24 @@ local function storyDialogue(sourceOverride,expectedQuest)
         return false,"retry cooldown"
     end
 
+    if source=="Storyline #1" then
+        -- Resolve first (read-only) and decline instead of reaching Driver:Run's old compatibility path.
+        local resolved,summary=ctx:ResolveStorySource(source)
+        if not resolved then
+            ctx.storyDialogueRetryAfter[source]=os.clock()+10
+            ctx.storyDialogueCooldownLogged[source]=nil
+            auditStage("STORY_DIALOGUE_FAILED",{source=source,error="Giorno source unavailable",detail=summary})
+            moduleLog("WARN","[AutoPrestige] Storyline #1 skipped; no Giorno interaction resolved: "..tostring(summary))
+            return false,"story source unavailable"
+        end
+    end
+
     local label="Story "..source
     if source=="Storyline #11" and expectedQuest=="Defeat Pesci" then
         label="Story Trish after Fugo"
     end
-    local retryOnClose=expectedQuest=="Post-Ghiaccio handoff"
+    local retryOnClose=expectedQuest=="First Giorno mission"
+        or expectedQuest=="Post-Ghiaccio handoff"
         or expectedQuest=="Post-Bruno handoff"
         or expectedQuest=="Defeat Diavolo"
         or expectedQuest=="Final story reward"
@@ -255,6 +288,70 @@ local function storyDialogue(sourceOverride,expectedQuest)
     ctx.storyDialogueCooldownLogged[source]=nil
     auditStage("STORY_DIALOGUE_CONFIRMED",{source=source,expected=expectedQuest or "quest fingerprint"})
     return result
+end
+
+-- Starts a new Storyline cycle with Giorno's first mission (key "Storyline #1"). The driver resolves the
+-- interaction in this order: ReplicatedStorage.Dialogue["Storyline #1"] -> live Workspace.Dialogues model
+-- ("Storyline #1 (Giorno)") -> ProximityPrompt, firing Character.RemoteEvent PromptTriggered (or the
+-- prompt). The source is checked BEFORE interacting so the driver's blind EndDialogue compatibility
+-- branch is never used here. Attempts and the wait for the source are bounded; the end state is a clear
+-- AP_STORY_START_BLOCKED stop instead of an endless loop.
+local STORY_START_SOURCE="Storyline #1"
+local STORY_START_MAX_ATTEMPTS=3
+local STORY_START_SOURCE_WAIT=60
+local STORY_START_RETRY_SECONDS=12
+local function blockStoryStart(state,reason)
+    auditStage("STORY_START_BLOCKED",{source=STORY_START_SOURCE,attempts=state.attempts,sourceChecks=state.sourceChecks,reason=reason})
+    moduleLog("ERROR","[AutoPrestige][StoryStart] Blocked: "..reason)
+    error("AP_STORY_START_BLOCKED: "..reason,0)
+end
+local function startStoryCycle()
+    local state=ctx.storyStart
+    if not state then
+        state={attempts=0,sourceChecks=0,startedAt=os.clock(),nextAt=0,lastSummary=nil}
+        ctx.storyStart=state
+    end
+    if storyStartAccepted() then return true end
+    if os.clock()<state.nextAt then ctx:Wait(0.2); return true end
+
+    local resolved,summary=ctx:ResolveStorySource(STORY_START_SOURCE)
+    if not resolved then
+        state.sourceChecks=state.sourceChecks+1
+        state.nextAt=os.clock()+5
+        moduleLog("WARN","[AutoPrestige][StoryStart] Giorno source not available (check "..tostring(state.sourceChecks)
+            .."): "..tostring(summary))
+        auditStage("STORY_START_SOURCE_MISSING",{source=STORY_START_SOURCE,checks=state.sourceChecks,detail=summary})
+        if os.clock()-state.startedAt>=STORY_START_SOURCE_WAIT then
+            blockStoryStart(state,"no Giorno source after "..tostring(STORY_START_SOURCE_WAIT).."s ("..tostring(summary)..")")
+        end
+        return true
+    end
+    if state.lastSummary~=summary then
+        state.lastSummary=summary
+        moduleLog("INFO","[AutoPrestige][StoryStart] Giorno source found via "..resolved.kind..": "..tostring(summary))
+    end
+    if state.attempts>=STORY_START_MAX_ATTEMPTS then
+        blockStoryStart(state,"Giorno interaction was not confirmed after "..tostring(state.attempts)
+            .." attempts; last state "..select(2,storyStartAccepted()))
+    end
+    local route=resolved.kind=="prompt" and "fireproximityprompt" or "Character.RemoteEvent PromptTriggered"
+    moduleLog("INFO","[AutoPrestige][StoryStart] Attempt "..tostring(state.attempts+1).."/"..tostring(STORY_START_MAX_ATTEMPTS)
+        ..": "..route.." on "..resolved.instance:GetFullName().."; expecting the Security Guards quest (title or QuestMaxProgress=5)")
+    auditStage("STORY_START_ATTEMPT",{source=STORY_START_SOURCE,attempt=state.attempts+1,via=resolved.kind,target=resolved.instance:GetFullName()})
+    local ok,result=storyDialogue(STORY_START_SOURCE,"First Giorno mission")
+    ctx:Check() -- storyDialogue swallows errors; honour a cancellation raised inside it
+    local accepted,evidence=storyStartAccepted()
+    if ok and accepted then
+        moduleLog("INFO","[AutoPrestige][StoryStart] Giorno mission accepted: "..tostring(evidence))
+        auditStage("STORY_START_ACCEPTED",{source=STORY_START_SOURCE,evidence=evidence})
+        ctx.storyStart=nil
+        return true
+    end
+    if result~="retry cooldown" then state.attempts=state.attempts+1 end
+    state.nextAt=os.clock()+STORY_START_RETRY_SECONDS
+    moduleLog("WARN","[AutoPrestige][StoryStart] Not confirmed ("..tostring(result).."); observed "..tostring(evidence)
+        .."; retrying in "..tostring(STORY_START_RETRY_SECONDS).."s (attempt "..tostring(state.attempts).."/"..tostring(STORY_START_MAX_ATTEMPTS)..")")
+    return true
 end
 
 -- These are dialogue-only transitions documented by the YBA Story/Trello route.
@@ -492,6 +589,7 @@ local function autoStoryStep()
         moduleLog("INFO",("[AutoPrestige] Quest panel became available after %.1fs; continuing first objective scan"):format(questPanelWait))
     end
     ctx:QuestEntries(questPanel)
+    ctx:EnsureStoryCycle() -- resets story state when Prestige changed; restores same-Prestige checkpoints
     allocateSkills()
 
     local observedProgress,observedMaximum=questProgressState()
@@ -581,8 +679,11 @@ local function autoStoryStep()
     -- active stage and reopen a completed earlier Storyline after rejoin.
     local storyLevel=tonumber(LocalPlayer.PlayerStats.Level.Value) or 0
     local storyPrestige=tonumber(LocalPlayer.PlayerStats.Prestige.Value) or 0
+    -- Level-window recoveries used to require Prestige 0. Story state is now scoped per Prestige cycle,
+    -- so the same recoveries apply while the current cycle's Storyline is still open.
+    local storyCycleOpen=not ctx.storyPreviouslyCompleted
     local savedStoryIndex=tonumber(tostring(ctx.storySource or ""):match("^Storyline #(%d+)$"))
-    if storyPrestige==0 and storyLevel>=13 and storyLevel<15
+    if storyCycleOpen and storyLevel>=13 and storyLevel<15
         and savedStoryIndex and savedStoryIndex>=4 and savedStoryIndex<10 then
         moduleLog("WARN","[AutoPrestige] Ignoring stale saved Storyline #"..tostring(savedStoryIndex)
             .." checkpoint at Level "..tostring(storyLevel).." before objective mapping; resuming from live progression/Trish #11")
@@ -756,59 +857,29 @@ local function autoStoryStep()
     local namedStoryQuest=hasKnownStoryQuest(questPanel) or koichiSuitcaseQuest or mappedCombatQuest
     local knownStoryQuest=genericGiornoGuardQuest or namedStoryQuest
 
-    -- On Prestige, YBA clears its quest UI. Use the account-wide confirmed
-    -- Storyline high-water mark to resume the current arc instead of replaying
-    -- the first missions. A completed #17 chain is never started again.
-    local liveStoryStage=0
-    if isSecurityQuest then liveStoryStage=1
-    elseif isLucaQuest then liveStoryStage=3
-    elseif isBucciaratiQuest then liveStoryStage=4
-    elseif isMoneyQuest then liveStoryStage=10
-    elseif isFugoQuest then liveStoryStage=11
-    elseif isPesciQuest then liveStoryStage=12
-    elseif isGhiaccioQuest then liveStoryStage=14
-    elseif isDiavoloQuest then liveStoryStage=14
-    elseif objectiveStoryIndex then liveStoryStage=objectiveStoryIndex end
-
     -- A manually accepted Ghiaccio mission is stronger evidence than the
-    -- previous dialogue checkpoint. Persist it before any dialogue handoff so
-    -- a Prestige/rejoin resumes at this arc instead of replaying old chapters.
+    -- previous dialogue checkpoint. Persist it before any dialogue handoff.
     if isGhiaccioQuest and not ctx.storyPreviouslyCompleted then
         local checkpointSource="Storyline #14"
-        local accountKey=tostring(LocalPlayer.UserId)
-        local saved=modules.Config:Get("AutoPrestigeStoryProgress")
-        if type(saved)~="table" then saved={} end
-        local previous=saved[accountKey]
-        local previousIndex=type(previous)=="table" and (tonumber(previous.index) or 0) or 0
-        local previousHigh=type(previous)=="table" and (tonumber(previous.highestIndex) or previousIndex) or 0
-        local previousSource=type(previous)=="table" and previous.source or nil
-        local previousHighSource=type(previous)=="table" and (previous.highestSource or previous.source) or nil
+        -- Computed against THIS Prestige cycle's record only (never an earlier cycle's).
+        local record=ctx:LoadStoryRecord(storyPrestige)
+        local previousIndex=tonumber(record.index) or 0
+        local previousHigh=tonumber(record.highestIndex) or previousIndex
         local checkpointIndex=math.max(previousIndex,14)
-        local checkpointSavedSource=checkpointIndex==14 and checkpointSource or (previousSource or checkpointSource)
+        local checkpointSavedSource=checkpointIndex==14 and checkpointSource or (record.source or checkpointSource)
         local highestIndex=math.max(previousHigh,14)
-        local highestSource=highestIndex==14 and checkpointSource or (previousHighSource or checkpointSavedSource)
+        local highestSource=highestIndex==14 and checkpointSource or (record.highestSource or record.source or checkpointSavedSource)
         local currentIndex=tonumber(tostring(ctx.storySource or ""):match("^Storyline #(%d+)$")) or 0
-        local checkpointRecord={
-            source=checkpointSavedSource,
-            index=checkpointIndex,
-            prestige=storyPrestige,
-            highestIndex=highestIndex,
-            highestSource=highestSource,
-            completed=(type(previous)=="table" and previous.completed==true)
-        }
-        local changed=type(previous)~="table"
-            or checkpointIndex>previousIndex
-            or highestIndex>previousHigh
-            or tonumber(previous.prestige)~=storyPrestige
-            or previous.source~=checkpointSavedSource
+        local changed=previousIndex~=checkpointIndex or previousHigh~=highestIndex
+            or record.source~=checkpointSavedSource or record.highestSource~=highestSource
         if changed then
-            saved[accountKey]=checkpointRecord
-            local persisted,persistErr=pcall(function()
-                modules.Config:Set("AutoPrestigeStoryProgress",saved)
+            local persisted,persistErr=ctx:SaveStoryRecord(function(r)
+                r.index=checkpointIndex; r.source=checkpointSavedSource
+                r.highestIndex=highestIndex; r.highestSource=highestSource
             end)
             if persisted then
                 moduleLog("INFO","[SessionResume] Active Defeat Ghiaccio quest confirmed; saved Storyline #14 checkpoint at Prestige "
-                    ..tostring(storyPrestige).." so Prestige will not replay earlier chapters")
+                    ..tostring(storyPrestige).." (this cycle only)")
             else
                 moduleLog("WARN","[SessionResume] Could not persist active Ghiaccio checkpoint: "..tostring(persistErr))
             end
@@ -818,28 +889,8 @@ local function autoStoryStep()
         ctx.storyResumeSource=highestSource
     end
 
-    local savedStoryHigh=tonumber(ctx.storyHighWaterIndex) or 0
-    if ctx.storyResumeAfterPrestige and ctx.storyPreviouslyCompleted then
-        ctx.storyResumeAfterPrestige=false
-        moduleLog("INFO","[AutoPrestige] Storyline was explicitly marked complete after the final Giorno reward; skipping repeated main-story quests")
-    elseif ctx.storyResumeAfterPrestige and savedStoryHigh>=11 and savedStoryHigh<=17 then
-        if liveStoryStage==0 or liveStoryStage<savedStoryHigh then
-            local resumeSource=savedStoryHigh>=17 and "Storyline #14" or (ctx.storyResumeSource or ctx.storySource)
-            if resumeSource and ctx:HasStoryDefinition(resumeSource) then
-                moduleLog("INFO","[AutoPrestige] Prestige carryover: resuming from last confirmed checkpoint "
-                    ..tostring(resumeSource).." instead of replaying early Storyline steps")
-                local expected=resumeSource=="Storyline #14"
-                    and (ctx.storyDiavoloDefeated and "Final story reward" or "Defeat Diavolo") or nil
-                local resumed=storyDialogue(resumeSource,expected)
-                if resumed and ctx.storyDiavoloDefeated then ctx:MarkStoryCompleted() end
-                ctx.storyResumeAfterPrestige=false
-                return true
-            end
-        else
-            ctx.storyResumeAfterPrestige=false
-            moduleLog("INFO","[AutoPrestige] Live Storyline objective is already at/after the saved Prestige checkpoint; following live quest state")
-        end
-    end
+    -- Prestige carryover removed: every Prestige restarts the Storyline (storyResumeAfterPrestige is always false).
+    ctx.storyResumeAfterPrestige=false
 
     if ctx.storyPreviouslyCompleted then
         koichiSuitcaseQuest=false
@@ -970,7 +1021,7 @@ local function autoStoryStep()
     if not knownStoryQuest and not mappedCombatQuest and not talkObjective
         and not ctx.storyPreviouslyCompleted and not ctx.storyDiavoloDefeated
         and ctx.storySource=="Storyline #14"
-        and storyPrestige==0 and storyLevel>=20 and storyLevel<50 then
+        and storyCycleOpen and storyLevel>=20 and storyLevel<50 then
         local retryAt=tonumber(ctx.lastPostGhiaccioRecoveryAt) or 0
         if os.clock()-retryAt>=12 then
             ctx.lastPostGhiaccioRecoveryAt=os.clock()
@@ -983,6 +1034,17 @@ local function autoStoryStep()
                 moduleLog("WARN","[AutoPrestige] Giorno Storyline #14 definition is not replicated yet: "..tostring(reason))
             end
         end
+        return true
+    end
+
+    -- New Storyline cycle: nothing confirmed yet in this Prestige cycle, no quest evidence and Level < 10.
+    -- Giorno #1 (Security Guards) is the first mission; see startStoryCycle for the interaction/confirmation.
+    local storyStartCandidate=not ctx.storyPreviouslyCompleted and ctx.storySource==nil
+        and (tonumber(ctx.storyHighWaterIndex) or 0)==0 and storyLevel<10
+        and not knownStoryQuest and not mappedCombatQuest and not talkObjective
+        and not hasLighter and not isSecurityQuest and questMaxProgress==0
+    if storyStartCandidate then
+        startStoryCycle()
         return true
     end
 
@@ -1001,7 +1063,7 @@ local function autoStoryStep()
     -- Level 11+ must resume from its saved Storyline, never restart at Bruno.
     if not knownStoryQuest and not talkObjective
         and ctx.storySource==nil
-        and storyPrestige==0 and storyLevel==10 then
+        and storyCycleOpen and storyLevel==10 then
         local brunoAvailable,brunoInfo=ctx:HasStoryDefinition("Storyline #4")
         if brunoAvailable then
             moduleLog("INFO","[AutoPrestige] No active Storyline objective; detected live Bruno Bucciarati #4 at Cafeteria. Starting lighter handoff.")
@@ -1017,7 +1079,7 @@ local function autoStoryStep()
     -- This path is also used when the quest UI only exposes a generic Sample row.
     local moneyNow=tonumber(LocalPlayer.PlayerStats.Money.Value) or 0
     local resumeTrishFromSaved=(ctx.storySource=="Storyline #10")
-    local resumeTrishFromLevel=(ctx.storySource==nil and storyPrestige==0
+    local resumeTrishFromLevel=(ctx.storySource==nil and storyCycleOpen
         and storyLevel>=13 and storyLevel<15)
     if not knownStoryQuest and not talkObjective
         and (resumeTrishFromSaved or resumeTrishFromLevel) and moneyNow>=5000 then
@@ -1039,7 +1101,7 @@ local function autoStoryStep()
     -- Storyline #11. Reuse that exact definition and wait for the Pesci row.
     local resumeTrishAfterFugoFromSaved=(ctx.storySource=="Storyline #11"
         or ctx.storySource=="Storyline #12")
-    local resumeTrishAfterFugoFromLevel=(ctx.storySource==nil and storyPrestige==0
+    local resumeTrishAfterFugoFromLevel=(ctx.storySource==nil and storyCycleOpen
         and storyLevel>=16 and storyLevel<=17)
     if not knownStoryQuest and not talkObjective
         and (resumeTrishAfterFugoFromSaved or resumeTrishAfterFugoFromLevel) then
