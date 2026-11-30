@@ -323,8 +323,8 @@ local function startFpsMonitor()
 end
 local nativeState, nativeMessage = "idle", "Not requested"
 local nativeIssued = false
--- The owner's R4 shows that YBA removes this control after activation. Keep an
--- issued request across Init/OFF to avoid toggling the native feature twice.
+-- The owner's R4 shows that YBA removes this control after activation. Keep request
+-- state across Init/OFF; only one guarded retry is allowed while the control remains.
 local nativeRequests = rawget(_G,"WhiteHubNativeLowGFXRequests")
 if type(nativeRequests)~="table" then
     nativeRequests=setmetatable({}, {__mode="k"})
@@ -402,6 +402,7 @@ local function nativeInput(button)
 end
 
 local function requestNativeLow(epoch)
+    local MAX_NATIVE_ATTEMPTS = 2
     local function active() return alive and lowOn and epoch==lowEpoch end
     local function report(state,message,level)
         if not active() then return end
@@ -409,6 +410,7 @@ local function requestNativeLow(epoch)
         log(level or "INFO","[NativeLowGFX] "..message)
         refresh()
     end
+
     task.spawn(function()
         local hud,list,row,button
         -- UI may not have loaded yet. This bounded wait is cancelled by OFF/reload.
@@ -420,16 +422,34 @@ local function requestNativeLow(epoch)
         end
         if not active() then return end
         if not list then report("unavailable","Native menu unavailable; local effects only","WARN");return end
+
         local previous=nativeRequests[hud]
         if previous and previous.issued then
             nativeIssued=true
             if previous.state=="control_removed" then
                 report("control_removed","Control removed after request; session change")
-            else
-                report(previous.state or "requested","Prior state="..tostring(previous.state).."; route="..tostring(previous.route).."; no retry")
+                return
             end
-            return
+            if previous.inFlight then
+                report(previous.state or "requested","Native request is still running; waiting for its UI result")
+                return
+            end
+            local attempts=tonumber(previous.attempts) or 1
+            local retryable=previous.state=="unconfirmed"
+                or previous.state=="observation_cancelled"
+                or previous.state=="requested"
+            if not retryable or attempts>=MAX_NATIVE_ATTEMPTS then
+                report(previous.state or "requested","Prior state="..tostring(previous.state)
+                    .."; attempts="..tostring(attempts).."; automatic retry limit reached")
+                return
+            end
+            if not row or not button or row.Parent~=list then
+                report("unavailable","Native control is no longer available; avoiding a duplicate toggle","WARN")
+                return
+            end
+            log("WARN","[NativeLowGFX] Previous request was not confirmed and the native control is still present; retrying once.")
         end
+
         if not row or not button then
             report("unavailable","Control absent: used already or unavailable","WARN");return
         end
@@ -439,30 +459,53 @@ local function requestNativeLow(epoch)
         local dispatch,route,count=nativeInput(button)
         if not active() then return end
         if not dispatch then report("unsupported",route.."; local effects only","WARN");return end
-        local record={issued=false,state="pending",route=route}
+
+        local record=previous or {attempts=0}
+        record.issued=false
+        record.state="pending"
+        record.route=route
+        record.attempts=(tonumber(record.attempts) or 0)+1
+        record.inFlight=true
         nativeRequests[hud]=record
         local finished,callOk=false,false
         task.spawn(function()
-            if not active() or nativeRequests[hud]~=record then return end
+            if not active() or nativeRequests[hud]~=record then
+                record.inFlight=false
+                finished=true
+                return
+            end
             local currentHud,currentList,currentRow,currentButton=nativeTarget()
             if currentHud~=hud or currentList~=list or currentRow~=row or currentButton~=button then
-                finished=true;return
+                record.inFlight=false
+                finished=true
+                return
             end
-            log("INFO","[NativeLowGFX] Dispatch route="..route.."; handlers="..tostring(count).."; result pending")
-            if not active() then return end
-            -- Set the guard before entering a yielding/native callback. A failure
-            -- may already have side effects, so never try another input afterward.
-            record.issued=true;record.state="requested"
+            log("INFO","[NativeLowGFX] Dispatch attempt="..tostring(record.attempts)
+                .." route="..route.."; handlers="..tostring(count).."; result pending")
+            if not active() then
+                record.inFlight=false
+                finished=true
+                return
+            end
+            -- Set the guard before entering a yielding/native callback. A second
+            -- dispatch is permitted only after the control remains present and the
+            -- first request times out unconfirmed; never double-fire concurrently.
+            record.issued=true
+            record.state="requested"
             nativeIssued=true
             nativeState,nativeMessage="requested","Request issued; waiting for native UI"
             local ok,result=pcall(dispatch)
             callOk=ok and result~=false
+            record.inFlight=false
             finished=true
         end)
+
         -- A game callback may yield. Observe its UI outcome for at most 8 seconds.
         for _=1,32 do
             if not active() then
-                if record.issued and record.state=="requested" then record.state="observation_cancelled" end
+                if record.issued and record.state=="requested" and not record.inFlight then
+                    record.state="observation_cancelled"
+                end
                 return
             end
             local currentHud,currentList=nativeTarget()
@@ -473,13 +516,23 @@ local function requestNativeLow(epoch)
             end
             if finished and not callOk then
                 record.state=record.issued and "failed" or "not_sent"
-                report(record.state,"Request failed/changed UI; no automatic retry","WARN");return
+                report(record.state,"Request failed/changed UI; no repeat dispatch after callback failure","WARN")
+                return
             end
             task.wait(0.25)
         end
+
         if not active() then return end
         record.state="unconfirmed"
-        report("unconfirmed","Request unconfirmed; no automatic retry","WARN")
+        if record.attempts<MAX_NATIVE_ATTEMPTS and not record.inFlight
+            and row.Parent==list then
+            report("retrying","First native request was unconfirmed; one guarded retry will run")
+            task.wait(0.75)
+            if active() then requestNativeLow(epoch) end
+            return
+        end
+        report("unconfirmed","Request still unconfirmed after "..tostring(record.attempts)
+            .." attempt(s); native control was not removed","WARN")
     end)
 end
 
