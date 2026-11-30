@@ -18,6 +18,7 @@ end
 support:Register(function(ctx)
     moduleLog("INFO","Build AP-AFK-20261129-R10.23-PRESTIGE-MASTER-PROMPT; open Prestige Master and confirm server Prestige increase")
     moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
+    moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -541,36 +542,45 @@ local function questProgressState()
     return tonumber(progress and progress.Value) or 0,tonumber(maximum and maximum.Value) or 0
 end
 
-local function hasKnownStoryQuest(panel)
-    for _,name in ipairs({
-        "Help Giorno by Defeating Security Guards",
-        "Defeat Leaky Eye Luca",
-        "Defeat Bucciarati",
-        "Return Koichi's Suitcase",
-        "Deliver Lighter to Giorno",
-        "Bring the Lighter to Giorno",
-        "Talk to the members of Bucciarati's gang",
-        "Meet the members of Bucciarati's gang",
-        "Talk to Fugo",
-        "Meet Fugo",
-        "Talk to Mista",
-        "Meet Mista",
-        "Talk to Narancia",
-        "Meet Narancia",
-        "Talk to Abbacchio",
-        "Meet Abbacchio",
-        "Talk to Bruno",
-        "Meet Bruno",
-        "Talk to Trish",
-        "Meet Trish",
-        "Collect $5,000 To Cover For Popo's Real Fortune",
-        "Defeat Fugo And His Purple Haze",
-        "Defeat Pesci",
-        "Defeat Ghiaccio",
-        "Defeat Diavolo",
-        "Take down 3 vampires",
-    }) do
-        if hasQuest(panel,name) then return true end
+local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyComplete)
+    -- The quest panel can keep completed rows visible after a handoff. Only count
+    -- objectives at or beyond the current Storyline checkpoint; Koichi's one-time
+    -- suitcase task is also retired as soon as #2 has completed it.
+    local entries={
+        {"Help Giorno by Defeating Security Guards",1},
+        {"Defeat Leaky Eye Luca",3},
+        {"Defeat Bucciarati",4},
+        {"Return Koichi's Suitcase",2},
+        {"Deliver Lighter to Giorno",5},
+        {"Bring the Lighter to Giorno",5},
+        {"Talk to the members of Bucciarati's gang",6},
+        {"Meet the members of Bucciarati's gang",6},
+        {"Talk to Fugo",6},
+        {"Meet Fugo",6},
+        {"Talk to Mista",7},
+        {"Meet Mista",7},
+        {"Talk to Narancia",8},
+        {"Meet Narancia",8},
+        {"Talk to Abbacchio",9},
+        {"Meet Abbacchio",9},
+        {"Talk to Bruno",10},
+        {"Meet Bruno",10},
+        {"Talk to Trish",11},
+        {"Meet Trish",11},
+        {"Collect $5,000 To Cover For Popo's Real Fortune",10},
+        {"Defeat Fugo And His Purple Haze",11},
+        {"Defeat Pesci",12},
+        {"Defeat Ghiaccio",14},
+        {"Defeat Diavolo",17},
+        {"Take down 3 vampires",nil},
+    }
+    for _,entry in ipairs(entries) do
+        local name,sourceIndex=entry[1],entry[2]
+        local fromEarlierStory=sourceIndex and activeStoryIndex and sourceIndex<activeStoryIndex
+        local retiredKoichi=koichiQuestAlreadyComplete and name=="Return Koichi's Suitcase"
+        if not fromEarlierStory and not retiredKoichi and hasQuest(panel,name) then
+            return true
+        end
     end
     return false
 end
@@ -691,52 +701,56 @@ local function autoStoryStep()
     end
 
     local storyObjective,mappedStorySource=ctx:StoryObjective()
-    local koichiSuitcaseQuest=storyObjective=="Return Koichi's Suitcase"
-        or hasQuest(questPanel,"Return Koichi's Suitcase")
+    local function storyIndex(source)
+        return tonumber(tostring(source or ""):match("^Storyline #(%d+)$"))
+    end
+    local activeStoryIndex=math.max(storyIndex(ctx.storySource) or 0,tonumber(ctx.storyHighWaterIndex) or 0)
+    local objectiveStoryIndex=storyIndex(mappedStorySource)
+    if objectiveStoryIndex and activeStoryIndex>objectiveStoryIndex then
+        local staleKey=tostring(mappedStorySource).."<"..tostring(ctx.storySource or "none")
+        if ctx.lastIgnoredStoryObjective~=staleKey then
+            ctx.lastIgnoredStoryObjective=staleKey
+            moduleLog("INFO","[AutoPrestige] Ignoring stale Storyline objective "..tostring(mappedStorySource)
+                .." because the current cycle has already reached Storyline #"..tostring(activeStoryIndex))
+        end
+        storyObjective=nil
+        mappedStorySource=nil
+        objectiveStoryIndex=nil
+    else
+        ctx.lastIgnoredStoryObjective=nil
+    end
+    local function hasCurrentStoryQuest(panel,name,sourceIndex)
+        return (not sourceIndex or activeStoryIndex<=sourceIndex) and hasQuest(panel,name)
+    end
+
+    -- Storyline #2 completes the one-time suitcase handoff. Its completed row
+    -- can linger in PlayerGui, so do not let it block the #2 -> #3 Giorno handoff.
+    local koichiQuestAlreadyComplete=activeStoryIndex>=2 and questComplete
+    local koichiSuitcaseQuest=not koichiQuestAlreadyComplete
+        and (storyObjective=="Return Koichi's Suitcase"
+            or hasCurrentStoryQuest(questPanel,"Return Koichi's Suitcase",2))
     local backpack=LocalPlayer:FindFirstChildOfClass("Backpack")
     local character=LocalPlayer.Character
     local hasLighter=(backpack and backpack:FindFirstChild("Lighter")~=nil)
         or (character and character:FindFirstChild("Lighter")~=nil)
-        or hasQuest(questPanel,"Deliver Lighter to Giorno")
-        or hasQuest(questPanel,"Bring the Lighter to Giorno")
+        or hasCurrentStoryQuest(questPanel,"Deliver Lighter to Giorno",5)
+        or hasCurrentStoryQuest(questPanel,"Bring the Lighter to Giorno",5)
     local talkObjective=storyObjective and (
         storyObjective:lower():find("talk to",1,true)
         or storyObjective:lower():find("meet ",1,true)
         or storyObjective:lower():find("deliver lighter",1,true)
     )
-
-    -- Quest UI can retain the previous talk objective for a few frames after
-    -- a dialogue is credited. Never rewind to an earlier Storyline once this
-    -- runtime has confirmed a later one (e.g. stale Giorno #5 after Fugo #6).
-    local function storyIndex(source)
-        return tonumber(tostring(source or ""):match("^Storyline #(%d+)$"))
-    end
-    local activeStoryIndex=storyIndex(ctx.storySource)
-    local objectiveStoryIndex=storyIndex(mappedStorySource)
-    if talkObjective and activeStoryIndex and objectiveStoryIndex
-        and objectiveStoryIndex<activeStoryIndex then
-        local staleKey=tostring(mappedStorySource).."<"..tostring(ctx.storySource)
-        if ctx.lastIgnoredStoryObjective~=staleKey then
-            ctx.lastIgnoredStoryObjective=staleKey
-            moduleLog("INFO","[AutoPrestige] Ignoring stale Storyline objective "
-                ..tostring(mappedStorySource).." because progression is already at "..tostring(ctx.storySource))
-        end
-        talkObjective=false
-        mappedStorySource=nil
-    elseif not talkObjective then
-        ctx.lastIgnoredStoryObjective=nil
-    end
-    local genericGiornoGuardQuest=genericPatchActive
-        and questMaxProgress==5 and questProgress<questMaxProgress
-    local isSecurityQuest=(genericPatchActive and questMaxProgress==5)
+    local genericGiornoGuardQuest=activeStoryIndex<=1
+        and genericPatchActive and questMaxProgress==5 and questProgress<questMaxProgress
+    local isSecurityQuest=genericGiornoGuardQuest
         or storyObjective=="Help Giorno by Defeating Security Guards"
-        or hasQuest(questPanel,"Help Giorno by Defeating Security Guards")
+        or hasCurrentStoryQuest(questPanel,"Help Giorno by Defeating Security Guards",1)
     local isLucaQuest=storyObjective=="Defeat Leaky Eye Luca"
-        or hasQuest(questPanel,"Defeat Leaky Eye Luca")
+        or hasCurrentStoryQuest(questPanel,"Defeat Leaky Eye Luca",3)
     local isBucciaratiQuest=storyObjective=="Defeat Bucciarati"
-        or hasQuest(questPanel,"Defeat Bucciarati")
+        or hasCurrentStoryQuest(questPanel,"Defeat Bucciarati",4)
     local isMoneyQuest=storyObjective=="Collect $5,000 To Cover For Popo's Real Fortune"
-        or hasQuest(questPanel,"Collect $5,000 To Cover For Popo's Real Fortune")
+        or hasCurrentStoryQuest(questPanel,"Collect $5,000 To Cover For Popo's Real Fortune",10)
     if isMoneyQuest and ctx.storySource=="Storyline #11" then
         if not ctx.lastMoneyQuestStaleLog then
             ctx.lastMoneyQuestStaleLog=true
@@ -747,13 +761,13 @@ local function autoStoryStep()
         ctx.lastMoneyQuestStaleLog=nil
     end
     local isFugoQuest=storyObjective=="Defeat Fugo And His Purple Haze"
-        or hasQuest(questPanel,"Defeat Fugo And His Purple Haze")
+        or hasCurrentStoryQuest(questPanel,"Defeat Fugo And His Purple Haze",11)
     local isPesciQuest=storyObjective=="Defeat Pesci"
-        or hasQuest(questPanel,"Defeat Pesci")
+        or hasCurrentStoryQuest(questPanel,"Defeat Pesci",12)
     local isGhiaccioQuest=storyObjective=="Defeat Ghiaccio"
-        or hasQuest(questPanel,"Defeat Ghiaccio")
+        or hasCurrentStoryQuest(questPanel,"Defeat Ghiaccio",14)
     local isDiavoloQuest=storyObjective=="Defeat Diavolo"
-        or hasQuest(questPanel,"Defeat Diavolo")
+        or hasCurrentStoryQuest(questPanel,"Defeat Diavolo",17)
     local hasHamonSpec=LocalPlayer.PlayerStats.Spec.Value=="Hamon (William Zeppeli)"
     local function vampireQuestIsActive(fingerprintBeforeDialogue)
         local livePanel=LocalPlayer.PlayerGui:FindFirstChild("Quests",true) or questPanel
@@ -854,7 +868,8 @@ local function autoStoryStep()
     end
     local mappedCombatQuest=isSecurityQuest or isLucaQuest or isBucciaratiQuest
         or isMoneyQuest or isFugoQuest or isPesciQuest or isGhiaccioQuest or isDiavoloQuest
-    local namedStoryQuest=hasKnownStoryQuest(questPanel) or koichiSuitcaseQuest or mappedCombatQuest
+    local namedStoryQuest=hasKnownStoryQuest(questPanel,activeStoryIndex,koichiQuestAlreadyComplete)
+        or koichiSuitcaseQuest or mappedCombatQuest
     local knownStoryQuest=genericGiornoGuardQuest or namedStoryQuest
 
     -- A manually accepted Ghiaccio mission is stronger evidence than the
