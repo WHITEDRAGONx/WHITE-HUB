@@ -20,8 +20,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
     moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
     moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
-    moduleLog("INFO","Build AP-STORY-20261129-R17-DIALOGUE-SKILL-DEFER; defer skill LearnSkill requests until combat and confirm Abbacchio-to-Bruno handoff")
-    local nativeTask=task
+    moduleLog("INFO","Build AP-STORY-20261129-R18-NO-AUTO-LEARNSKILL; remove background LearnSkill traffic and recover closed Storyline dialogues")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -330,14 +329,7 @@ local function storyDialogue(sourceOverride,expectedQuest)
     elseif source=="Storyline #12" and expectedQuest=="Defeat Ghiaccio" then
         label="Story Mista after Pesci"
     end
-    local retryOnClose=expectedQuest=="First Giorno mission"
-        or expectedQuest=="Return Koichi's Suitcase"
-        or expectedQuest=="Defeat Ghiaccio"
-        or expectedQuest=="Post-Ghiaccio handoff"
-        or expectedQuest=="Post-Bruno handoff"
-        or expectedQuest=="Defeat Diavolo"
-        or expectedQuest=="Talk to Bruno"
-        or expectedQuest=="Final story reward"
+    local retryOnClose=tostring(source):match("^Storyline #%d+$")~=nil
     auditStage("STORY_DIALOGUE_REQUEST",{source=source,expected=expectedQuest or "quest fingerprint"})
     local ok,result,dialogueReason=pcall(function()
         return ctx:Dialogue(source,{"Option1"},confirmed,label,retryOnClose)
@@ -469,12 +461,10 @@ local function advanceKnownStoryDialogue()
 end
 
 -- Auto Prestige delegates NPC combat to the shared CombatFarm/XenonLock core.
--- Skill remotes are deferred until an actual NPC fight so they do not compete
--- with the game's Storyline dialogue RemoteFunction traffic.
-local allocateSkills
+-- Skill-tree LearnSkill calls are intentionally not automated here: they are
+-- optional upgrades and must never compete with Storyline dialogue remotes.
 local function killNPC(npcName,playerDistance,dontDestroyOnKill,extraParameters)
     ctx:Check()
-    if allocateSkills then allocateSkills() end
     local combat=modules.CombatFarm
     if not combat or type(combat.DefeatTarget)~="function" then
         error("AP_COMBAT_API_MISSING",0)
@@ -552,73 +542,8 @@ local function checkPrestige(level, prestige)
     return true
 end
 
-local skillAllocationPending=false
-allocateSkills = function()
-    if ctx.pending then return end
-    local currentStand=LocalPlayer.PlayerStats.Stand.Value
-    if ctx.skillCharacter==Character and ctx.skillStand==currentStand then return end
-    if skillAllocationPending then return end
-    ctx.skillCharacter=Character
-    ctx.skillStand=currentStand
-    skillAllocationPending=true
-
-    -- Skill allocation is optional support, never a gate in the story worker.
-    -- Run only when combat begins, not during NPC conversations. Hamon upgrades
-    -- get priority so Stand LearnSkill calls cannot postpone their requests.
-    local skills={}
-    if LocalPlayer.PlayerStats.Spec.Value=="Hamon (William Zeppeli)" then
-        skills[#skills+1]={Skill="Hamon Punch III",SkillTreeType="Spec"}
-        skills[#skills+1]={Skill="Lung Capacity III",SkillTreeType="Spec"}
-        skills[#skills+1]={Skill="Breathing Technique III",SkillTreeType="Spec"}
-    end
-    for _,skillName in ipairs({
-        "Destructive Power V",
-        "Destructive Power IV",
-        "Destructive Power III",
-        "Destructive Power II",
-        "Destructive Power I",
-    }) do
-        skills[#skills+1]={Skill=skillName,SkillTreeType="Stand"}
-    end
-
-    nativeTask.spawn(function()
-        local completed,failed=0,0
-        for _,skill in ipairs(skills) do
-            while ctx:Active() and ctx.pending do
-                nativeTask.wait(0.1)
-            end
-            if not ctx:Active() then break end
-            local character=LocalPlayer.Character
-            local remote=character and character:FindFirstChild("RemoteFunction")
-            while ctx:Active() and (not remote or remote.Parent~=character) do
-                nativeTask.wait(0.25)
-                character=LocalPlayer.Character
-                remote=character and character:FindFirstChild("RemoteFunction")
-            end
-            if not ctx:Active() then break end
-            local ok,reason=pcall(function()
-                local audit=modules.RemoteAudit
-                if audit and type(audit.Invoke)=="function" then
-                    return audit:Invoke("AutoPrestige",remote,"LearnSkill",skill)
-                end
-                return remote:InvokeServer("LearnSkill",skill)
-            end)
-            if ok then
-                completed=completed+1
-            else
-                failed=failed+1
-                moduleLog("WARN","[AutoPrestige] Optional skill allocation failed for "
-                    ..tostring(skill.Skill)..": "..tostring(reason))
-            end
-            nativeTask.wait(0.15) -- spread LearnSkill requests instead of bursting the RemoteFunction
-        end
-        skillAllocationPending=false
-        if ctx:Active() then
-            moduleLog("INFO",("[AutoPrestige] Optional skill allocation finished: %d confirmed call(s), %d failed call(s)")
-                :format(completed,failed))
-        end
-    end)
-end
+-- Skill-tree allocation is deliberately left to the user. AutoPrestige
+-- must not send background LearnSkill requests while the Storyline is active.
 
 local function normalizeQuestText(value)
     return tostring(value or ""):lower():gsub("[%c]+"," "):gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
@@ -804,21 +729,12 @@ local function autoStoryStep()
     -- replicated quest counter instead of scanning the entire PlayerGui.
     local genericPatchActive=hasOnlyGenericPatchRow(questPanel) and questMaxProgress>0
 
-    -- Reconcile the saved checkpoint BEFORE reading/mapping dialogue objectives.
-    -- Otherwise an old visible Giorno/Lighter label could be mistaken for the
-    -- active stage and reopen a completed earlier Storyline after rejoin.
+    -- Reconcile the saved checkpoint before objective mapping. Never discard a
+    -- valid Storyline checkpoint based on Level alone; live objective text and
+    -- the per-Prestige high-water mark decide which dialogue is next.
     local storyLevel=tonumber(LocalPlayer.PlayerStats.Level.Value) or 0
     local storyPrestige=tonumber(LocalPlayer.PlayerStats.Prestige.Value) or 0
-    -- Level-window recoveries used to require Prestige 0. Story state is now scoped per Prestige cycle,
-    -- so the same recoveries apply while the current cycle's Storyline is still open.
     local storyCycleOpen=not ctx.storyPreviouslyCompleted
-    local savedStoryIndex=tonumber(tostring(ctx.storySource or ""):match("^Storyline #(%d+)$"))
-    if storyCycleOpen and storyLevel>=13 and storyLevel<15
-        and savedStoryIndex and savedStoryIndex>=4 and savedStoryIndex<10 then
-        moduleLog("WARN","[AutoPrestige] Ignoring stale saved Storyline #"..tostring(savedStoryIndex)
-            .." checkpoint at Level "..tostring(storyLevel).." before objective mapping; resuming from live progression/Trish #11")
-        ctx.storySource=nil
-    end
 
     local storyObjective,mappedStorySource=ctx:StoryObjective()
     local function storyIndex(source)
