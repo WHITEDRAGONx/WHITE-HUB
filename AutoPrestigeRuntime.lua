@@ -840,7 +840,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261129-R13-CYCLE-SCOPED-RECORD'
+local AP_RUNTIME_BUILD='AP-STORY-20261129-R14-EARLY-BOSS-HANDOFF'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1227,6 +1227,7 @@ local STORY_CYCLE_FIELDS={
     'storyObjective','lastIgnoredStoryObjective','storyDialogueRetryAfter','storyDialogueCooldownLogged',
     'vampireQuestQuestConfirmed','lastVampireQuestAttemptAt','lastPostDiavoloRecoveryAt',
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
+    'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
 }
 local function readStoryPrestige()
     return tonumber(stat('Prestige')) -- nil until PlayerStats.Prestige replicates; never defaulted to 0
@@ -1251,6 +1252,10 @@ local function archiveStoryRecord(record)
         diavoloDefeated=record.diavoloDefeated==true,
         highestIndex=tonumber(record.highestIndex) or tonumber(record.index) or 0,
         source=record.source,
+        lucaDefeated=record.lucaDefeated==true,
+        lucaTurnedIn=record.lucaTurnedIn==true,
+        bucciaratiDefeated=record.bucciaratiDefeated==true,
+        bucciaratiTurnedIn=record.bucciaratiTurnedIn==true,
     }
 end
 -- Returns record, why, store, key, archive. The record is never a previous cycle's record.
@@ -1298,8 +1303,42 @@ function Context:EnsureStoryCycle()
     self.storyCyclePrestige=prestige
     self.storyResumeAfterPrestige=false
     if why=='current' or why=='legacy-current' then
+        -- Persist early boss milestones independently from the Storyline NPC index.
+        self.lucaDefeated=record.lucaDefeated==true
+        self.lucaTurnedIn=record.lucaTurnedIn==true
+        self.bucciaratiDefeated=record.bucciaratiDefeated==true
+        self.bucciaratiTurnedIn=record.bucciaratiTurnedIn==true
+
         local savedIndex=tonumber(record.index)
         local restoreSource=record.source
+
+        -- One-time migration for the observed R12 Prestige 1 checkpoint: R12 saved #3
+        -- after the first Luca return dialogue, but did not persist which boss came next.
+        if record.lucaDefeated==nil and record.lucaTurnedIn==nil
+            and tonumber(record.index)==3 and record.source=='Storyline #3'
+            and (tonumber(stat('Level')) or 0)>=7 then
+            local objective=self:StoryObjective()
+            local progress=tonumber(stat('QuestProgress')) or 0
+            local maximum=tonumber(stat('QuestMaxProgress')) or 0
+            if objective=="Defeat Leaky Eye Luca" and maximum==1 then
+                if progress>=maximum then
+                    self.lucaDefeated=true
+                    local saved,saveErr=self:SaveStoryRecord(function(r) r.lucaDefeated=true end)
+                    log(saved and 'INFO' or 'WARN',saved
+                        and '[SessionResume] Migrated R12 #3 checkpoint: Luca defeated; retrying Giorno handoff'
+                        or '[SessionResume] Could not persist migrated Luca defeat: '..tostring(saveErr))
+                elseif progress==0 then
+                    self.lucaDefeated=true
+                    self.lucaTurnedIn=true
+                    local saved,saveErr=self:SaveStoryRecord(function(r)
+                        r.lucaDefeated=true; r.lucaTurnedIn=true
+                    end)
+                    log(saved and 'INFO' or 'WARN',saved
+                        and '[SessionResume] Migrated R12 #3 checkpoint: Luca handoff already credited; next objective is Bruno'
+                        or '[SessionResume] Could not persist migrated Luca handoff: '..tostring(saveErr))
+                end
+            end
+        end
         if restoreSource=='Storyline #17' and record.completed~=true then restoreSource='Storyline #14' end
         if savedIndex and savedIndex>=4 and savedIndex<=17
             and type(restoreSource)=='string' and restoreSource:match('^Storyline #(%d+)$') then
