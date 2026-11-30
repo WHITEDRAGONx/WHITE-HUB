@@ -7,6 +7,8 @@
 -- AUTOPRESTIGE FIX: AutoPrestige-owned Stand summon, Stand camera and safe body hold.
 -- AUTOPRESTIGE VAMPIRE FIX: require actual quest progress before accepting NPC despawn as a kill;
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
+-- Build COMBAT-AUTOPRESTIGE-20261129-R10-HAMON-CHARGE
+-- AutoPrestige restores the original Hamon charge routine, remapped to L to avoid Stand G conflicts.
 -- =====================
 
 local Players = game:GetService("Players")
@@ -72,6 +74,8 @@ local itemFarmWasEnabled = false
 local SAFE_SPOT = CFrame.new(978, -42, -49)
 local lastSafeTeleportAt = 0
 local lastStandSummonLogAt = 0
+-- Cache the Hamon key remap for the current Character; rebind automatically after respawn.
+local hamonKeyAssignedCharacter = nil
 
 -- R8: Vampire AutoPrestige uses the SAME owner/Stand positioning as NPC Farm (noclip, owner held
 -- under the Stand, velocity zeroed each frame). The R7 stand-only branch is removed: it left the
@@ -590,6 +594,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local trackedTargetHumanoid = target:FindFirstChildWhichIsA("Humanoid")
     local questProgressBefore, questMaxBefore = nil, nil
     local isAutoPrestigeVampire = activeMode == "AutoPrestige" and targetName == "Vampire"
+    local isAutoPrestigeNPCCombat = activeMode == "AutoPrestige" and targetKind ~= "Player"
     if activeMode == "Quest" or isAutoPrestigeVampire then
         questProgressBefore, questMaxBefore = readQuestState()
     end
@@ -662,6 +667,77 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local skillLogSeen = {}
     local onStepDone = false
     local nextOnStepAt = 0
+    local nextHamonKeyAssignAt = 0
+    local nextHamonChargeInputAt = 0
+    local hamonChargeActive = false
+    local hamonMissingLogged = false
+
+    -- Restore the original AutoPrestige behavior, but keep Hamon Breathing off G:
+    -- the Stand skill cycle may also use G. This runs only in AutoPrestige NPC combat.
+    local function maintainAutoPrestigeHamonCharge()
+        if not isAutoPrestigeNPCCombat then return end
+
+        local stats = Player:FindFirstChild("PlayerStats")
+        local spec = stats and stats:FindFirstChild("Spec")
+        if not spec or tostring(spec.Value) ~= "Hamon (William Zeppeli)" then return end
+
+        local hamon = character:FindFirstChild("Hamon")
+        local hamonValue = hamon and tonumber(hamon.Value)
+        if hamonValue == nil then
+            if not hamonMissingLogged then
+                hamonMissingLogged = true
+                moduleLog("WARN", "[CombatFarm][AutoPrestige][Hamon] Hamon meter is not replicated on Character; charging will retry when it appears.")
+            end
+            return
+        end
+
+        local env = getgenv and getgenv() or _G
+        local threshold = tonumber(env.HamonCharge) or 90
+        if hamonValue > threshold then
+            if hamonChargeActive then
+                hamonChargeActive = false
+                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Charge threshold restored | Hamon=%s"):format(tostring(hamonValue)))
+            end
+            return
+        end
+
+        if hamonKeyAssignedCharacter ~= character and tick() >= nextHamonKeyAssignAt then
+            nextHamonKeyAssignAt = tick() + 2
+            local bindOk, bindResult = pcall(function()
+                return auditedInvoke(remoteFunc, "AssignSkillKey", {
+                    Type = "Spec",
+                    Key = "Enum.KeyCode.L",
+                    Skill = "Hamon Breathing",
+                })
+            end)
+            if bindOk and bindResult ~= false then
+                hamonKeyAssignedCharacter = character
+                moduleLog("INFO", "[CombatFarm][AutoPrestige][Hamon] Hamon Breathing assigned to L (separate from Stand G).")
+            else
+                moduleLog("WARN", "[CombatFarm][AutoPrestige][Hamon] Could not assign Hamon Breathing to L; will retry.")
+                return
+            end
+        end
+
+        if hamonKeyAssignedCharacter ~= character or tick() < nextHamonChargeInputAt then return end
+        local remoteEvent = character:FindFirstChild("RemoteEvent")
+        if not remoteEvent then return end
+
+        local inputOk, inputErr = pcall(function()
+            auditedFire(remoteEvent, "InputBegan", { Input = Enum.KeyCode.L })
+        end)
+        if inputOk then
+            nextHamonChargeInputAt = tick() + 0.2
+            if not hamonChargeActive then
+                hamonChargeActive = true
+                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Charging | key=L | Hamon=%s | threshold=%s")
+                    :format(tostring(hamonValue), tostring(threshold)))
+            end
+        else
+            nextHamonChargeInputAt = tick() + 1
+            moduleLog("WARN", "[CombatFarm][AutoPrestige][Hamon] Charge input failed: " .. tostring(inputErr))
+        end
+    end
 
     moduleLog("INFO", ("[CombatFarm][XenonLock] Locked %s | hp=%s source=%s stand=%s"):format(
         tostring(targetName), tostring(lastKnownHp), tostring(hpSource), tostring(getCurrentStandName())
@@ -679,6 +755,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     -- AutoPrestige combat has no elapsed-time kill deadline. Keep XenonLock
     -- attacking until death/despawn is confirmed or the user cancels the mode.
     while isTokenActive(token) do
+        maintainAutoPrestigeHamonCharge()
         if isAutoPrestigeVampire then
             local currentCharacter = Player.Character
             local ownerHealth = ownerHumanoid and tonumber(ownerHumanoid.Health)
