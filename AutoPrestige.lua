@@ -20,7 +20,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
     moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
     moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
-    moduleLog("INFO","Build AP-STORY-20261129-R15-PRESTIGE-HOP-FALLBACK; Prestige progression remains AFK when a clean server hop is unavailable")
+    moduleLog("INFO","Build AP-STORY-20261129-R16-KOICHI-SUITCASE-RECOVERY; identify the Koichi delivery by its quest Tool and retry the #2 handoff until it is returned")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -111,6 +111,29 @@ part.Size     = Vector3.new(25, 1, 25)
 part.Position = Vector3.new(500, 2000, 500)
 
 local function countItems(name) return modules.Inventory:Count(name) end
+
+-- YBA may expose the Koichi delivery only as the quest Tool, while the Quests
+-- panel shows a generic Patch row and a 0/1 counter. The Tool is direct evidence
+-- that the suitcase handoff is still active, even when its title is not rendered.
+local function hasKoichiSuitcaseItem()
+    local backpack=LocalPlayer:FindFirstChildOfClass("Backpack")
+    local character=LocalPlayer.Character
+    for _,container in ipairs({backpack,character}) do
+        if container then
+            for _,item in ipairs(container:GetChildren()) do
+                if item:IsA("Tool") then
+                    local name=tostring(item.Name or ""):lower():gsub("’","'"):gsub("‘","'")
+                    name=name:gsub("[%c]+"," "):gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
+                    if name=="koichi's suitcase" or name=="koichi suitcase" then
+                        return true,item.Name
+                    end
+                end
+            end
+        end
+    end
+    return false,nil
+end
+
 local function farmItem(name,amount) return ctx:Collect(name,amount) end
 local function useItem(name,amount) return ctx:Consume(name) end
 local function attemptStandFarm()
@@ -224,9 +247,19 @@ local function storyDialogue(sourceOverride,expectedQuest)
         end
     end
     local before=ctx:QuestFingerprint()
+    local koichiSuitcaseBefore=hasKoichiSuitcaseItem()
     local function confirmed()
         if expectedQuest=="First Giorno mission" then
             return (storyStartAccepted())
+        elseif expectedQuest=="Return Koichi's Suitcase" then
+            local stillHasSuitcase=hasKoichiSuitcaseItem()
+            if koichiSuitcaseBefore then
+                -- The server removing the actual quest Tool is the strongest
+                -- confirmation that Koichi accepted the delivery.
+                return not stillHasSuitcase
+            end
+            -- If the Tool was already absent, require a visible quest-state change.
+            return not stillHasSuitcase and ctx:QuestFingerprint()~=before
         elseif expectedQuest=="Defeat Bucciarati" then
             if ctx:HasQuestTitle("Defeat Bucciarati") then return true end
             local stats=LocalPlayer:FindFirstChild("PlayerStats")
@@ -295,13 +328,14 @@ local function storyDialogue(sourceOverride,expectedQuest)
         label="Story Mista after Pesci"
     end
     local retryOnClose=expectedQuest=="First Giorno mission"
+        or expectedQuest=="Return Koichi's Suitcase"
         or expectedQuest=="Defeat Ghiaccio"
         or expectedQuest=="Post-Ghiaccio handoff"
         or expectedQuest=="Post-Bruno handoff"
         or expectedQuest=="Defeat Diavolo"
         or expectedQuest=="Final story reward"
     auditStage("STORY_DIALOGUE_REQUEST",{source=source,expected=expectedQuest or "quest fingerprint"})
-    local ok,result=pcall(function()
+    local ok,result,dialogueReason=pcall(function()
         return ctx:Dialogue(source,{"Option1"},confirmed,label,retryOnClose)
     end)
     if not ok then
@@ -312,10 +346,18 @@ local function storyDialogue(sourceOverride,expectedQuest)
         if ctx.pending then ctx.pending=nil end
         return false,tostring(result)
     end
+    if result~=true then
+        local reason=tostring(dialogueReason or result or "dialogue did not confirm")
+        ctx.storyDialogueRetryAfter[source]=os.clock()+10
+        ctx.storyDialogueCooldownLogged[source]=nil
+        auditStage("STORY_DIALOGUE_UNCONFIRMED",{source=source,expected=expectedQuest or "quest fingerprint",reason=reason})
+        moduleLog("WARN","[AutoPrestige] "..label.." closed without the expected game-state confirmation; retrying after cooldown: "..reason)
+        return false,reason
+    end
     ctx.storyDialogueRetryAfter[source]=nil
     ctx.storyDialogueCooldownLogged[source]=nil
     auditStage("STORY_DIALOGUE_CONFIRMED",{source=source,expected=expectedQuest or "quest fingerprint"})
-    return result
+    return true
 end
 
 -- Starts a new Storyline cycle with Giorno's first mission (key "Storyline #1"). The driver resolves the
@@ -799,10 +841,11 @@ local function autoStoryStep()
 
     -- Storyline #2 completes the one-time suitcase handoff. Its completed row
     -- can linger in PlayerGui, so do not let it block the #2 -> #3 Giorno handoff.
-    local koichiQuestAlreadyComplete=activeStoryIndex>=2 and questComplete
-    local koichiSuitcaseQuest=not koichiQuestAlreadyComplete
+    local hasKoichiSuitcase=hasKoichiSuitcaseItem()
+    local koichiQuestAlreadyComplete=activeStoryIndex>=2 and questComplete and not hasKoichiSuitcase
+    local koichiSuitcaseQuest=hasKoichiSuitcase or (not koichiQuestAlreadyComplete
         and (storyObjective=="Return Koichi's Suitcase"
-            or hasCurrentStoryQuest(questPanel,"Return Koichi's Suitcase",2))
+            or hasCurrentStoryQuest(questPanel,"Return Koichi's Suitcase",2)))
     local backpack=LocalPlayer:FindFirstChildOfClass("Backpack")
     local character=LocalPlayer.Character
     local hasLighter=(backpack and backpack:FindFirstChild("Lighter")~=nil)
@@ -1093,11 +1136,33 @@ local function autoStoryStep()
         end
     end
 
-    if koichiSuitcaseQuest and ctx.storySource~="Storyline #2" then
-        moduleLog("INFO","[AutoPrestige] Quest: Return Koichi's Suitcase; opening Storyline #2")
-        storyDialogue("Storyline #2")
-        ctx:Wait(0.2)
+    if koichiSuitcaseQuest then
+        if not ctx.koichiSuitcaseTurnInActive then
+            ctx.koichiSuitcaseTurnInActive=true
+            moduleLog("INFO","[AutoPrestige] Koichi's Suitcase detected; repeatedly checking the Storyline #2 handoff until the actual Tool is returned")
+            auditStage("KOICHI_SUITCASE_HANDOFF_BEGIN",{
+                toolPresent=hasKoichiSuitcase,
+                objective=storyObjective or "not rendered",
+                checkpoint=ctx.storySource or "none",
+                quest=tostring(questProgress).."/"..tostring(questMaxProgress)
+            })
+        end
+        local handedIn,reason=storyDialogue("Storyline #2","Return Koichi's Suitcase")
+        if handedIn then
+            ctx.koichiSuitcaseTurnInActive=nil
+            moduleLog("INFO","[AutoPrestige] Koichi accepted the suitcase; delivery Tool is no longer in Backpack/Character")
+            auditStage("KOICHI_SUITCASE_HANDOFF_CONFIRMED",{source="Storyline #2"})
+        elseif reason~="retry cooldown" and not ctx.koichiSuitcaseRetryLogged then
+            ctx.koichiSuitcaseRetryLogged=true
+            moduleLog("WARN","[AutoPrestige] Koichi suitcase handoff is not confirmed yet; will retry safely: "..tostring(reason))
+        elseif reason=="retry cooldown" then
+            ctx.koichiSuitcaseRetryLogged=nil
+        end
+        ctx:Wait(0.5)
         return true
+    else
+        ctx.koichiSuitcaseTurnInActive=nil
+        ctx.koichiSuitcaseRetryLogged=nil
     end
 
     -- Recover cleanly when the executor/runtime is restarted mid-story. Only
