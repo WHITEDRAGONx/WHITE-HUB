@@ -1605,6 +1605,7 @@ function UI:Create()
     local C_StrokeAct= THEME.GOLD_BRIGHT
     local C_Text     = THEME.WHITE
 
+    local refreshConsole
     local refreshWhiteSpy
     local function SetActiveTab(activePage)
         if _choices then _choices:Close() end
@@ -1624,6 +1625,9 @@ function UI:Create()
                     if indicator then indicator.Visible = false end
                 end
             end
+        end
+        if activePage == ConsolePage and refreshConsole then
+            task.defer(refreshConsole)
         end
         if activePage == WhiteSpyPage and refreshWhiteSpy then
             task.defer(refreshWhiteSpy)
@@ -2636,7 +2640,6 @@ function UI:Create()
         {label="ERROR", key="ERROR"},
     }
 
-    local refreshConsole
     local renderConsoleFilter
     local function updateConsoleFilterVisuals()
         for key, button in pairs(consoleFilterButtons) do
@@ -2959,11 +2962,11 @@ function UI:Create()
     if _runtimeLog and type(_runtimeLog.Subscribe) == "function" then
         local consoleRefreshPending = false
         trackConnection(_runtimeLog:Subscribe(function()
-            if consoleRefreshPending then return end
+            if not ConsolePage.Visible or consoleRefreshPending then return end
             consoleRefreshPending = true
             task.delay(0.15, function()
                 consoleRefreshPending = false
-                if logLabel and logLabel.Parent then refreshConsole() end
+                if ConsolePage.Visible and logLabel and logLabel.Parent then refreshConsole() end
             end)
         end))
     end
