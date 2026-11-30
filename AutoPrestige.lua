@@ -19,6 +19,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-AFK-20261129-R10.23-PRESTIGE-MASTER-PROMPT; open Prestige Master and confirm server Prestige increase")
     moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
     moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
+    moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
     local nativeTask=task
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
@@ -211,6 +212,12 @@ local function storyDialogue(sourceOverride,expectedQuest)
     local function confirmed()
         if expectedQuest=="First Giorno mission" then
             return (storyStartAccepted())
+        elseif expectedQuest=="Defeat Bucciarati" then
+            if ctx:HasQuestTitle("Defeat Bucciarati") then return true end
+            local stats=LocalPlayer:FindFirstChild("PlayerStats")
+            local progress=tonumber(stats and stats:FindFirstChild("QuestProgress") and stats.QuestProgress.Value)
+            local maximum=tonumber(stats and stats:FindFirstChild("QuestMaxProgress") and stats.QuestMaxProgress.Value)
+            return maximum==1 and progress==0 and ctx:QuestFingerprint()~=before
         elseif expectedQuest=="Defeat Pesci" then
             return ctx:HasQuestTitle("Defeat Pesci")
         elseif expectedQuest=="Defeat Fugo" then
@@ -352,6 +359,20 @@ local function startStoryCycle()
     state.nextAt=os.clock()+STORY_START_RETRY_SECONDS
     moduleLog("WARN","[AutoPrestige][StoryStart] Not confirmed ("..tostring(result).."); observed "..tostring(evidence)
         .."; retrying in "..tostring(STORY_START_RETRY_SECONDS).."s (attempt "..tostring(state.attempts).."/"..tostring(STORY_START_MAX_ATTEMPTS)..")")
+    return true
+end
+
+local function saveStoryMilestone(field)
+    ctx[field]=true
+    local saved,saveErr=ctx:SaveStoryRecord(function(record)
+        record[field]=true
+    end)
+    if not saved then
+        moduleLog("WARN","[SessionResume] Could not persist Storyline milestone "..tostring(field)..": "..tostring(saveErr))
+        return false
+    end
+    moduleLog("INFO","[SessionResume] Saved Storyline milestone "..tostring(field).." for Prestige "
+        ..tostring(LocalPlayer.PlayerStats.Prestige.Value).." cycle")
     return true
 end
 
@@ -542,7 +563,7 @@ local function questProgressState()
     return tonumber(progress and progress.Value) or 0,tonumber(maximum and maximum.Value) or 0
 end
 
-local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyComplete)
+local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyComplete,lucaDefeated,bucciaratiDefeated)
     -- The quest panel can keep completed rows visible after a handoff. Only count
     -- objectives at or beyond the current Storyline checkpoint; Koichi's one-time
     -- suitcase task is also retired as soon as #2 has completed it.
@@ -578,7 +599,10 @@ local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyCompl
         local name,sourceIndex=entry[1],entry[2]
         local fromEarlierStory=sourceIndex and activeStoryIndex and sourceIndex<activeStoryIndex
         local retiredKoichi=koichiQuestAlreadyComplete and name=="Return Koichi's Suitcase"
-        if not fromEarlierStory and not retiredKoichi and hasQuest(panel,name) then
+        local retiredLuca=lucaDefeated and name=="Defeat Leaky Eye Luca"
+        local retiredBucciarati=bucciaratiDefeated and name=="Defeat Bucciarati"
+        if not fromEarlierStory and not retiredKoichi and not retiredLuca
+            and not retiredBucciarati and hasQuest(panel,name) then
             return true
         end
     end
@@ -706,6 +730,19 @@ local function autoStoryStep()
     end
     local activeStoryIndex=math.max(storyIndex(ctx.storySource) or 0,tonumber(ctx.storyHighWaterIndex) or 0)
     local objectiveStoryIndex=storyIndex(mappedStorySource)
+    if ctx.lucaDefeated and storyObjective=="Defeat Leaky Eye Luca" then
+        if not ctx.lastIgnoredLucaObjective then
+            ctx.lastIgnoredLucaObjective=true
+            moduleLog("INFO","[AutoPrestige] Ignoring stale Luca quest row; Luca defeat is already checkpointed")
+        end
+        storyObjective=nil
+        mappedStorySource=nil
+        objectiveStoryIndex=nil
+    elseif ctx.bucciaratiDefeated and storyObjective=="Defeat Bucciarati" then
+        storyObjective=nil
+        mappedStorySource=nil
+        objectiveStoryIndex=nil
+    end
     if objectiveStoryIndex and activeStoryIndex>objectiveStoryIndex then
         local staleKey=tostring(mappedStorySource).."<"..tostring(ctx.storySource or "none")
         if ctx.lastIgnoredStoryObjective~=staleKey then
@@ -745,10 +782,11 @@ local function autoStoryStep()
     local isSecurityQuest=genericGiornoGuardQuest
         or storyObjective=="Help Giorno by Defeating Security Guards"
         or hasCurrentStoryQuest(questPanel,"Help Giorno by Defeating Security Guards",1)
-    local isLucaQuest=storyObjective=="Defeat Leaky Eye Luca"
-        or hasCurrentStoryQuest(questPanel,"Defeat Leaky Eye Luca",3)
-    local isBucciaratiQuest=storyObjective=="Defeat Bucciarati"
+    local isLucaQuest=not ctx.lucaDefeated and (storyObjective=="Defeat Leaky Eye Luca"
+        or hasCurrentStoryQuest(questPanel,"Defeat Leaky Eye Luca",3))
+    local isBucciaratiQuest=not ctx.bucciaratiDefeated and (storyObjective=="Defeat Bucciarati"
         or hasCurrentStoryQuest(questPanel,"Defeat Bucciarati",4)
+        or (ctx.lucaTurnedIn==true and questMaxProgress==1 and questProgress<questMaxProgress))
     local isMoneyQuest=storyObjective=="Collect $5,000 To Cover For Popo's Real Fortune"
         or hasCurrentStoryQuest(questPanel,"Collect $5,000 To Cover For Popo's Real Fortune",10)
     if isMoneyQuest and ctx.storySource=="Storyline #11" then
@@ -868,9 +906,33 @@ local function autoStoryStep()
     end
     local mappedCombatQuest=isSecurityQuest or isLucaQuest or isBucciaratiQuest
         or isMoneyQuest or isFugoQuest or isPesciQuest or isGhiaccioQuest or isDiavoloQuest
-    local namedStoryQuest=hasKnownStoryQuest(questPanel,activeStoryIndex,koichiQuestAlreadyComplete)
+    local namedStoryQuest=hasKnownStoryQuest(questPanel,activeStoryIndex,koichiQuestAlreadyComplete,
+        ctx.lucaDefeated==true,ctx.bucciaratiDefeated==true)
         or koichiSuitcaseQuest or mappedCombatQuest
     local knownStoryQuest=genericGiornoGuardQuest or namedStoryQuest
+
+    -- A confirmed boss defeat is durable. Retry only its hand-in dialogue;
+    -- never refarm the same NPC because an old quest title remains visible.
+    if ctx.lucaDefeated and not ctx.lucaTurnedIn then
+        moduleLog("INFO","[AutoPrestige] Luca already defeated; retrying Giorno Storyline #3 for the Bruno handoff")
+        if storyDialogue("Storyline #3","Defeat Bucciarati") then
+            saveStoryMilestone("lucaTurnedIn")
+            ctx:Wait(0.2)
+        else
+            ctx:Wait(1)
+        end
+        return true
+    end
+    if ctx.bucciaratiDefeated and not ctx.bucciaratiTurnedIn then
+        moduleLog("INFO","[AutoPrestige] Bruno already defeated; retrying Storyline #4 handoff instead of refarming")
+        if storyDialogue("Storyline #4") then
+            saveStoryMilestone("bucciaratiTurnedIn")
+            ctx:Wait(0.2)
+        else
+            ctx:Wait(1)
+        end
+        return true
+    end
 
     -- A manually accepted Ghiaccio mission is stronger evidence than the
     -- previous dialogue checkpoint. Persist it before any dialogue handoff.
@@ -1203,8 +1265,11 @@ local function autoStoryStep()
     elseif isLucaQuest and getgenv().standList[LocalPlayer.PlayerStats.Stand.Value] then
         moduleLog("INFO", "[AutoPrestige] Quest: Leaky Eye Luca")
         if killNPC("Leaky Eye Luca", 15) then
+            saveStoryMilestone("lucaDefeated")
             task.wait(1)
-            storyDialogue("Storyline #3")
+            if storyDialogue("Storyline #3","Defeat Bucciarati") then
+                saveStoryMilestone("lucaTurnedIn")
+            end
             return true
         else
             return true
@@ -1213,9 +1278,12 @@ local function autoStoryStep()
     elseif isBucciaratiQuest then
         moduleLog("INFO", "[AutoPrestige] Quest: Bucciarati")
         if killNPC("Bucciarati", 15) then
+            saveStoryMilestone("bucciaratiDefeated")
             task.wait(1)
             moduleLog("INFO", "[AutoPrestige] Bucciarati defeated; opening Storyline #4 to accept the next mission")
-            storyDialogue("Storyline #4")
+            if storyDialogue("Storyline #4") then
+                saveStoryMilestone("bucciaratiTurnedIn")
+            end
             return true
         else
             return true
