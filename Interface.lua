@@ -18,6 +18,7 @@ local captions={
  ['CANCEL RESTOCK TRANSFER / STOP']='STOP / CANCEL HOP',
 
  ['Stand consumable']='Consumable', ['Target Stand']='Stand', ['Select Quest']='Quest', ['Select NPC']='NPC',
+ ['STAND FARM - EXPERIMENTAL']='STAND / BETA',
  ['FARM SETTINGS']='AUTOMATION', ['QUEST FARM']='QUEST', ['NPC FARM']='NPC',
 }
 function Compact:Init() end
@@ -40,146 +41,47 @@ function Compact:ScaleFor(object)
 end
 local function list(parent,track,padding)
  local layout=Instance.new('UIListLayout',parent)
- layout.FillDirection=Enum.FillDirection.Vertical
- layout.HorizontalAlignment=Enum.HorizontalAlignment.Left
- layout.SortOrder=Enum.SortOrder.LayoutOrder
- layout.Padding=UDim.new(0,padding or 4)
- local function fit()
-  local scale=Compact:ScaleFor(parent)
-  parent.Size=UDim2.new(1,0,0,layout.AbsoluteContentSize.Y/scale+8)
- end
- track(layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(fit))
- fit()
+ layout.SortOrder=Enum.SortOrder.LayoutOrder; layout.Padding=UDim.new(0,padding or 3)
+ local function fit() parent.Size=UDim2.new(1,-4,0,layout.AbsoluteContentSize.Y / Compact:ScaleFor(parent)+4) end
+ track(layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(fit)); fit()
  return layout
 end
-
-local function fitRow(node,height)
- node.Position=UDim2.new(0,4,0,0)
- node.Size=UDim2.new(1,-8,0,height or node.Size.Y.Offset)
-end
-
-local function alignToggle(row)
- fitRow(row,34)
- local label=row:FindFirstChildWhichIsA('TextLabel')
- if label then
-  label.Position=UDim2.new(0,10,0,0)
-  label.Size=UDim2.new(1,-72,1,0)
-  label.TextXAlignment=Enum.TextXAlignment.Left
-  label.TextTruncate=Enum.TextTruncate.AtEnd
- end
- local switch=nil
- for _,child in ipairs(row:GetChildren()) do
-  if child:IsA('TextButton') then switch=child; break end
- end
- if switch then
-  switch.AnchorPoint=Vector2.new(1,0.5)
-  switch.Position=UDim2.new(1,-10,0.5,0)
-  switch.Size=UDim2.fromOffset(44,22)
- end
-end
-
-local function alignDropdown(row)
- fitRow(row,36)
- local label=row:FindFirstChildWhichIsA('TextLabel')
- local button=row:FindFirstChildWhichIsA('TextButton')
- if label and button then
-  label.Position=UDim2.new(0,10,0,0)
-  label.Size=UDim2.new(0.42,-10,1,0)
-  label.TextXAlignment=Enum.TextXAlignment.Left
-  label.TextTruncate=Enum.TextTruncate.AtEnd
-  button.AnchorPoint=Vector2.new(0,0)
-  button.Position=UDim2.new(0.42,0,0,4)
-  button.Size=UDim2.new(0.58,-10,1,-8)
-  button.TextTruncate=Enum.TextTruncate.AtEnd
- end
-end
-
 function Compact:Arrange(page,track,theme)
  if page:GetAttribute('CompactGrouped') then return end
  page:SetAttribute('CompactGrouped',true)
-
  local nodes={}
- for _,child in ipairs(page:GetChildren()) do
-  if child:IsA('GuiObject') then nodes[#nodes+1]=child end
- end
+ for _,child in ipairs(page:GetChildren()) do if child:IsA('GuiObject') then nodes[#nodes+1]=child end end
  table.sort(nodes,function(a,b) return a.LayoutOrder<b.LayoutOrder end)
-
  local card,groups=nil,nil
  local function createCard(header)
-  local order=header and header.LayoutOrder or 1
-  local root=Instance.new('Frame')
-  root.Name='ControlCard'
-  root.Size=UDim2.new(1,0,0,10)
-  root.BackgroundColor3=theme.PANEL
-  root.BorderSizePixel=0
-  root.ClipsDescendants=false
-  root.Parent=page
-  root.LayoutOrder=order
-  Instance.new('UICorner',root).CornerRadius=UDim.new(0,8)
-  local stroke=Instance.new('UIStroke',root)
-  stroke.Color=theme.GOLD_EDGE
-  stroke.Transparency=0.72
-  stroke.Thickness=1
-  list(root,track,5)
-  if header then
-   header.Parent=root
-   header.LayoutOrder=0
-   header.Position=UDim2.new(0,4,0,0)
-   header.Size=UDim2.new(1,-8,0,24)
-   header.BackgroundTransparency=1
-   local title=header:FindFirstChildWhichIsA('TextLabel')
-   if title then title.Position=UDim2.new(0,14,0,0); title.Size=UDim2.new(1,-20,1,0) end
-  end
+  local root=Instance.new('Frame',page); root.Name='ControlCard'
+  root.BackgroundColor3=theme.PANEL; root.BorderSizePixel=0
+  Instance.new('UICorner',root).CornerRadius=UDim.new(0,7)
+  local stroke=Instance.new('UIStroke',root); stroke.Color=theme.GOLD_EDGE; stroke.Transparency=0.78
+  list(root,track,3)
+  if header then header.Parent=root; header.LayoutOrder=0; header.BackgroundTransparency=1 end
   return root,{}
  end
-
  for _,node in ipairs(nodes) do
-  if node.Name=='Section' then
-   card,groups=createCard(node)
+  if node.Name=='Section' then card,groups=createCard(node)
   else
    if not card then card,groups=createCard() end
-
    local kind,order
    if node.Name=='ToggleRow' then kind,order='Switches',10
    elseif node.Name=='DropdownRow' or node:IsA('TextBox') then kind,order='Fields',20
    elseif node:IsA('TextButton') then kind,order='Actions',30
    else kind,order='Status',40 end
-
    local group=groups[kind]
    if not group then
-    group=Instance.new('Frame')
-    group.Name=kind
-    group.LayoutOrder=order
-    group.Size=UDim2.new(1,0,0,8)
-    group.BackgroundTransparency=1
-    group.Parent=card
-    list(group,track,4)
-    groups[kind]=group
+    group=Instance.new('Frame',card); group.Name=kind; group.LayoutOrder=order
+    group.BackgroundTransparency=1; list(group,track,3); groups[kind]=group
    end
-
    node.Parent=group
-   if node.Name=='ToggleRow' then
-    alignToggle(node)
-   elseif node.Name=='DropdownRow' then
-    alignDropdown(node)
-   elseif node:IsA('TextButton') then
-    fitRow(node,32)
-    node.Text=self:Caption(node.Text)
-    node.TextScaled=false
-    node.TextSize=11
-    node.TextTruncate=Enum.TextTruncate.AtEnd
+   if node:IsA('TextButton') then
+    node.Text=self:Caption(node.Text); node.TextScaled=false; node.TextSize=10
+    node.TextTruncate=Enum.TextTruncate.AtEnd; node.Size=UDim2.new(1,-4,0,27)
    elseif node:IsA('TextBox') then
-    fitRow(node,32)
-    node.TextSize=12
-   elseif node:IsA('TextLabel') then
-    node.Position=UDim2.new(0,4,0,0)
-    node.Size=UDim2.new(1,-8,0,0)
-    node.AutomaticSize=Enum.AutomaticSize.Y
-    node.TextWrapped=true
-    node.TextScaled=false
-    node.TextYAlignment=Enum.TextYAlignment.Top
-   elseif node:IsA('GuiObject') then
-    fitRow(node,math.max(24,node.Size.Y.Offset))
+    node.TextSize=11; node.Size=UDim2.new(1,-4,0,28)
    end
   end
  end
@@ -857,7 +759,8 @@ function Settings:Build(page,owner,makeToggle,theme)
     statusLabel=owner:AddLabel(page,"")
     statusLabel.Size=UDim2.new(1,-4,0,86); statusLabel.TextWrapped=true; statusLabel.TextSize=10
     statusLabel.TextColor3=theme.MUTED
-    
+    local note=owner:AddLabel(page,"Graphics: includes one native YBA Low GFX request.\nNative changes may need a rejoin to undo.\nEnable Black screen manually each load.")
+    note.Size=UDim2.new(1,-4,0,52); note.TextWrapped=true; note.TextSize=10
     ui=owner; refresh()
 end
 function Settings:Init(modules)
@@ -911,7 +814,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261129-WHITE-SPY-CONSOLE-R7-LEAN-RESPONSIVE-UI"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261127-PLAYER-TARGET-R1"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -1108,6 +1011,16 @@ local function CreateCreditsPopup()
     t1.Font = Enum.Font.GothamBold
     t1.TextXAlignment = Enum.TextXAlignment.Left
 
+    local t2 = Instance.new("TextLabel", frame)
+    t2.Size = UDim2.new(1, -24, 0, 17)
+    t2.Position = UDim2.new(0, 17, 0, 30)
+    t2.BackgroundTransparency = 1
+    t2.Text = "SILVER • " .. UI_BUILD
+    t2.TextColor3 = THEME.GOLD_BRIGHT
+    t2.TextSize = 9
+    t2.Font = Enum.Font.GothamMedium
+    t2.TextXAlignment = Enum.TextXAlignment.Left
+
     TweenService:Create(frame, TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
         Position = UDim2.new(0, 10, 1, -170)
     }):Play()
@@ -1127,19 +1040,11 @@ end
 local function AutoCanvas(scroll)
     local list = scroll:FindFirstChildOfClass("UIListLayout")
     if not list then return end
-
     local function update()
-        local scale = _compactUI and _compactUI:ScaleFor(scroll) or 1
-        local content = list.AbsoluteContentSize
-        local viewport = scroll.AbsoluteSize
-        local width = math.max(viewport.X, content.X / scale + 10)
-        local height = math.max(viewport.Y, content.Y / scale + 10)
-        scroll.CanvasSize = UDim2.fromOffset(width, height)
+        scroll.CanvasSize = UDim2.new(0,0,0, list.AbsoluteContentSize.Y / (_compactUI and _compactUI:ScaleFor(scroll) or 1) + 10)
     end
-
     update()
-    trackConnection(list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(update))
-    trackConnection(scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(update))
+    list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(update)
 end
 
 local function MakeSection(parent, text)
@@ -1531,10 +1436,7 @@ function UI:Create()
         end))
     end
 
-    local camera = workspace.CurrentCamera
-    local viewport = camera and camera.ViewportSize or Vector2.new(1280,720)
-    local W = math.max(320, math.min(920, viewport.X - 32))
-    local H = math.max(260, math.min(700, viewport.Y - 32))
+    local W, H = 380, 290
 
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = "WhiteHubV3"
@@ -1550,32 +1452,9 @@ function UI:Create()
     MainFrame.BorderSizePixel  = 0
     MainFrame.AnchorPoint      = Vector2.new(0.5,0.5)
     MainFrame.Position         = UDim2.new(0.5,0,0.44,0)
+    MainFrame.Size             = UDim2.new(0,W,0,H)
     MainFrame.Visible          = false
-
-    local resizeConstraint = Instance.new("UISizeConstraint")
-    resizeConstraint.MinSize = Vector2.new(math.min(600, viewport.X - 24), math.min(420, viewport.Y - 24))
-    resizeConstraint.MaxSize = Vector2.new(math.max(320, viewport.X - 24), math.max(260, viewport.Y - 24))
-    resizeConstraint.Parent = MainFrame
-    MainFrame.Size = UDim2.fromOffset(W,H)
-
-    local function updateWindowBounds()
-        local currentCamera = workspace.CurrentCamera
-        if not currentCamera then return end
-        local view = currentCamera.ViewportSize
-        local maxWidth = math.max(320, view.X - 24)
-        local maxHeight = math.max(260, view.Y - 24)
-        local minWidth = math.min(600, maxWidth)
-        local minHeight = math.min(420, maxHeight)
-        local current = MainFrame.AbsoluteSize
-        resizeConstraint.MaxSize = Vector2.new(maxWidth, maxHeight)
-        resizeConstraint.MinSize = Vector2.new(minWidth, minHeight)
-        W = math.clamp(current.X, minWidth, maxWidth)
-        H = math.clamp(current.Y, minHeight, maxHeight)
-        MainFrame.Size = UDim2.fromOffset(W,H)
-    end
-    if camera then
-        trackConnection(camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateWindowBounds))
-    end
+    if _compactUI then _compactUI:Responsive(MainFrame,W,H,trackConnection) end
     Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0,12)
     local mfStroke = addStroke(MainFrame, THEME.GOLD_EDGE, 1.25, 0.24)
     addGradient(MainFrame, THEME.BG, THEME.BG2, 90)
@@ -1614,6 +1493,16 @@ function UI:Create()
     Title.Font = Enum.Font.GothamBold
     Title.TextXAlignment = Enum.TextXAlignment.Left
 
+    local versionLabel = Instance.new("TextLabel", TopBar)
+    versionLabel.BackgroundTransparency = 1
+    versionLabel.Position = UDim2.new(0, 145, 0, 1)
+    versionLabel.Size = UDim2.new(0, 94, 1, -2)
+    versionLabel.Text = "// V5 SILVER"
+    versionLabel.TextColor3 = THEME.GOLD_BRIGHT
+    versionLabel.TextSize = 11
+    versionLabel.Font = Enum.Font.GothamBold
+    versionLabel.TextXAlignment = Enum.TextXAlignment.Left
+
     local topLine = Instance.new("Frame", TopBar)
     topLine.Size = UDim2.new(1, -20, 0, 1)
     topLine.Position = UDim2.new(0, 10, 1, -1)
@@ -1648,7 +1537,7 @@ function UI:Create()
     Sidebar.BackgroundTransparency = 1
     Sidebar.BorderSizePixel        = 0
     Sidebar.Position               = UDim2.new(0,7,0,40)
-    Sidebar.Size                   = UDim2.new(0,112,1,-48)
+    Sidebar.Size                   = UDim2.new(0,80,1,-48)
     local sideLayout = Instance.new("UIListLayout", Sidebar)
     sideLayout.Padding   = UDim.new(0,3)
     sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
@@ -1656,8 +1545,8 @@ function UI:Create()
     local PagesFrame = Instance.new("Frame", MainFrame)
     PagesFrame.BackgroundTransparency = 1
     PagesFrame.BorderSizePixel        = 0
-    PagesFrame.Position               = UDim2.new(0,126,0,40)
-    PagesFrame.Size                   = UDim2.new(1,-136,1,-48)
+    PagesFrame.Position               = UDim2.new(0,94,0,40)
+    PagesFrame.Size                   = UDim2.new(1,-104,1,-48)
 
     local function MakePage(name)
         local scroll = Instance.new("ScrollingFrame", PagesFrame)
@@ -1665,10 +1554,8 @@ function UI:Create()
         scroll.Active                  = true
         scroll.BackgroundTransparency  = 1
         scroll.BorderSizePixel         = 0
-        scroll.ScrollBarThickness      = 5
+        scroll.ScrollBarThickness      = 4
         scroll.ScrollBarImageColor3    = THEME.GOLD
-        scroll.ScrollingDirection      = Enum.ScrollingDirection.XY
-        scroll.CanvasSize              = UDim2.new(0,0,0,0)
         scroll.Size                    = UDim2.new(1,0,1,0)
         scroll.Visible                 = false
         local layout = Instance.new("UIListLayout", scroll)
@@ -1917,7 +1804,7 @@ function UI:Create()
     storyAnalyzerButton.Size = UDim2.new(1, -4, 0, 34)
     storyAnalyzerButton.Font = Enum.Font.GothamBold
     storyAnalyzerButton.TextSize = 12
-    storyAnalyzerButton.Text = "SCAN STORY (30s)"
+    storyAnalyzerButton.Text = "RECORD STORY / NPC / DIALOGUE (30s)"
     storyAnalyzerButton.Parent = FarmPage
     styleActionButton(storyAnalyzerButton, false)
     trackConnection(storyAnalyzerButton.MouseButton1Click:Connect(function()
@@ -1942,7 +1829,7 @@ function UI:Create()
             end
             storyAnalyzerBusy = false
             if storyAnalyzerButton.Parent then
-                storyAnalyzerButton.Text = "SCAN STORY (30s)"
+                storyAnalyzerButton.Text = "RECORD STORY / NPC / DIALOGUE (30s)"
             end
         end)
     end))
@@ -1952,7 +1839,7 @@ function UI:Create()
     do
     local FarmPage = StandPage
     -- WHITE STAND FARM target list (DEV BETA): no inventory/merchant core changes.
-    MakeSection(FarmPage, "STAND FARM")
+    MakeSection(FarmPage, "STAND FARM - EXPERIMENTAL")
 
     local sourceDropdown = MakeStyledDropdown(FarmPage, "Stand consumable",
         {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}, function(selected)
@@ -1973,6 +1860,17 @@ function UI:Create()
             if _config then _config:Set("StandFarmRestockHop", enabled) end
         end)
     if _standV2UI then _standV2UI:BuildResume(FarmPage,UI,_config,_standFarm,MakeToggle,trackConnection,THEME) end
+    local cancelRestockHop = Instance.new("TextButton", FarmPage)
+    cancelRestockHop.Size = UDim2.new(1, -4, 0, 32)
+    cancelRestockHop.Text = "CANCEL RESTOCK TRANSFER / STOP"
+    cancelRestockHop.Font = Enum.Font.GothamBold
+    cancelRestockHop.TextSize = 11
+    styleActionButton(cancelRestockHop, false)
+    trackConnection(cancelRestockHop.MouseButton1Click:Connect(function()
+        if _standFarm then _standFarm:Stop() end
+        UI:SetToggleValue("Stand Farm (BETA)", false)
+    end))
+
     local refreshTargetList
     MakeToggle(FarmPage, "Shiny Farm Mode (BETA)", (_config and _config:Get("StandFarmMode") == "shiny") == true, function(enabled)
         if _standFarm and _standFarm:IsRunning() then
@@ -2290,7 +2188,7 @@ function UI:Create()
 
     -- One-shot player targeting: dropdown only lists current server players.
     -- CombatFarm moves only StandMorph; the local HumanoidRootPart stays put.
-    MakeSection(QuestPage, "PLAYER TARGET")
+    MakeSection(QuestPage, "PLAYER TARGET - STAND ONLY")
     local selectedPlayerTarget=nil
     local playerTargetDropdownRefresh=nil
     local playerTargetDropdown=nil
@@ -2483,7 +2381,7 @@ function UI:Create()
     end)
     -- Read-only reward wishlist based on 39 captured dialogue states from Jack.
     -- User can choose target; no purchase/candy action until server behavior is proven.
-    MakeSection(EventsPage, "HALLOWEEN REWARDS")
+    MakeSection(EventsPage, "HALLOWEEN REWARDS - BETA")
     local rewards={
         ["2026 Halloween Event Items"]={
             {"Boxing Blobs (Boxing Gloves Skin)",60},
@@ -2540,7 +2438,7 @@ function UI:Create()
     if table.find(choices,savedReward) then rewardBtn.Text=savedReward end
     -- Jack automatic exchange uses safe checkpoints in normal Farm, Event Farm or idle.
     -- Saved reward is not permission to spend. Buy permission is per-runtime.
-    MakeSection(EventsPage, "JACK EXCHANGE")
+    MakeSection(EventsPage, "JACK EXCHANGE - OPT IN BETA")
     MakeToggle(EventsPage,"Invisible Jack Dialogue (BETA)",
         _config and _config:Get("HalloweenFastDialogue")==true,function(v)
             if _config then _config:Set("HalloweenFastDialogue",v==true) end
@@ -2667,7 +2565,7 @@ function UI:Create()
     resetBtn.Position = UDim2.new(0,0,0,50)
     resetBtn.BackgroundColor3 = THEME.GOLD_DARK
     resetBtn.BorderSizePixel = 0
-    resetBtn.Text = "RESET NOTIFICATION FLAGS"
+    resetBtn.Text = "RESET WEBHOOK FLAGS"
     resetBtn.TextColor3 = THEME.WHITE
     resetBtn.TextScaled = false
     resetBtn.TextSize = 12
@@ -2705,43 +2603,18 @@ function UI:Create()
     consoleStatus.BackgroundColor3 = THEME.PANEL
     consoleStatus.BorderSizePixel = 0
     consoleStatus.TextColor3 = THEME.MUTED
-    consoleStatus.TextSize = 9
+    consoleStatus.TextSize = 12
     consoleStatus.Font = Enum.Font.Gotham
     consoleStatus.TextXAlignment = Enum.TextXAlignment.Left
-    consoleStatus.TextTruncate = Enum.TextTruncate.AtEnd
     consoleStatus.Text = " Runtime log unavailable"
     consoleStatus.Parent = ConsolePage
     Instance.new("UICorner", consoleStatus).CornerRadius = UDim.new(0,6)
 
-    local consoleTabScroll = Instance.new("ScrollingFrame")
-    consoleTabScroll.Name = "ConsoleCategoryTabs"
-    consoleTabScroll.Size = UDim2.new(1,-4,0,34)
-    consoleTabScroll.BackgroundTransparency = 1
-    consoleTabScroll.BorderSizePixel = 0
-    consoleTabScroll.ScrollBarThickness = 2
-    consoleTabScroll.ScrollBarImageColor3 = THEME.GOLD
-    consoleTabScroll.ScrollingDirection = Enum.ScrollingDirection.X
-    consoleTabScroll.CanvasSize = UDim2.new(0,0,0,0)
-    consoleTabScroll.Parent = ConsolePage
-    local consoleTabLayout = Instance.new("UIListLayout", consoleTabScroll)
-    consoleTabLayout.FillDirection = Enum.FillDirection.Horizontal
-    consoleTabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-    consoleTabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    consoleTabLayout.Padding = UDim.new(0,4)
-
     local consoleHolder = Instance.new("Frame")
-    consoleHolder.Size = UDim2.new(1,-4,0,360)
+    consoleHolder.Size = UDim2.new(1,-4,0,150)
     consoleHolder.BackgroundColor3 = THEME.BG2
     consoleHolder.BorderSizePixel = 0
     consoleHolder.Parent = ConsolePage
-
-    local function fitConsoleHolder()
-        local available = ConsolePage.AbsoluteSize.Y - 188
-        consoleHolder.Size = UDim2.new(1,-4,0,math.max(220,available))
-    end
-    trackConnection(ConsolePage:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitConsoleHolder))
-    task.defer(fitConsoleHolder)
-
     Instance.new("UICorner", consoleHolder).CornerRadius = UDim.new(0,7)
     local consoleStroke = Instance.new("UIStroke", consoleHolder)
     consoleStroke.Color = THEME.GOLD_EDGE
@@ -2791,9 +2664,10 @@ function UI:Create()
         return btn
     end
 
-    local copyLogBtn   = makeConsoleButton("Copy All",    0.00, 0.40, true)
-    local copyIssueBtn = makeConsoleButton("Copy Issues", 0.40, 0.40, false)
-    local clearLogBtn  = makeConsoleButton("Clear",       0.80, 0.20, false)
+    local copyLogBtn   = makeConsoleButton("Copy All",   0.00, 0.28, true)
+    local copyWarnBtn  = makeConsoleButton("Copy WARN",  0.28, 0.26, false)
+    local copyErrorBtn = makeConsoleButton("Copy ERROR", 0.54, 0.27, false)
+    local clearLogBtn  = makeConsoleButton("Clear",      0.81, 0.19, false)
 
     -- Controls stay separate from the existing four buttons for mobile readability.
     local consoleTools = Instance.new("Frame")
@@ -2818,15 +2692,16 @@ function UI:Create()
         return btn
     end
 
-    local followLogBtn = makeConsoleTool("Follow: ON", 0.00, 0.25)
-    local copySaleBtn = makeConsoleTool("Copy SALES", 0.25, 0.25)
-    local copyAuditBtn = makeConsoleTool("Copy FLOW", 0.50, 0.25)
-    local scanSpyBtn = makeConsoleTool("Scan Map", 0.75, 0.25)
+    local followLogBtn = makeConsoleTool("Follow: ON", 0.00, 0.34)
+    local copySaleBtn = makeConsoleTool("Copy SALE", 0.34, 0.33)
+    local copyAuditBtn = makeConsoleTool("Copy AUDIT", 0.67, 0.33)
     local followConsole = not _config or _config:Get("ConsoleFollow") ~= false
     followLogBtn.Text = followConsole and "Follow: ON" or "Follow: OFF"
 
-    local activeConsoleTab = "ALL"
-    local consoleTabButtons = {}
+    local warnStroke = copyWarnBtn:FindFirstChildOfClass("UIStroke")
+    if warnStroke then warnStroke.Color = THEME.GOLD end
+    local errorStroke = copyErrorBtn:FindFirstChildOfClass("UIStroke")
+    if errorStroke then errorStroke.Color = THEME.RED or Color3.fromRGB(190,72,72) end
 
     local function refreshConsole()
         if not _runtimeLog then
@@ -2837,36 +2712,12 @@ function UI:Create()
 
         local stats = _runtimeLog:GetStats()
         local lastIssue = _runtimeLog:GetLastError()
-        local spyRecordCount = 0
-        if _remoteAudit and type(_remoteAudit.GetFlowRecords) == "function" then
-            local recordsOk, records = pcall(function()
-                return _remoteAudit:GetFlowRecords(180)
-            end)
-            if recordsOk and type(records) == "table" then
-                spyRecordCount = #records
-            end
-        end
-        consoleStatus.Text = (" %s | ALL %d  WARN %d  ERR %d  AP %d  SALES %d  FLOW REC %d"):format(
-            activeConsoleTab, stats.Total, stats.WARN, stats.ERROR,
-            stats["AUTO PRESTIGE"] or 0, stats.SALES or 0, spyRecordCount
-        )
+        consoleStatus.Text = (" INFO %d   WARN %d   ERROR %d"):format(stats.INFO, stats.WARN, stats.ERROR)
         if lastIssue then
-            consoleStatus.Text = consoleStatus.Text .. " | Last: " .. tostring(lastIssue.Module)
+            consoleStatus.Text = consoleStatus.Text .. "   | Last: " .. tostring(lastIssue.Module)
         end
 
-        local text
-        if activeConsoleTab == "WHITE SPY" then
-            if _remoteAudit and type(_remoteAudit.GetConsoleText) == "function" then
-                local spyOk, spyText = pcall(function() return _remoteAudit:GetConsoleText() end)
-                text = spyOk and tostring(spyText) or ("WHITE SPY view failed: " .. tostring(spyText))
-            else
-                text = "WHITE SPY is unavailable. RemoteAudit was not initialized."
-            end
-        else
-            local filter = activeConsoleTab == "ALL" and nil or activeConsoleTab
-            local textOk, filteredText = pcall(function() return _runtimeLog:GetText(filter) end)
-            text = textOk and tostring(filteredText) or ("Console render failed: " .. tostring(filteredText))
-        end
+        local text = _runtimeLog:GetText()
         logLabel.Text = text
 
         task.defer(function()
@@ -2885,54 +2736,6 @@ function UI:Create()
             logScroll.CanvasPosition = Vector2.new(0, followConsole and maxY or math.clamp(retainedY, 0, maxY))
         end)
     end
-
-    local consoleTabDefinitions = {
-        {id="ALL", label="ALL", width=58},
-        {id="WARN", label="WARN", width=66},
-        {id="ERROR", label="ERROR", width=66},
-        {id="AUTO PRESTIGE", label="AUTO PRESTIGE", width=108},
-        {id="SALES", label="SALES", width=70},
-        {id="WHITE SPY", label="WHITE SPY", width=90},
-    }
-
-    local function updateConsoleTabStyles()
-        for tabId, button in pairs(consoleTabButtons) do
-            local selectedTab = tabId == activeConsoleTab
-            button.BackgroundColor3 = selectedTab and THEME.GOLD_DARK or THEME.PANEL3
-            button.TextColor3 = selectedTab and THEME.WHITE or THEME.MUTED
-        end
-    end
-
-    for index, definition in ipairs(consoleTabDefinitions) do
-        local tabId = definition.id
-        local tabButton = Instance.new("TextButton")
-        tabButton.Name = "Tab_" .. tabId:gsub("%s+", "")
-        tabButton.LayoutOrder = index
-        tabButton.Size = UDim2.new(0,definition.width,1,-2)
-        tabButton.BackgroundColor3 = THEME.PANEL3
-        tabButton.BorderSizePixel = 0
-        tabButton.Text = definition.label
-        tabButton.TextColor3 = THEME.MUTED
-        tabButton.TextSize = 9
-        tabButton.Font = Enum.Font.GothamBold
-        tabButton.AutoButtonColor = false
-        tabButton.Parent = consoleTabScroll
-        Instance.new("UICorner", tabButton).CornerRadius = UDim.new(0,7)
-        styleActionButton(tabButton, false)
-        consoleTabButtons[tabId] = tabButton
-        trackConnection(tabButton.MouseButton1Click:Connect(function()
-            activeConsoleTab = tabId
-            updateConsoleTabStyles()
-            refreshConsole()
-        end))
-    end
-
-    local function updateConsoleTabCanvas()
-        consoleTabScroll.CanvasSize = UDim2.new(0,consoleTabLayout.AbsoluteContentSize.X + 4,0,0)
-    end
-    trackConnection(consoleTabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateConsoleTabCanvas))
-    task.defer(updateConsoleTabCanvas)
-    updateConsoleTabStyles()
 
     local function executorName()
         local exec = "Unknown"
@@ -2985,9 +2788,6 @@ function UI:Create()
                     tostring(entry.Module or "General"),
                     tostring(entry.Message or "")
                 )
-                if entry.Trace then
-                    lines[#lines + 1] = "    TRACE: " .. tostring(entry.Trace):gsub("\n", "\n    ")
-                end
             end
         end
 
@@ -2997,12 +2797,6 @@ function UI:Create()
 
         table.insert(lines, 9, "Matching entries: " .. tostring(count))
         return table.concat(lines, "\n")
-    end
-
-    local function buildIssueRuntimeLog()
-        local warnReport = buildFilteredRuntimeLog("WARN")
-        local errorReport = buildFilteredRuntimeLog("ERROR")
-        return warnReport .. "\n\n" .. errorReport
     end
 
     -- Export only Auto Sell performance and Inventory events. Unlike the scrolling
@@ -3084,8 +2878,12 @@ function UI:Create()
         copyConsoleReport(copyLogBtn, "Copy All", report, "Full runtime log copied to clipboard.")
     end)
 
-    copyIssueBtn.MouseButton1Click:Connect(function()
-        copyConsoleReport(copyIssueBtn, "Copy Issues", buildIssueRuntimeLog(), "Combined WARN and ERROR report copied to clipboard.")
+    copyWarnBtn.MouseButton1Click:Connect(function()
+        copyConsoleReport(copyWarnBtn, "Copy WARN", buildFilteredRuntimeLog("WARN"), "WARN-only runtime report copied to clipboard.")
+    end)
+
+    copyErrorBtn.MouseButton1Click:Connect(function()
+        copyConsoleReport(copyErrorBtn, "Copy ERROR", buildFilteredRuntimeLog("ERROR"), "ERROR-only runtime report copied to clipboard.")
     end)
 
     copySaleBtn.MouseButton1Click:Connect(function()
@@ -3094,25 +2892,8 @@ function UI:Create()
 
     copyAuditBtn.MouseButton1Click:Connect(function()
         local report = _remoteAudit and _remoteAudit:GetReport()
-            or "WHITE HUB V5 - WHITE SPY unavailable"
-        copyConsoleReport(copyAuditBtn, "Copy FLOW", report, "WHITE SPY dialogue / quest / NPC flow report copied to clipboard.")
-    end)
-
-    scanSpyBtn.MouseButton1Click:Connect(function()
-        if not _remoteAudit then
-            runtimeLog("WARN", "[WHITE SPY] RemoteAudit is unavailable.")
-            refreshConsole()
-            return
-        end
-        local ok, stats = pcall(function() return _remoteAudit:Scan() end)
-        if ok and type(stats) == "table" then
-            runtimeLog("INFO", ("[WHITE SPY] Map refreshed: %d RemoteEvents, %d RemoteFunctions."):format(
-                stats.Events or 0, stats.Functions or 0
-            ))
-        else
-            runtimeLog("ERROR", "[WHITE SPY] Map scan failed: " .. tostring(stats))
-        end
-        refreshConsole()
+            or "WHITE HUB V5 - RemoteAudit unavailable"
+        copyConsoleReport(copyAuditBtn, "Copy AUDIT", report, "Remote map and stage audit copied to clipboard.")
     end)
 
     followLogBtn.MouseButton1Click:Connect(function()
@@ -3141,26 +2922,6 @@ function UI:Create()
         end))
     end
 
-    trackConnection(logScroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-        if logLabel and logLabel.Parent then
-            refreshConsole()
-        end
-    end))
-
-    if _remoteAudit and type(_remoteAudit.Subscribe) == "function" then
-        local spyRefreshPending = false
-        trackConnection(_remoteAudit:Subscribe(function()
-            if activeConsoleTab ~= "WHITE SPY" or spyRefreshPending then return end
-            spyRefreshPending = true
-            task.delay(0.25, function()
-                spyRefreshPending = false
-                if logLabel and logLabel.Parent and activeConsoleTab == "WHITE SPY" then
-                    refreshConsole()
-                end
-            end)
-        end))
-    end
-
     refreshConsole()
     AutoCanvas(ConsolePage)
 
@@ -3172,7 +2933,7 @@ function UI:Create()
     creditLabel.Size             = UDim2.new(1,-4,0,44)
     creditLabel.BackgroundColor3 = THEME.PANEL
     creditLabel.BorderSizePixel  = 0
-    creditLabel.Text             = "WHITE HUB V5  •  WHITE DRAGON"
+    creditLabel.Text             = "WHITE HUB V5  •  " .. UI_BUILD .. "  •  WHITE DRAGON"
     creditLabel.TextColor3       = THEME.WHITE
     creditLabel.TextScaled       = false
     creditLabel.TextSize         = 12
@@ -3260,10 +3021,20 @@ function UI:Create()
         isOpen = not isOpen
         if not isOpen and _choices then _choices:Close() end
         if isOpen then
-            MainFrame.Size = UDim2.fromOffset(W,H)
             MainFrame.Visible = true
+            MainFrame.Size = UDim2.new(0,0,0,0)
+            MainFrame.Position = UDim2.new(0.5,0,0.44,0)
+            TweenService:Create(MainFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+                Size = UDim2.new(0,W,0,H),
+                Position = UDim2.new(0.5,0,0.44,0),
+            }):Play()
         else
-            MainFrame.Visible = false
+            local t = TweenService:Create(MainFrame, TweenInfo.new(0.15, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+                Size = UDim2.new(0,0,0,0),
+                Position = UDim2.new(0.5,0,0.44,0),
+            })
+            t:Play()
+            t.Completed:Connect(function() MainFrame.Visible = false end)
         end
     end
 
@@ -3279,59 +3050,8 @@ function UI:Create()
     end))
 
     local dragging, dragStart, startPos = false, nil, nil
-    local resizing = nil
-
-    local function beginResize(input, edges)
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1
-            and input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-        dragging = false
-        resizing = {
-            input = input,
-            edges = edges,
-            startInput = input.Position,
-            startSize = MainFrame.AbsoluteSize,
-            startPosition = MainFrame.Position,
-        }
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End
-                and resizing and resizing.input == input then
-                resizing = nil
-            end
-        end)
-    end
-
-    local resizeHandles = {
-        {name="ResizeLeft", position=UDim2.new(0,0,0,12), size=UDim2.new(0,6,1,-24), edges={left=true}},
-        {name="ResizeRight", position=UDim2.new(1,-6,0,12), size=UDim2.new(0,6,1,-24), edges={right=true}},
-        {name="ResizeTop", position=UDim2.new(0,12,0,0), size=UDim2.new(1,-24,0,6), edges={top=true}},
-        {name="ResizeBottom", position=UDim2.new(0,12,1,-6), size=UDim2.new(1,-24,0,6), edges={bottom=true}},
-        {name="ResizeTopLeft", position=UDim2.new(0,0,0,0), size=UDim2.fromOffset(12,12), edges={left=true,top=true}},
-        {name="ResizeTopRight", position=UDim2.new(1,-12,0,0), size=UDim2.fromOffset(12,12), edges={right=true,top=true}},
-        {name="ResizeBottomLeft", position=UDim2.new(0,0,1,-12), size=UDim2.fromOffset(12,12), edges={left=true,bottom=true}},
-        {name="ResizeBottomRight", position=UDim2.new(1,-12,1,-12), size=UDim2.fromOffset(12,12), edges={right=true,bottom=true}},
-    }
-
-    for _, spec in ipairs(resizeHandles) do
-        local handle = Instance.new("Frame")
-        handle.Name = spec.name
-        handle.Position = spec.position
-        handle.Size = spec.size
-        handle.BackgroundColor3 = THEME.GOLD_EDGE
-        handle.BackgroundTransparency = 0.82
-        handle.BorderSizePixel = 0
-        handle.Active = true
-        handle.ZIndex = 100
-        handle.Parent = MainFrame
-        trackConnection(handle.InputBegan:Connect(function(input)
-            beginResize(input, spec.edges)
-        end))
-    end
-
     TopBar.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
             dragStart = input.Position
             startPos = MainFrame.Position
@@ -3340,42 +3060,10 @@ function UI:Create()
             end)
         end
     end)
-
     trackConnection(UserInputService.InputChanged:Connect(function(input)
-        if input.UserInputType ~= Enum.UserInputType.MouseMovement
-            and input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-
-        if dragging then
-            local delta = input.Position - dragStart
-            MainFrame.Position = UDim2.new(
-                startPos.X.Scale, startPos.X.Offset + delta.X,
-                startPos.Y.Scale, startPos.Y.Offset + delta.Y
-            )
-        elseif resizing then
-            local delta = input.Position - resizing.startInput
-            local edges = resizing.edges
-            local oldSize = resizing.startSize
-            local minSize = resizeConstraint.MinSize
-            local maxSize = resizeConstraint.MaxSize
-
-            local widthDelta = edges.right and delta.X or (edges.left and -delta.X or 0)
-            local heightDelta = edges.bottom and delta.Y or (edges.top and -delta.Y or 0)
-            local newWidth = math.clamp(oldSize.X + widthDelta, minSize.X, maxSize.X)
-            local newHeight = math.clamp(oldSize.Y + heightDelta, minSize.Y, maxSize.Y)
-
-            local shiftX = edges.right and (newWidth - oldSize.X) / 2
-                or (edges.left and -(newWidth - oldSize.X) / 2 or 0)
-            local shiftY = edges.bottom and (newHeight - oldSize.Y) / 2
-                or (edges.top and -(newHeight - oldSize.Y) / 2 or 0)
-
-            MainFrame.Size = UDim2.fromOffset(newWidth,newHeight)
-            MainFrame.Position = UDim2.new(
-                resizing.startPosition.X.Scale, resizing.startPosition.X.Offset + shiftX,
-                resizing.startPosition.Y.Scale, resizing.startPosition.Y.Offset + shiftY
-            )
-            W, H = newWidth, newHeight
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - dragStart
+            MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
     end))
 
