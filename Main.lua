@@ -648,7 +648,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R26-AUTOPRESTIGE-R18")
+LOG("BOOT", "Main loader build MAIN-20261129-R27-AUTOPRESTIGE-R19")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -919,7 +919,7 @@ end
 -- AutoPrestige is a standalone worker rather than a table module. Download and
 -- compile it during boot so a missing/broken file aborts before the main UI starts.
 local AUTO_PRESTIGE_REVISION = nil -- Follow main; avoid stale immutable pins during beta updates.
-local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-STORY-20261129-R18-NO-AUTO-LEARNSKILL"
+local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD"
 local autoPrestigeSource, autoPrestigeFetchErr = fetchSource("AutoPrestige.lua", AUTO_PRESTIGE_REVISION)
 if not autoPrestigeSource then
     abortBoot("AutoPrestige", "DOWNLOAD", autoPrestigeFetchErr, autoPrestigeFetchErr)
