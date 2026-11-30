@@ -1049,7 +1049,14 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             end)
         end
         if token == runId and targetKind ~= "Player" then
-            _movement:SetNoclip(false)
+            -- Between Vampire locks the owner is still held under the Stand. Keep noclip on
+            -- while the 3-kill objective is active; DefeatTarget releases it at completion.
+            local holdVampireNoclip = false
+            if isAutoPrestigeVampire and (killed or targetDisappeared) and not ownerCharacterLost then
+                local p, m = readQuestState()
+                holdVampireNoclip = (tonumber(m) or 0) > 0 and (tonumber(p) or 0) < (tonumber(m) or 0)
+            end
+            if not holdVampireNoclip then _movement:SetNoclip(false) end
             if not killed and not ownerCharacterLost and hrp and hrp.Parent then
                 pcall(function() hrp.CFrame = oldPos end)
             end
@@ -2178,10 +2185,7 @@ function CombatFarm:DefeatTarget(targetName,onStep)
         if targetName == "Vampire" and _config:Get("AutoPrestige") == true
             and env.AutoPrestigeEnabled == true then
             local progress, maxProgress = readQuestState()
-            -- Only a credited kill (killTarget returned true) may keep the loop state; a failure,
-            -- respawn or cancellation always takes the full cleanup path below.
-            keepVampireStandCamera = ok and result == true
-                and (tonumber(maxProgress) or 0) > 0
+            keepVampireStandCamera = (tonumber(maxProgress) or 0) > 0
                 and (tonumber(progress) or 0) < (tonumber(maxProgress) or 0)
         end
 
@@ -2192,9 +2196,9 @@ function CombatFarm:DefeatTarget(targetName,onStep)
             _movement:ClearFocus()
             _movement:FixCamera()
         else
-            -- Credited kill with the objective still open: keep only the Stand camera.
-            -- The owner is parked below (the 35-stud under-target hold would free-fall).
-            _movement:SetNoclip(false)
+            -- Keep NPC Farm under-target positioning and noclip active between vampire
+            -- target locks; release them only after 3/3 or an explicit Stop.
+            _movement:SetNoclip(true)
             local characterNow = _movement:GetCharacter()
             local standNow = characterNow and characterNow:FindFirstChild("StandMorph")
             local standRootNow = standNow and (standNow:FindFirstChild("HumanoidRootPart") or standNow.PrimaryPart)
@@ -2208,20 +2212,17 @@ function CombatFarm:DefeatTarget(targetName,onStep)
                     _movement:SetFocusOnPart(standRootNow)
                 end)
             end
-            moduleLog("INFO", "[CombatFarm][AutoPrestige] Parking owner at the safe spot and keeping the Stand camera between Vampire kills.")
+            moduleLog("INFO", "[CombatFarm][AutoPrestige] Keeping NPC Farm owner hold and Stand camera between Vampire kills.")
         end
 
         if targetName == "Vampire" and _config:Get("AutoPrestige") == true
             and env.AutoPrestigeEnabled == true then
             if keepVampireStandCamera then
-                -- Existing routine: noclip on, teleport, zero velocity, noclip off; camera preserved.
-                goToSafeSpot("Vampire kill credited; parked until the next spawn", true, true)
-                _movement:SetNoclip(false)
+                _movement:SetNoclip(true)
+                moduleLog("INFO", "[CombatFarm][AutoPrestige] Vampire loop: owner hold and noclip kept until the objective completes.")
             else
-                -- Objective complete, failure, respawn or cancel: recover the owner from the
-                -- under-target position with the same routine NPC Farm uses between targets.
-                goToSafeSpot((ok and result==true) and "Auto Prestige Vampire objective complete"
-                    or "Vampire lock ended without a credited kill", false, true)
+                -- Objective complete/cancelled: return the owner with the existing safe-spot routine.
+                if ok and result==true then goToSafeSpot("Auto Prestige Vampire objective complete") end
                 _movement:SetNoclip(false)
                 _movement:ClearFocus()
                 _movement:FixCamera()
@@ -2258,10 +2259,6 @@ function CombatFarm:Stop()
     _movement:FixCamera()
     if previousMode == "NPC" or previousMode == "Quest" then
         goToSafeSpot(tostring(previousMode) .. " Farm disabled")
-    elseif previousMode == "AutoPrestige" then
-        -- Stop invalidates runId, so DefeatTarget's own cleanup is skipped. Recover the owner from
-        -- the under-target position; forced so the 0.75s throttle cannot skip it. NPC/Quest unchanged.
-        goToSafeSpot("Auto Prestige combat stopped", false, true)
     end
     resumeItemFarmAfterCombat()
     moduleLog("INFO", "[CombatFarm] Stopped immediately and cleaned combat state.")
