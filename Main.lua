@@ -919,7 +919,7 @@ end
 -- AutoPrestige is a standalone worker rather than a table module. Download and
 -- compile it during boot so a missing/broken file aborts before the main UI starts.
 local AUTO_PRESTIGE_REVISION = nil -- Follow main; avoid stale immutable pins during beta updates.
-local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-STORY-20261129-R14-PESCI-MISTA-HANDOFF"
+local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-STORY-20261129-R15-PRESTIGE-HOP-FALLBACK"
 local autoPrestigeSource, autoPrestigeFetchErr = fetchSource("AutoPrestige.lua", AUTO_PRESTIGE_REVISION)
 if not autoPrestigeSource then
     abortBoot("AutoPrestige", "DOWNLOAD", autoPrestigeFetchErr, autoPrestigeFetchErr)
