@@ -896,7 +896,7 @@ local moduleFiles = {
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
-        expectedMarker = "AP-STORY-20261129-R16-CREDITS-RESET",
+        expectedMarker = "AP-STORY-20261129-R17-CYCLE-CREDITS-RESET",
     },
     { key = "Farm", file = "Farm.lua" },
 }
