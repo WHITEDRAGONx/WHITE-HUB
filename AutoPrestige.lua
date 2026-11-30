@@ -20,7 +20,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R11-CYCLE-START; Storyline restarts at every Prestige and Giorno #1 starts the new cycle")
     moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
     moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
-    moduleLog("INFO","Build AP-STORY-20261129-R18-NO-AUTO-LEARNSKILL; remove background LearnSkill traffic and recover closed Storyline dialogues")
+    moduleLog("INFO","Build AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD; prevent refarming Pesci after defeat and Mista handoff")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -585,7 +585,7 @@ local function questProgressState()
     return tonumber(progress and progress.Value) or 0,tonumber(maximum and maximum.Value) or 0
 end
 
-local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyComplete,lucaDefeated,bucciaratiDefeated)
+local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyComplete,lucaDefeated,bucciaratiDefeated,pesciDefeated)
     -- The quest panel can keep completed rows visible after a handoff. Only count
     -- objectives at or beyond the current Storyline checkpoint; Koichi's one-time
     -- suitcase task is also retired as soon as #2 has completed it.
@@ -623,8 +623,9 @@ local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyCompl
         local retiredKoichi=koichiQuestAlreadyComplete and name=="Return Koichi's Suitcase"
         local retiredLuca=lucaDefeated and name=="Defeat Leaky Eye Luca"
         local retiredBucciarati=bucciaratiDefeated and name=="Defeat Bucciarati"
+        local retiredPesci=pesciDefeated and name=="Defeat Pesci"
         if not fromEarlierStory and not retiredKoichi and not retiredLuca
-            and not retiredBucciarati and hasQuest(panel,name) then
+            and not retiredBucciarati and not retiredPesci and hasQuest(panel,name) then
             return true
         end
     end
@@ -754,6 +755,16 @@ local function autoStoryStep()
         storyObjective=nil
         mappedStorySource=nil
         objectiveStoryIndex=nil
+    elseif (ctx.pesciDefeated or ctx.pesciTurnedIn) and storyObjective=="Defeat Pesci" then
+        if not ctx.lastIgnoredPesciObjective then
+            ctx.lastIgnoredPesciObjective=true
+            moduleLog("INFO","[AutoPrestige] Ignoring stale Pesci objective; Pesci is already defeated in this Prestige cycle")
+        end
+        storyObjective=nil
+        mappedStorySource=nil
+        objectiveStoryIndex=nil
+    else
+        ctx.lastIgnoredPesciObjective=nil
     end
     if objectiveStoryIndex and activeStoryIndex>objectiveStoryIndex then
         local staleKey=tostring(mappedStorySource).."<"..tostring(ctx.storySource or "none")
@@ -813,8 +824,9 @@ local function autoStoryStep()
     end
     local isFugoQuest=storyObjective=="Defeat Fugo And His Purple Haze"
         or hasCurrentStoryQuest(questPanel,"Defeat Fugo And His Purple Haze",11)
-    local isPesciQuest=storyObjective=="Defeat Pesci"
-        or hasCurrentStoryQuest(questPanel,"Defeat Pesci",12)
+    local isPesciQuest=not (ctx.pesciDefeated or ctx.pesciTurnedIn)
+        and (storyObjective=="Defeat Pesci"
+            or hasCurrentStoryQuest(questPanel,"Defeat Pesci",12))
     local isGhiaccioQuest=storyObjective=="Defeat Ghiaccio"
         or hasCurrentStoryQuest(questPanel,"Defeat Ghiaccio",12)
     local isDiavoloQuest=storyObjective=="Defeat Diavolo"
@@ -920,7 +932,7 @@ local function autoStoryStep()
     local mappedCombatQuest=isSecurityQuest or isLucaQuest or isBucciaratiQuest
         or isMoneyQuest or isFugoQuest or isPesciQuest or isGhiaccioQuest or isDiavoloQuest
     local namedStoryQuest=hasKnownStoryQuest(questPanel,activeStoryIndex,koichiQuestAlreadyComplete,
-        ctx.lucaDefeated==true,ctx.bucciaratiDefeated==true)
+        ctx.lucaDefeated==true,ctx.bucciaratiDefeated==true,ctx.pesciDefeated==true or ctx.pesciTurnedIn==true)
         or koichiSuitcaseQuest or mappedCombatQuest
     local knownStoryQuest=genericGiornoGuardQuest or namedStoryQuest
 
