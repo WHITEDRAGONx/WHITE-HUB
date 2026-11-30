@@ -879,9 +879,9 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        -- R9 retained the bounded NPC-only M1 boost; R10 restores Hamon charging for AutoPrestige NPC fights.
-        revision = "7a82c3f50d884513b9385d722ddf4224ace89566",
-        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R10-HAMON-CHARGE",
+        -- R10 restored Hamon charging; R11 refreshes the L bind whenever Prestige changes.
+        revision = "6eb754653605b20edaf60007fec04bbd99a941e7",
+        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R11-PRESTIGE-REBIND",
     },
     { key = "StandFarm", file = "StandFarm.lua" },
     {
