@@ -7,8 +7,8 @@
 -- AUTOPRESTIGE FIX: AutoPrestige-owned Stand summon, Stand camera and safe body hold.
 -- AUTOPRESTIGE VAMPIRE FIX: require actual quest progress before accepting NPC despawn as a kill;
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
--- Build COMBAT-AUTOPRESTIGE-20261129-R10-HAMON-CHARGE
--- AutoPrestige restores the original Hamon charge routine, remapped to L to avoid Stand G conflicts.
+-- Build COMBAT-AUTOPRESTIGE-20261129-R11-PRESTIGE-REBIND
+-- AutoPrestige rebinds Hamon Breathing to L once per Prestige value, even when the Character instance is reused.
 -- =====================
 
 local Players = game:GetService("Players")
@@ -74,8 +74,9 @@ local itemFarmWasEnabled = false
 local SAFE_SPOT = CFrame.new(978, -42, -49)
 local lastSafeTeleportAt = 0
 local lastStandSummonLogAt = 0
--- Cache the Hamon key remap for the current Character; rebind automatically after respawn.
+-- Cache the Hamon key remap by Character AND Prestige; YBA may preserve Character across Prestige.
 local hamonKeyAssignedCharacter = nil
+local hamonKeyAssignedPrestige = nil
 
 -- R8: Vampire AutoPrestige uses the SAME owner/Stand positioning as NPC Farm (noclip, owner held
 -- under the Stand, velocity zeroed each frame). The R7 stand-only branch is removed: it left the
@@ -406,7 +407,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R9-NPC-M1-BOOST; bounded 2-request NPC M1 pacing, PvP unchanged")
+    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R11-PRESTIGE-REBIND; Hamon bind refreshed per Prestige, NPC M1 pacing unchanged")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -693,15 +694,15 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
         local env = getgenv and getgenv() or _G
         local threshold = tonumber(env.HamonCharge) or 90
-        if hamonValue > threshold then
-            if hamonChargeActive then
-                hamonChargeActive = false
-                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Charge threshold restored | Hamon=%s"):format(tostring(hamonValue)))
-            end
-            return
-        end
+        local prestigeStat = stats:FindFirstChild("Prestige")
+        local currentPrestige = prestigeStat and tonumber(prestigeStat.Value) or 0
 
-        if hamonKeyAssignedCharacter ~= character and tick() >= nextHamonKeyAssignAt then
+        -- Rebind when Prestige changes even if YBA reuses the same Character instance.
+        -- Do this before the meter threshold check so the L bind is restored immediately
+        -- on the first AutoPrestige NPC combat after a Prestige reset.
+        local needsHamonRebind = hamonKeyAssignedCharacter ~= character
+            or hamonKeyAssignedPrestige ~= currentPrestige
+        if needsHamonRebind and tick() >= nextHamonKeyAssignAt then
             nextHamonKeyAssignAt = tick() + 2
             local bindOk, bindResult = pcall(function()
                 return auditedInvoke(remoteFunc, "AssignSkillKey", {
@@ -712,14 +713,26 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             end)
             if bindOk and bindResult ~= false then
                 hamonKeyAssignedCharacter = character
-                moduleLog("INFO", "[CombatFarm][AutoPrestige][Hamon] Hamon Breathing assigned to L (separate from Stand G).")
+                hamonKeyAssignedPrestige = currentPrestige
+                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Hamon Breathing assigned to L | Prestige=%s (separate from Stand G).")
+                    :format(tostring(currentPrestige)))
             else
-                moduleLog("WARN", "[CombatFarm][AutoPrestige][Hamon] Could not assign Hamon Breathing to L; will retry.")
+                moduleLog("WARN", ("[CombatFarm][AutoPrestige][Hamon] Could not assign Hamon Breathing to L at Prestige=%s; will retry.")
+                    :format(tostring(currentPrestige)))
                 return
             end
         end
 
-        if hamonKeyAssignedCharacter ~= character or tick() < nextHamonChargeInputAt then return end
+        if hamonValue > threshold then
+            if hamonChargeActive then
+                hamonChargeActive = false
+                moduleLog("INFO", ("[CombatFarm][AutoPrestige][Hamon] Charge threshold restored | Hamon=%s"):format(tostring(hamonValue)))
+            end
+            return
+        end
+
+        if hamonKeyAssignedCharacter ~= character or hamonKeyAssignedPrestige ~= currentPrestige
+            or tick() < nextHamonChargeInputAt then return end
         local remoteEvent = character:FindFirstChild("RemoteEvent")
         if not remoteEvent then return end
 
