@@ -880,7 +880,7 @@ local moduleFiles = {
         key = "CombatFarm",
         file = "CombatFarm.lua",
         -- R8 is pinned to the immutable commit so Main cannot load a stale/moving CombatFarm.
-        revision = "e8f7723a72157b1d0d17500d4b2724c31b0da2cf",
+        revision = "a3c6dc1f30cbc3a124b09cf394fbd0e7b856b001",
         expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R8-VAMPIRE-NPCFARM-POSITIONING",
     },
     { key = "StandFarm", file = "StandFarm.lua" },
@@ -919,14 +919,14 @@ end
 -- AutoPrestige is a standalone worker rather than a table module. Download and
 -- compile it during boot so a missing/broken file aborts before the main UI starts.
 local AUTO_PRESTIGE_REVISION = nil -- Follow main; avoid stale immutable pins during beta updates.
-local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-AFK-20261129-R10.23-PRESTIGE-MASTER-PROMPT"
+local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-STORY-20261129-R11-CYCLE-START"
 local autoPrestigeSource, autoPrestigeFetchErr = fetchSource("AutoPrestige.lua", AUTO_PRESTIGE_REVISION)
 if not autoPrestigeSource then
     abortBoot("AutoPrestige", "DOWNLOAD", autoPrestigeFetchErr, autoPrestigeFetchErr)
     return
 end
 if not autoPrestigeSource:find(EXPECTED_AUTO_PRESTIGE_BUILD, 1, true) then
-    local reason = "AutoPrestige source does not match expected build R10.23; refusing stale source."
+    local reason = "AutoPrestige source does not match expected build R11-CYCLE-START; refusing stale source."
     abortBoot("AutoPrestige", "VERSION CHECK", reason, reason)
     return
 end
