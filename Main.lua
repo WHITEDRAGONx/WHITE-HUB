@@ -648,7 +648,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R24-CONSOLE-TABS-WHITE-SPY-R2")
+LOG("BOOT", "Main loader build MAIN-20261129-R25-CREDITS-RESET")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -896,7 +896,7 @@ local moduleFiles = {
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
-        expectedMarker = "AP-STORY-20261129-R15-PESCI-MISTA-HANDOFF",
+        expectedMarker = "AP-STORY-20261129-R16-CREDITS-RESET",
     },
     { key = "Farm", file = "Farm.lua" },
 }
