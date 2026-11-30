@@ -879,9 +879,9 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        -- R9 adds a bounded NPC-only M1 boost; PvP remains single-request.
-        revision = "2275e503477222f3ca69a4437a49985c285dc95b",
-        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R9-NPC-M1-BOOST",
+        -- R9 retained the bounded NPC-only M1 boost; R10 restores Hamon charging for AutoPrestige NPC fights.
+        revision = "7a82c3f50d884513b9385d722ddf4224ace89566",
+        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R10-HAMON-CHARGE",
     },
     { key = "StandFarm", file = "StandFarm.lua" },
     {
