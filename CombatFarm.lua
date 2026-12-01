@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R15-LIVE-NPC-PROGRESSION-ROUTING
+-- COMBAT-STANDFARM-20261201-R16-PUCCI-ALIAS-ROUTING
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R15-LIVE-NPC-PROGRESSION-ROUTING
+-- COMBAT-STANDFARM-20261201-R16-PUCCI-ALIAS-ROUTING
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R15-LIVE-NPC-PROGRESSION-ROUTING; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R16-PUCCI-ALIAS-ROUTING; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2549,7 +2549,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
     local community=modules and modules.CommunityFeatures
     local moved,moveInfo=false,"Community live-NPC teleport is unavailable"
     if community and type(community.TeleportToNPC)=="function" then
-        moved,moveInfo=community:TeleportToNPC("Enrico Pucci",true,"StandFarmAutoMIH")
+        moved,moveInfo=community:TeleportToNPC("Pucci",true,"StandFarmAutoMIH")
     end
     if moved then task.wait(0.15) end
     local prompt=standFarmPrompt(QUEST_NAME)
@@ -2850,7 +2850,7 @@ function CombatFarm:RunMIHFinal()
     local function talk(prompt,promptName,label)
         local moved,moveInfo=false,"Community live-NPC teleport is unavailable"
         if tostring(promptName):lower():find("pucci",1,true) then
-            moved,moveInfo=community:TeleportToNPC("Enrico Pucci",true,"StandFarmAutoMIH")
+            moved,moveInfo=community:TeleportToNPC("Pucci",true,"StandFarmAutoMIH")
             if moved then
                 task.wait(0.15)
                 prompt=standFarmPrompt("Enrico Pucci (Heaven's Plan)")
