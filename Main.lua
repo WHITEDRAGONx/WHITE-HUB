@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R54-SERVERHOP-KEEP-ACTIVE-RETRY-STANDFARM")
+LOG("BOOT", "Main loader build MAIN-20261201-R55-CLEANHOP-FASTPICKUP-GLOBAL-TELEPORTS")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1180,8 +1180,8 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "b308e8475d297dc99b485a254f20688d84bc4ad6",
-        expectedMarker = "CORE-SERVICES-20261201-R5-SERVERHOP-REASONED-RESULTS",
+        revision = "c02f58f97909782f5bb3adcbbbb10bb435e35b28e",
+        expectedMarker = "CORE-SERVICES-20261201-R6-CLEANHOP-MANDATORY-GLOBAL-LOCATIONS",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
@@ -1189,7 +1189,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R10-STANDFARM-OPTIONAL-TARGETS-CLEAN",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R11-GLOBAL-TELEPORTS-MANDATORY-CLEANHOP",
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "Inventory", file = "Inventory.lua" },
