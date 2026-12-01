@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R62-STAND-EVOLUTIONS")
+LOG("BOOT", "Main loader build MAIN-20261201-R63-STAND-EVOLUTIONS-FINAL")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1184,8 +1184,7 @@ local moduleRequirements = {
     ServerHop  = {"Init"},
     Inventory  = {"Init", "Count", "GetMax", "FindConsumableTool", "CountSellable", "GetMoney"},
     CombatFarm = {"Init", "DefeatTarget", "StartPlayerTarget", "IsRunning", "RunPucciGreenBabyQuest",
-        "DefeatStandFarmTarget", "RunStandFarmDialogue", "ExchangeRequiemArrow", "RunMIHFinal",
-        "SummonStandForStandFarm"},
+        "DefeatStandFarmTarget", "RunStandFarmDialogue", "ExchangeRequiemArrow", "RunMIHFinal"},
     StandFarm  = {"Init", "Start", "Stop", "IsRunning", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
     StandTransfer = {"Init", "Issue", "Claim", "Invalidate"},
     GameCatalog = {"Init", "Names", "GetSkins", "GetQuests", "IsInfo", "Destroy"},
@@ -1311,7 +1310,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R12-STAND-EVOLUTIONS",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R13-STAND-EVOLUTION-LAYOUT",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1322,7 +1321,7 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R18-NORMALIZED-PUCCI-NPC-TARGETS",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R20-MIH-FINAL-STATE-CONFIRMATION",
     },
     {
         key = "StandFarm",
@@ -1332,7 +1331,7 @@ local moduleFiles = {
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R10-PUCCI-ISABELLE-LIVE-ALIASES",
+        expectedMarker = "GAMEFEATURES-20261201-R11-PUCCI-BRANCH-SPECIFIC-TELEPORTS",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
