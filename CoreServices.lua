@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R6-CLEANHOP-MANDATORY-GLOBAL-LOCATIONS
+-- CORE-SERVICES-20261201-R7-CLEANHOP-MANDATORY-VALID-PIN
 local Bundle = {}
 
 do
