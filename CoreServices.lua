@@ -1083,6 +1083,10 @@ function Webhook:SendStandFarmResult(result)
     if result.kind == "target" then title = "Target Stand found"
     elseif result.kind == "skin" then
         title = result.desired_skin and "Target skin found — preserved" or "Skin found — preserved"
+    elseif result.kind == "manual_storage_required" then
+        title = "Skin found — manual storage required"
+    elseif result.kind == "manual_storage_verified" then
+        title = "Manual skin storage verified"
     end
     return Send(
         "**" .. title .. "**\n"
@@ -1094,6 +1098,8 @@ function Webhook:SendStandFarmResult(result)
         .. "Pity: `" .. resultText(result.pity, 20) .. "` | Confirmed rolls: `" .. resultText(result.rolls, 20) .. "`\n"
         .. "Elapsed: `" .. math.floor(tonumber(result.elapsed) or 0) .. "s`\n"
         .. "Reason: `" .. resultText(result.reason, 240) .. "`"
+        .. (result.manual_storage_required and "\n**Action required:** store this Stand manually in Slot 1, 2 or 3, then verify the selected slot in WHITE HUB." or "")
+        .. (result.manual_storage_verified and ("\n**Storage check passed:** equipped Stand is empty and " .. resultText(result.manual_storage_slot, 20) .. " reports the same skin.") or "")
         .. (result.pending and "\n**Item result unresolved — verify manually before restarting.**" or ""), true
     )
 end
