@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R40-CORESERVICES-PIN-FIX")
+LOG("BOOT", "Main loader build MAIN-20261201-R41-LOWGFX-FIRST-OPTIN-SPY")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1180,9 +1180,17 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "a16e4d927d1249c62eb6ad2fb8b2e3bc91351c8f",
-        expectedMarker = "CORE-SERVICES-20261201-R1-STANDFARM-CONFIG-CLEANUP",
+        revision = "1f39a10b2e09260f893e9778f4a8062f0848ab4f",
+        expectedMarker = "CORE-SERVICES-20261201-R2-OPT-IN-SPY-LAZY-SCAN",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
+    },
+    -- Load Interface immediately after CoreServices so the lightweight Settings
+    -- module can apply Low GFX before the remaining feature modules are fetched.
+    {
+        key = "Interface",
+        file = "Interface.lua",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R7-LOWGFX-FIRST",
+        exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "Inventory", file = "Inventory.lua" },
     {
@@ -1203,18 +1211,13 @@ local moduleFiles = {
         expectedMarker = "GAMEFEATURES-20261201-R8-SUSPENDED-PLAYER-STAND-GROUND-PHYSICS",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
-    {
-        key = "Interface",
-        file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R6-CONSOLE-REPORT",
-        exports = {"UIComponents", "Settings", "UI"},
-    },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
         expectedMarker = "AP-STORY-20261129-R18-DIALOGUE-OBJECTIVE-RECOVERY",
     },
     { key = "Farm", file = "Farm.lua" },
 }
 
+local earlySettingsInitialized = false
 for _, entry in ipairs(moduleFiles) do
     local mod, failure = loadModule(entry)
     if not mod then
@@ -1228,6 +1231,32 @@ for _, entry in ipairs(moduleFiles) do
     else
         Modules[entry.key] = mod
     end
+
+    if entry.key == "Interface" then
+        local okConfig, configResult = xpcall(function()
+            Modules.Config:Load()
+        end, tracebackFor)
+        if not okConfig then
+            abortBoot("Config", "CONFIG LOAD", tostring(configResult):match("^[^\n]+") or tostring(configResult), tostring(configResult))
+            return
+        end
+        LOG("CONFIG", "Config loaded")
+
+        local okSettings, settingsResult = xpcall(function()
+            Modules.Settings:Init(Modules)
+        end, tracebackFor)
+        if not okSettings then
+            abortBoot("Settings", "EARLY INIT", tostring(settingsResult):match("^[^\n]+") or tostring(settingsResult), tostring(settingsResult))
+            return
+        end
+        earlySettingsInitialized = true
+        LOG("INIT", "Settings initialized first (Low GFX priority)")
+    end
+end
+
+if not earlySettingsInitialized then
+    abortBoot("Settings", "EARLY INIT", "Settings module was not initialized before feature modules.", "Interface export missing.")
+    return
 end
 
 -- AutoPrestige is a standalone worker rather than a table module. Download and
@@ -1262,16 +1291,7 @@ LOG("COMPILE", "AutoPrestige.lua compiled successfully")
 -- ============================================================
 -- CONFIG + INIT
 -- ============================================================
-local okConfig, configResult = xpcall(function()
-    Modules.Config:Load()
-end, tracebackFor)
-if not okConfig then
-    abortBoot("Config", "CONFIG LOAD", tostring(configResult):match("^[^\n]+") or tostring(configResult), tostring(configResult))
-    return
-end
-LOG("CONFIG", "Config loaded")
-
-local initOrder = {"RemoteAudit", "Webhook", "Movement", "ServerHop", "Inventory", "CombatFarm", "StandTransfer", "StandFarm", "Farm", "AutoPrestigeRuntime", "Settings", "GameCatalog", "UIComponents", "CommunityFeatures", "HalloweenExchange", "UI"}
+local initOrder = {"RemoteAudit", "Webhook", "Movement", "ServerHop", "Inventory", "CombatFarm", "StandTransfer", "StandFarm", "Farm", "AutoPrestigeRuntime", "GameCatalog", "UIComponents", "CommunityFeatures", "HalloweenExchange", "UI"}
 for _, name in ipairs(initOrder) do
     local module = Modules[name]
     local ok, initResult = xpcall(function()
