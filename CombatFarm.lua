@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R21-HEAVEN-DIALOGUE-TERMS
+-- COMBAT-STANDFARM-20261201-R22-HUD-OBJECTIVE-DRIVEN-MIH
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R21-HEAVEN-DIALOGUE-TERMS
+-- COMBAT-STANDFARM-20261201-R22-HUD-OBJECTIVE-DRIVEN-MIH
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R21-HEAVEN-DIALOGUE-TERMS; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R22-HUD-OBJECTIVE-DRIVEN-MIH; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2876,87 +2876,141 @@ function CombatFarm:RunMIHFinal()
             ..table.concat(missing,", ")
     end
 
-    -- The Jotaro [6] Disc is the first boss requirement; DIO (Heaven Ascended)
-    -- comes second and supplies DIO's Bone. The order matters to Heaven's Plan.
-    if not failure and _inventory:Count("Jotaro's Disc")<=baselineDisc then
-        do
-            _config:Set("StandFarmMIHDiscStarted",true)
-            local attempts=0
-            while isTokenActive(token,"StandFarm")
-                and _inventory:Count("Jotaro's Disc")<=baselineDisc do
-                attempts=attempts+1
-                if attempts>100 then
-                    failure="Stopped after 100 Jotaro Kujo [6] attempts without a new Jotaro's Disc"
-                    break
-                end
+    local function detectMIHObjective()
+        local text=readPucciObjectiveText()
+        local normalized=text:lower():gsub("’","'")
+        local wantsBone=normalized:find("dio's bone",1,true)
+            or normalized:find("dios bone",1,true)
+            or normalized:find("heaven ascension dio",1,true)
+            or normalized:find("heaven ascended dio",1,true)
+        local wantsDisc=normalized:find("jotaro's disc",1,true)
+            or normalized:find("jotaros disc",1,true)
+            or normalized:find("jotaro kujo [6]",1,true)
+        if wantsBone and not wantsDisc then return "bone",text end
+        if wantsDisc and not wantsBone then return "disc",text end
+        return nil,text
+    end
 
-                local entered,entryInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)",
-                    "Enter Heaven Dimension for Jotaro Kujo [6]")
-                if not entered then
-                    failure="Could not enter Heaven Dimension for Jotaro [6]: "..tostring(entryInfo)
-                    break
-                end
+    local function obtainBone()
+        _config:Set("StandFarmMIHBoneStarted",true)
+        local attempts=0
+        while isTokenActive(token,"StandFarm")
+            and _inventory:Count("Dio's Bone")<=baselineBone do
+            attempts=attempts+1
+            if attempts>100 then
+                return false,"Stopped after 100 Heaven Ascension DIO attempts without a new DIO's Bone"
+            end
 
-                local beforeDisc=_inventory:Count("Jotaro's Disc")
-                local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
-                    "Jotaro Kujo [6]","Jotaro Kujo (6)","Jotaro [6]","Jotaro Part 6"
-                },"Jotaro Kujo [6]",90)
-                if not defeated then
-                    failure=defeatInfo
-                    break
-                end
+            local entered,entryInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)",
+                "Enter Heaven Dimension for Heaven Ascension DIO")
+            if not entered then
+                return false,"Could not enter Heaven Dimension for Heaven Ascension DIO: "..tostring(entryInfo)
+            end
 
-                local dropDeadline=tick()+6
-                while isTokenActive(token,"StandFarm") and tick()<dropDeadline
-                    and _inventory:Count("Jotaro's Disc")<=beforeDisc do
-                    task.wait(0.1)
-                end
-                if _inventory:Count("Jotaro's Disc")<=beforeDisc then
-                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro [6] defeated; Disc not received, reopening the gate for another attempt")
+            local beforeBone=_inventory:Count("Dio's Bone")
+            local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
+                "Heaven Ascension DIO","Heaven Ascended DIO","DIO (Heaven Ascended)","DIO Heaven Ascension"
+            },"Heaven Ascension DIO",90)
+            if not defeated then return false,defeatInfo end
+
+            local dropDeadline=tick()+6
+            while isTokenActive(token,"StandFarm") and tick()<dropDeadline
+                and _inventory:Count("Dio's Bone")<=beforeBone do
+                task.wait(0.1)
+            end
+            if _inventory:Count("Dio's Bone")<=beforeBone then
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] Heaven Ascension DIO defeated; Bone not received, reopening the gate")
+            end
+        end
+        return _inventory:Count("Dio's Bone")>baselineBone,"DIO's Bone count was not increased"
+    end
+
+    local function obtainDisc()
+        _config:Set("StandFarmMIHDiscStarted",true)
+        local teleported,teleportInfo=community:TeleportToPreset("Jotaro Part 6","StandFarmAutoMIH")
+        if not teleported then
+            return false,"Could not reach Jotaro [6]'s documented spawn: "..tostring(teleportInfo)
+        end
+        local attempts=0
+        while isTokenActive(token,"StandFarm")
+            and _inventory:Count("Jotaro's Disc")<=baselineDisc do
+            attempts=attempts+1
+            if attempts>100 then
+                return false,"Stopped after 100 Jotaro Kujo [6] attempts without a new Jotaro's Disc"
+            end
+
+            local beforeDisc=_inventory:Count("Jotaro's Disc")
+            local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
+                "Jotaro Kujo [6]","Jotaro Kujo (6)","Jotaro [6]","Jotaro Part 6"
+            },"Jotaro Kujo [6]",90)
+            if not defeated then return false,defeatInfo end
+
+            local dropDeadline=tick()+6
+            while isTokenActive(token,"StandFarm") and tick()<dropDeadline
+                and _inventory:Count("Jotaro's Disc")<=beforeDisc do
+                task.wait(0.1)
+            end
+            if _inventory:Count("Jotaro's Disc")<=beforeDisc then
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro [6] defeated; Disc not received, waiting for the exact boss to respawn")
+            end
+        end
+        return _inventory:Count("Jotaro's Disc")>baselineDisc,"Jotaro's Disc count was not increased"
+    end
+
+    local needBone=_inventory:Count("Dio's Bone")<=baselineBone
+    local needDisc=_inventory:Count("Jotaro's Disc")<=baselineDisc
+    local objective,objectiveText=detectMIHObjective()
+    if not failure and (not objective or (not needBone and not needDisc)) then
+        if needBone or needDisc then
+            failure="The live Heaven's Plan objective did not identify exactly one required item. HUD: "
+                ..tostring(objectiveText):sub(1,260)
+        end
+    end
+
+    local stage=0
+    while not failure and isTokenActive(token,"StandFarm")
+        and (needBone or needDisc) and stage<2 do
+        stage=stage+1
+        if objective=="bone" and needBone then
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH] HUD objective requests DIO's Bone; targeting Heaven Ascension DIO")
+            local obtained,obtainInfo=obtainBone()
+            if not obtained then failure=obtainInfo
+            else
+                needBone=false
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] New DIO's Bone confirmed")
+            end
+        elseif objective=="disc" and needDisc then
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH] HUD objective requests Jotaro's Disc; targeting Jotaro Kujo [6]")
+            local obtained,obtainInfo=obtainDisc()
+            if not obtained then failure=obtainInfo
+            else
+                needDisc=false
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] New Jotaro's Disc confirmed")
+            end
+        else
+            failure=("The HUD objective (%s) does not match the remaining post-quest item requirements")
+                :format(tostring(objective or "unknown"))
+        end
+
+        if not failure and (needBone or needDisc) then
+            local turned,turnInfo=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci next Heaven's Plan objective")
+            if not turned then
+                failure="Pucci did not advance to the next Heaven's Plan objective: "..tostring(turnInfo)
+            else
+                local previousObjective=objective
+                objective,objectiveText=detectMIHObjective()
+                if not objective or objective==previousObjective then
+                    failure="Pucci dialogue completed, but the HUD did not reveal a new Bone/Disc objective. HUD: "
+                        ..tostring(objectiveText):sub(1,260)
                 end
             end
         end
     end
 
-    if not failure and _inventory:Count("Dio's Bone")<=baselineBone then
-        do
-            _config:Set("StandFarmMIHBoneStarted",true)
-            local attempts=0
-            while isTokenActive(token,"StandFarm")
-                and _inventory:Count("Dio's Bone")<=baselineBone do
-                attempts=attempts+1
-                if attempts>100 then
-                    failure="Stopped after 100 Heaven Ascension DIO attempts without a new DIO's Bone"
-                    break
-                end
-
-                local entered,entryInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)",
-                    "Re-enter Heaven Dimension for Heaven Ascension DIO")
-                if not entered then
-                    failure="Could not enter Heaven Dimension for Heaven Ascension DIO: "..tostring(entryInfo)
-                    break
-                end
-
-                local beforeBone=_inventory:Count("Dio's Bone")
-                local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
-                    "Heaven Ascension DIO","Heaven Ascended DIO","DIO (Heaven Ascended)","DIO Heaven Ascension"
-                },"Heaven Ascension DIO",90)
-                if not defeated then
-                    failure=defeatInfo
-                    break
-                end
-
-                local dropDeadline=tick()+6
-                while isTokenActive(token,"StandFarm") and tick()<dropDeadline
-                    and _inventory:Count("Dio's Bone")<=beforeBone do
-                    task.wait(0.1)
-                end
-                if _inventory:Count("Dio's Bone")<=beforeBone then
-                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Heaven Ascension DIO defeated; Bone not received, reopening the gate for another attempt")
-                end
-            end
-        end
+    if not failure and (needBone or needDisc) then
+        failure="Heaven's Plan did not confirm both post-quest items within two detected objective stages"
     end
+
 
     if not failure and isTokenActive(token,"StandFarm") then
         local pucciFinal,finalInfo=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci final Made in Heaven dialogue")
