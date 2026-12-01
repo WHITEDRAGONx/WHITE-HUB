@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R24-ARROWSMITH-REMOTE-PURCHASE
+-- COMBAT-STANDFARM-20261201-R25-PUCCI-REMOTE-MIH-OWNERSHIP
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R24-ARROWSMITH-REMOTE-PURCHASE
+-- COMBAT-STANDFARM-20261201-R25-PUCCI-REMOTE-MIH-OWNERSHIP
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -370,15 +370,21 @@ local function pauseItemFarmForCombat()
     end
 end
 
-local function resumeItemFarmAfterCombat()
-    if not itemFarmPausedByCombat then return end
+local function resumeItemFarmAfterCombat(force)
+    if not itemFarmPausedByCombat then return true end
     local shouldResume = itemFarmWasEnabled
+    local standFarmOwnsMovement = _config and _config:Get("StandFarmEnabled") == true
+    if shouldResume and standFarmOwnsMovement and force ~= true then
+        moduleLog("INFO", "[CombatFarm][MovementLock] Item Farm remains paused; Stand Farm still owns Auto MIH progression.")
+        return false, "Stand Farm still owns movement"
+    end
     itemFarmPausedByCombat = false
     itemFarmWasEnabled = false
     if shouldResume and _config and _config:Get("FarmEnabled") == false then
         _config:Set("FarmEnabled", true, true)
         moduleLog("INFO", "[CombatFarm][MovementLock] Item Farm resumed.")
     end
+    return true
 end
 
 local function goToSafeSpot(reason, preserveCamera, forceTeleport)
@@ -408,7 +414,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R24-ARROWSMITH-REMOTE-PURCHASE; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R25-PUCCI-REMOTE-MIH-OWNERSHIP; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2552,22 +2558,21 @@ function CombatFarm:RunPucciGreenBabyQuest()
     local success=false
     local failure=nil
     local QUEST_NAME="Enrico Pucci (Diver Down)"
-    local modules=_G.WhiteHubModules
-    local community=modules and modules.CommunityFeatures
-    local moved,moveInfo=false,"Community live-NPC teleport is unavailable"
-    if community and type(community.TeleportToNPC)=="function" then
-        moved,moveInfo=community:TeleportToNPC("Enrico Pucci (Diver Down)",true,"StandFarmAutoMIH")
+    local function triggerPucciDialogue()
+        local character=Player.Character
+        local remote=character and character:FindFirstChild("RemoteEvent")
+        local dialogueRoot=ReplicatedStorage:FindFirstChild("Dialogue")
+        local pucciDialogue=dialogueRoot and dialogueRoot:FindFirstChild("Pucci")
+        if not remote or not remote:IsA("RemoteEvent") then return false end
+        if not pucciDialogue then return false end
+        auditedFire(remote,"PromptTriggered",pucciDialogue)
+        return true
     end
-    if moved then task.wait(0.15) end
-    local prompt=standFarmPrompt(QUEST_NAME)
-        or standFarmPrompt("Pucci [Lvl. 40+]")
-        or standFarmPrompt("Enrico Pucci")
-    if not moved then
-        failure="Could not reach Pucci's live NPC anchor: "..tostring(moveInfo)
-    elseif not prompt then
-        failure="Pucci's live quest prompt is not streamed after reaching the NPC; no guessed prompt was used"
-    else
-        local progress,maxProgress=readQuestState()
+    local function openPucciDialogue(label,isComplete)
+        return runPromptDialogueFast(nil,token,isComplete,5.0,label,"StandFarm",nil,triggerPucciDialogue)
+    end
+
+    local progress,maxProgress=readQuestState()
         progress,maxProgress=tonumber(progress) or 0,tonumber(maxProgress) or 0
         local activeIncomplete=maxProgress>0 and progress<maxProgress
         local hudText=readPucciObjectiveText()
@@ -2580,10 +2585,10 @@ function CombatFarm:RunPucciGreenBabyQuest()
         else
             if not activeIncomplete then
                 moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Opening Enrico Pucci (Diver Down) Green Baby quest")
-                local accepted,acceptInfo=runPromptDialogueFast(prompt,token,function()
+                local accepted,acceptInfo=openPucciDialogue("Pucci Green Baby quest accept",function()
                     local p,m=readQuestState()
                     return (tonumber(m) or 0)>0 and (tonumber(p) or 0)<(tonumber(m) or 0)
-                end,5.0,"Pucci Green Baby quest accept","StandFarm")
+                end)
                 if not accepted then
                     failure="Pucci quest acceptance was not confirmed: "..tostring(acceptInfo)
                 else
@@ -2615,7 +2620,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
                     local beforeP,beforeM=p,m
                     moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] Objective complete (%d/%d); returning to Pucci")
                         :format(p,m))
-                    local turned,turnInfo=runPromptDialogueFast(prompt,token,nil,5.0,"Pucci objective turn-in","StandFarm")
+                    local turned,turnInfo=openPucciDialogue("Pucci objective turn-in",nil)
                     if not turned then
                         failure="Pucci turn-in dialogue did not complete: "..tostring(turnInfo)
                         break
@@ -2691,7 +2696,6 @@ function CombatFarm:RunPucciGreenBabyQuest()
             end
             if not success and not failure then failure="Stopped while running the Pucci Green Baby quest" end
         end
-    end
     if token==runId then finishStandFarmCombat(token,success and "Green Baby obtained" or tostring(failure or "Stopped")) end
     return success,failure or (success and "Green Baby obtained" or "Pucci quest incomplete")
 end
@@ -3103,6 +3107,13 @@ function CombatFarm:Stop()
     end
     resumeItemFarmAfterCombat()
     moduleLog("INFO", "[CombatFarm] Stopped immediately and cleaned combat state.")
+end
+
+function CombatFarm:ReleaseStandFarmItemPause()
+    if _config and _config:Get("StandFarmEnabled")==true then
+        return false,"Stand Farm still owns the worker"
+    end
+    return resumeItemFarmAfterCombat(true)
 end
 
 function CombatFarm:IsBusy() return isRunning or outstandingTasks > 0 end
