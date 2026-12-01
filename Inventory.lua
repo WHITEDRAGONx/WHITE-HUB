@@ -1,5 +1,6 @@
 -- =====================
 -- Inventory.lua
+-- SALE-20261201-R2-ZERO-DELAY-UNPACED
 -- BUILD: ZERO-DELAY-2026.09.14-R1
 -- Handles item counting, selling, buying, and keep-item logic.
 -- Updated for YBA's new dialogue system (v1.7974+).
