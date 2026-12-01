@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R1-AUTORESTOCK-EXACT-SKIN
+-- STAND-FARM-20261201-R2-MANUAL-STORAGE-CHECKPOINT
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -24,6 +24,7 @@ local chain = {hops=0,visited={}}
 local activeSkins = {}
 local metrics, metricClock = {}, nil
 local interactionBusy, pending = false, nil
+local manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
 local hiddenDialogues, selectedCallbacks = {}, {}
 local callbackInFlight, skillInFlight = 0, 0
 local preparedCharacter, respawnFrom, worthinessCharacter
@@ -117,7 +118,8 @@ local function notifyCompletion(token, outcome)
     notifiedToken = token
     local counters = metricSnapshot()
     local result = {
-        kind = outcome and outcome.kind or "stopped",
+        kind = outcome and outcome.kind
+            or (manualStorageCheckpoint and "manual_storage_required" or "stopped"),
         desired_skin = outcome and outcome.desired_skin or false,
         mode = activeMode, consumable = activeConsumable,
         stand = outcome and outcome.stand or readStand(),
@@ -125,6 +127,9 @@ local function notifyCompletion(token, outcome)
         pity = readPity(), rolls = counters.rolls or rolls,
         elapsed = counters.elapsed, reason = stoppedOn or "Farm settings changed",
         pending = pending ~= nil,
+        manual_storage_required = manualStorageCheckpoint ~= nil,
+        manual_storage_verified = false,
+        manual_storage_slot = nil,
     }
     task.spawn(function()
         if runToken ~= token then return end
@@ -132,6 +137,37 @@ local function notifyCompletion(token, outcome)
         if not ok and runToken == token and logger and type(logger.Write) == "function" then
             pcall(logger.Write, logger, "WARN", "StandFarm", "Stand farm webhook failed; farm result is unchanged")
         end
+    end)
+end
+
+-- Manual-storage notices are emitted only for a detected checkpoint or a
+-- verification that passed both the equipped-Stand and slot-skin checks.
+local function notifyStorageWebhook(kind, checkpoint, slotLabel)
+    local sender = webhook
+    if not sender or type(sender.SendStandFarmResult) ~= "function" then return end
+    local url = config and config:Get("WebhookURL")
+    if type(url) ~= "string" or url == "" or type(checkpoint) ~= "table" then return end
+    local counters = metricSnapshot()
+    local verified = kind == "manual_storage_verified"
+    local result = {
+        kind = kind,
+        mode = "stand",
+        consumable = activeConsumable,
+        stand = checkpoint.stand,
+        skin = checkpoint.skin,
+        pity = readPity(),
+        rolls = counters.rolls or rolls,
+        elapsed = counters.elapsed,
+        reason = verified
+            and ("Manual transfer verified in " .. tostring(slotLabel))
+            or "Non-target skin detected; manual storage is required before another roll",
+        manual_storage_required = not verified,
+        manual_storage_verified = verified,
+        manual_storage_slot = slotLabel,
+        pending = pending ~= nil,
+    }
+    task.spawn(function()
+        pcall(sender.SendStandFarmResult, sender, result)
     end)
 end
 
@@ -152,13 +188,16 @@ local function getTool(name)
     return item and item:IsA("Tool") and item or nil
 end
 
-local function getSkin(char, token)
+local function getSkinAt(char, slot, token)
     local remote = char and char:FindFirstChild("RemoteFunction")
     if not remote then return nil, "Stand skin check unavailable: missing RemoteFunction" end
+    if slot ~= "Stand" and slot ~= "Slot1" and slot ~= "Slot2" and slot ~= "Slot3" then
+        return nil, "Invalid Stand storage slot"
+    end
     local finished, ok, result = false, false, nil
     task.spawn(function()
         ok, result = pcall(function()
-            return remote:InvokeServer("ReturnStandSkin", "Stand")
+            return remote:InvokeServer("ReturnStandSkin", slot)
         end)
         finished = true
     end)
@@ -171,6 +210,10 @@ local function getSkin(char, token)
         return nil, "Stand skin check unavailable; preserving current Stand"
     end
     return result
+end
+
+local function getSkin(char, token)
+    return getSkinAt(char, "Stand", token)
 end
 
 local function targetSelection()
@@ -234,9 +277,16 @@ local function shouldReplace(stand, selected, char, token, mode, skins)
             return false,"Exact target found: " .. stand .. " + " .. skin .. "; preserved.",
                 {kind="skin",stand=stand,skin=skin,desired_skin=true}
         end
+        if not manualStorageCheckpoint then
+            manualStorageCheckpoint = {
+                stand = stand,
+                skin = skin:sub(1,100),
+                createdAt = os.time(),
+            }
+        end
         return false,"Non-target skin detected (" .. stand .. " + " .. skin
-            .. "); preserved in the current slot. No verified safe storage route is available.",
-            {kind="skin",stand=stand,skin=skin,desired_skin=false}
+            .. "); automatic replacement blocked. Move it manually to Slot 1, 2 or 3, then verify the slot below.",
+            {kind="manual_storage_required",stand=stand,skin=skin,desired_skin=false}
     end
 
     -- A plain version of the selected Stand is not the requested Stand + skin pair.
@@ -1028,7 +1078,8 @@ function StandFarm:Init(modules)
     running, rolls, stoppedOn, activeTargets = false, 0, nil, {}
     activeMode = "stand"
     activeConsumable = "Mysterious Arrow"
-    log("INFO","Build STAND-FARM-20261201-R1-AUTORESTOCK-EXACT-SKIN; storage/tier APIs not assumed")
+    manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
+    log("INFO","Build STAND-FARM-20261201-R2-MANUAL-STORAGE-CHECKPOINT; no storage write remote assumed")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -1054,6 +1105,11 @@ function StandFarm:Start(resumeRecord)
         return false, "Stand Farm already running or cancelling callbacks"
     end
     if pending then return false, "Previous item result unresolved; verify manually before reloading" end
+    if manualStorageBusy then return false, "Manual storage verification is still running" end
+    if manualStorageCheckpoint then
+        return false, ("Manual storage required: move %s + %s into Slot 1, 2 or 3 and verify it below")
+            :format(tostring(manualStorageCheckpoint.stand), tostring(manualStorageCheckpoint.skin))
+    end
     if dialogueGui() then return false, "Close existing dialogue before starting Stand Farm" end
     local mode="stand"
     local skins,skinReason=skinSelection()
@@ -1082,8 +1138,16 @@ function StandFarm:Start(resumeRecord)
     if stand ~= "None" then
         local char = getCharacter()
         if not char then return false, "Character not ready" end
-        local _, reason = shouldReplace(stand, selected, char, nil, mode,skins)
-        if reason then return false, reason end
+        local _, reason, storageResult = shouldReplace(stand, selected, char, nil, mode,skins)
+        if reason then
+            if storageResult and storageResult.kind == "manual_storage_required" then
+                config:Set("StandFarmEnabled", false)
+                stoppedOn = reason
+                log("WARN", reason)
+                notifyStorageWebhook("manual_storage_required", manualStorageCheckpoint, nil)
+            end
+            return false, reason
+        end
     end
     -- Skin lookup yields: a Stop or competing Start invalidates this request.
     if runToken ~= startToken or running then return false, "Start cancelled" end
@@ -1134,6 +1198,78 @@ function StandFarm:Start(resumeRecord)
         end
     end)
     return true, "Stand Farm started"
+end
+
+function StandFarm:ConfirmManualStorage(slotLabel)
+    local checkpoint = manualStorageCheckpoint
+    if not checkpoint then return false, "No manual skin-storage checkpoint is pending" end
+    if manualStorageBusy then return false, "Manual storage verification is already running" end
+    if running or (config and config:Get("StandFarmEnabled") == true) then
+        return false, "Stop Stand Farm before verifying manual storage"
+    end
+    if pending or interactionBusy or callbackInFlight > 0 or skillInFlight > 0
+        or restockInFlight > 0 or hopInFlight > 0 or awaitingTransfer then
+        return false, "Another Stand Farm action is unresolved; storage was not verified"
+    end
+
+    local slotArguments = {
+        ["Slot 1"]="Slot1", ["Slot 2"]="Slot2", ["Slot 3"]="Slot3",
+        Slot1="Slot1", Slot2="Slot2", Slot3="Slot3",
+    }
+    local remoteSlot = slotArguments[slotLabel]
+    if not remoteSlot then return false, "Choose Slot 1, Slot 2 or Slot 3" end
+
+    manualStorageBusy = true
+    local token = runToken
+    local function finish(ok, message)
+        manualStorageBusy = false
+        if not ok then log("WARN", message) end
+        return ok, message
+    end
+
+    local char = getCharacter()
+    if not char then return finish(false, "Character not ready; manual storage remains pending") end
+    if readStand() ~= "None" then
+        return finish(false, "Equipped Stand is not empty; store it through the in-game Stands menu first")
+    end
+
+    local firstSkin, firstReason = getSkinAt(char, remoteSlot, nil)
+    if not firstSkin then return finish(false, firstReason or "Could not read the selected slot") end
+    if firstSkin ~= checkpoint.skin then
+        return finish(false, ("Slot does not match the protected skin (expected %s, got %s); nothing was cleared")
+            :format(tostring(checkpoint.skin), tostring(firstSkin)))
+    end
+
+    task.wait(0.3)
+    if runToken ~= token or manualStorageCheckpoint ~= checkpoint then
+        return finish(false, "Manual storage verification was cancelled; checkpoint remains pending")
+    end
+    if player.Character ~= char or getCharacter() ~= char or readStand() ~= "None" then
+        return finish(false, "Equipped Stand/Character changed during verification; checkpoint remains pending")
+    end
+
+    local secondSkin, secondReason = getSkinAt(char, remoteSlot, nil)
+    if not secondSkin then return finish(false, secondReason or "Second slot read failed") end
+    if secondSkin ~= checkpoint.skin then
+        return finish(false, "Slot skin changed during verification; checkpoint remains pending")
+    end
+    if runToken ~= token or manualStorageCheckpoint ~= checkpoint
+        or player.Character ~= char or readStand() ~= "None" then
+        return finish(false, "Final state changed; manual storage was not confirmed")
+    end
+
+    manualStorageLastVerified = {
+        stand = checkpoint.stand,
+        skin = checkpoint.skin,
+        slot = slotLabel,
+        verifiedAt = os.time(),
+    }
+    manualStorageCheckpoint = nil
+    local message = ("Storage verified: %s + %s is in %s; equipped Stand is empty. Restart Stand Farm to continue.")
+        :format(checkpoint.stand, checkpoint.skin, slotLabel)
+    log("INFO", message)
+    notifyStorageWebhook("manual_storage_verified", checkpoint, slotLabel)
+    return finish(true, message)
 end
 
 function StandFarm:GetResumeSupport()
@@ -1280,6 +1416,7 @@ function StandFarm:HasPendingWork()
     clearConfirmedPending()
     return running or pending~=nil or interactionBusy or callbackInFlight>0 or skillInFlight>0
         or restockInFlight>0 or hopInFlight>0 or recovering or awaitingTransfer
+        or manualStorageBusy or manualStorageCheckpoint~=nil
         or (respawnFrom~=nil and player.Character==respawnFrom)
 end
 
@@ -1297,7 +1434,12 @@ function StandFarm:GetStatus()
         mode = activeMode, consumable = activeConsumable, restocking_item = restockingItem,
         hopping = hopInFlight > 0,
         metrics=counters,recovering=recovering,awaiting_transfer=awaitingTransfer,
-        targets = targets, pending_item = pending and pending.name or nil }
+        targets = targets, pending_item = pending and pending.name or nil,
+        manual_storage_required = manualStorageCheckpoint ~= nil,
+        manual_storage_stand = manualStorageCheckpoint and manualStorageCheckpoint.stand or nil,
+        manual_storage_skin = manualStorageCheckpoint and manualStorageCheckpoint.skin or nil,
+        manual_storage_busy = manualStorageBusy,
+        manual_storage_last_verified = manualStorageLastVerified }
 end
 
 function StandFarm:Destroy()
