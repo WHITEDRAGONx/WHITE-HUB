@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R59-CORE-PIN-404-FIX")
+LOG("BOOT", "Main loader build MAIN-20261201-R60-PIN-FALLBACK-TO-MAIN")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1094,6 +1094,13 @@ end
 local function loadModule(entry)
     -- Critical beta modules may use an immutable commit to avoid stale raw/main CDN responses.
     local source, fetchErr = fetchSource(entry.file, entry.revision)
+    -- A pinned commit can disappear (force-push, squash, deleted branch, typo in the SHA).
+    -- Fall back to main; the expectedMarker check below still guarantees the right build.
+    if entry.revision and (not source or (entry.expectedMarker and not source:find(entry.expectedMarker, 1, true))) then
+        LOG("DOWNLOAD", (entry.file .. " pin @ " .. entry.revision:sub(1, 7) .. " unusable (" ..
+            tostring(fetchErr or "marker mismatch"):match("^[^\n]+") .. "); falling back to main"))
+        source, fetchErr = fetchSource(entry.file, nil)
+    end
     if not source then
         return nil, {
             stage = "DOWNLOAD",
@@ -1180,7 +1187,6 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "401072f3f6cfa4e65b0ca988869f2b2b34a2ae21",
         expectedMarker = "CORE-SERVICES-20261201-R7-CLEANHOP-MANDATORY-VALID-PIN",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
