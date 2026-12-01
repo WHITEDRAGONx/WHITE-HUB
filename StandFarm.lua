@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R14-SERVERHOP-RETRY-TARGET-TERMINAL
+-- STAND-FARM-20261201-R15-CLEANHOP-PRESERVE-OWNED-TRANSFER
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1864,7 +1864,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R14-SERVERHOP-RETRY-TARGET-TERMINAL; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R15-CLEANHOP-PRESERVE-OWNED-TRANSFER; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -2283,8 +2283,37 @@ end
 function StandFarm:Destroy()
     runToken = runToken + 1
     running = false
+    hopFailureRestartPending = false
     freezeMetrics()
-    clearTransfer()
+
+    -- Mandatory CleanHop releases the old runtime only after TeleportState.InProgress.
+    -- Preserve only a fresh, exact StandTransfer issued by this same server for
+    -- the destination selected by ServerHop; otherwise clear stale transfer state.
+    local ownedRecord=nil
+    if transfer and type(transfer.Read)=="function" then
+        local ok,record=pcall(function() return transfer:Read() end)
+        if ok and type(record)=="table"
+            and record.mode=="stand"
+            and record.place==game.PlaceId
+            and record.origin==tostring(game.JobId)
+            and record.destination~=tostring(game.JobId)
+            and type(record.expires)=="number"
+            and record.expires>os.time()
+            and type(record.source)=="string" then
+            ownedRecord=record
+        end
+    end
+
+    if ownedRecord then
+        awaitingTransfer=true
+        if config then
+            config:Set("StandFarmEnabled",false)
+            config:Set("StandFarmRestockPendingItem",ownedRecord.source)
+        end
+        log("INFO","[CleanHop] Preserving verified StandTransfer for destination "..tostring(ownedRecord.destination))
+    else
+        clearTransfer()
+    end
     claimedResume=nil
     cleanupDialogue(true)
 end
