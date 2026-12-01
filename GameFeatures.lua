@@ -1014,7 +1014,7 @@ local function tierForPoints(points)
     return "F"
 end
 local skinTierEntries,skinTierByName={},{}
-for line in SKIN_TIER_DATA:gmatch("[^\\r\\n]+") do
+for line in SKIN_TIER_DATA:gmatch("[^\r\n]+") do
     local fields=string.split(line,";")
     if #fields==10 and fields[1]~="" and fields[2]~="" then
         local info={
