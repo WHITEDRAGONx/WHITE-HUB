@@ -1595,7 +1595,7 @@ function StandFarm:ConfirmManualStorage(slotLabel)
     if not checkpoint then return false, "No manual skin-storage checkpoint is pending" end
     if manualStorageBusy then return false, "Manual storage verification is already running" end
     if running or (config and config:Get("StandFarmEnabled") == true) then
-        return false, "Stop Stand Farm before verifying manual storage"
+        return false, "Stand Farm must be idle before storage verification"
     end
     if pending or interactionBusy or callbackInFlight > 0 or skillInFlight > 0
         or restockInFlight > 0 or hopInFlight > 0 or awaitingTransfer then
@@ -1606,8 +1606,18 @@ function StandFarm:ConfirmManualStorage(slotLabel)
         ["Slot 1"]="Slot1", ["Slot 2"]="Slot2", ["Slot 3"]="Slot3",
         Slot1="Slot1", Slot2="Slot2", Slot3="Slot3",
     }
-    local remoteSlot = slotArguments[slotLabel]
-    if not remoteSlot then return false, "Choose Slot 1, Slot 2 or Slot 3" end
+    local slots = {}
+    if slotLabel ~= nil then
+        local remoteSlot = slotArguments[slotLabel]
+        if not remoteSlot then return false, "Choose Slot 1, Slot 2 or Slot 3" end
+        slots[1] = {label=remoteSlot,display=slotLabel}
+    else
+        slots = {
+            {label="Slot1",display="Slot 1"},
+            {label="Slot2",display="Slot 2"},
+            {label="Slot3",display="Slot 3"},
+        }
+    end
 
     manualStorageBusy = true
     local token = runToken
@@ -1623,25 +1633,29 @@ function StandFarm:ConfirmManualStorage(slotLabel)
         return finish(false, "Equipped Stand is not empty; store it through the in-game Stands menu first")
     end
 
-    local firstSkin, firstReason = getSkinAt(char, remoteSlot, nil)
-    if not firstSkin then return finish(false, firstReason or "Could not read the selected slot") end
-    if firstSkin ~= checkpoint.skin then
-        return finish(false, ("Slot does not match the protected skin (expected %s, got %s); nothing was cleared")
-            :format(tostring(checkpoint.skin), tostring(firstSkin)))
+    local verifiedSlot = nil
+    for _, slot in ipairs(slots) do
+        local firstSkin, firstReason = getSkinAt(char, slot.label, nil)
+        if not firstSkin then return finish(false, firstReason or "Could not read storage slots") end
+        if firstSkin == checkpoint.skin then
+            task.wait(0.3)
+            if runToken ~= token or manualStorageCheckpoint ~= checkpoint then
+                return finish(false, "Manual storage verification was cancelled; checkpoint remains pending")
+            end
+            if player.Character ~= char or getCharacter() ~= char or readStand() ~= "None" then
+                return finish(false, "Equipped Stand/Character changed during verification; checkpoint remains pending")
+            end
+            local secondSkin, secondReason = getSkinAt(char, slot.label, nil)
+            if not secondSkin then return finish(false, secondReason or "Second slot read failed") end
+            if secondSkin == checkpoint.skin then
+                verifiedSlot = slot.display
+                break
+            end
+        end
     end
 
-    task.wait(0.3)
-    if runToken ~= token or manualStorageCheckpoint ~= checkpoint then
-        return finish(false, "Manual storage verification was cancelled; checkpoint remains pending")
-    end
-    if player.Character ~= char or getCharacter() ~= char or readStand() ~= "None" then
-        return finish(false, "Equipped Stand/Character changed during verification; checkpoint remains pending")
-    end
-
-    local secondSkin, secondReason = getSkinAt(char, remoteSlot, nil)
-    if not secondSkin then return finish(false, secondReason or "Second slot read failed") end
-    if secondSkin ~= checkpoint.skin then
-        return finish(false, "Slot skin changed during verification; checkpoint remains pending")
+    if not verifiedSlot then
+        return finish(false, "Protected skin was not found in Slot 1, 2 or 3; checkpoint remains pending")
     end
     if runToken ~= token or manualStorageCheckpoint ~= checkpoint
         or player.Character ~= char or readStand() ~= "None" then
@@ -1651,14 +1665,14 @@ function StandFarm:ConfirmManualStorage(slotLabel)
     manualStorageLastVerified = {
         stand = checkpoint.stand,
         skin = checkpoint.skin,
-        slot = slotLabel,
+        slot = verifiedSlot,
         verifiedAt = os.time(),
     }
     manualStorageCheckpoint = nil
-    local message = ("Storage verified: %s + %s is in %s; equipped Stand is empty. Restart Stand Farm to continue.")
-        :format(checkpoint.stand, checkpoint.skin, slotLabel)
+    local message = ("Storage verified: %s + %s is in %s; equipped Stand is empty.")
+        :format(checkpoint.stand, checkpoint.skin, verifiedSlot)
     log("INFO", message)
-    notifyStorageWebhook("manual_storage_verified", checkpoint, slotLabel)
+    notifyStorageWebhook("manual_storage_verified", checkpoint, verifiedSlot)
     return finish(true, message)
 end
 
