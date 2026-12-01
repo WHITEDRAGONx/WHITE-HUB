@@ -1,7 +1,7 @@
 -- =====================
 -- Farm.lua
 -- Main farm controller.
--- PICKUP-TUNE-20261201-R3-STAND-EARLY-HOP
+-- PICKUP-TUNE-20261201-R4-STAND-CONSUMABLE-SNAPSHOT-SWEEP
 -- =====================
 
 local Players           = game:GetService("Players")
@@ -604,7 +604,7 @@ end
 
 -- Synchronous handoff from StandFarm. It never enables the normal phases,
 -- sells/buys, changes persistent item filters, or hops with a result in flight.
-function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
+function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode, batchNames)
     local allowedNames = { ["Rokakaka"]=true, ["Mysterious Arrow"]=true,
         ["Rib Cage of The Saint's Corpse"]=true }
     if ownerKind=="stand" then allowedNames["Lucky Arrow"]=true end
@@ -612,6 +612,24 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
         return false,"Invalid Stand Farm dry-server callback"
     end
     local prestige=ownerKind=="prestige"
+    local spawnedBatch=ownerKind=="stand" and countMode=="spawned-batch"
+    if spawnedBatch then
+        if type(batchNames)~="table" or #batchNames<1 or #batchNames>4 then
+            return false,"Invalid Stand Farm spawned-consumable snapshot"
+        end
+        local seen,count={},0
+        for index,itemName in pairs(batchNames) do
+            count=count+1
+            if type(index)~="number" or index%1~=0 or index<1 or index>#batchNames
+                or not allowedNames[itemName] or seen[itemName] then
+                return false,"Invalid Stand Farm spawned-consumable snapshot"
+            end
+            seen[itemName]=true
+        end
+        if count~=#batchNames then
+            return false,"Invalid Stand Farm spawned-consumable snapshot"
+        end
+    end
     local sellableOnly = prestige and countMode == "sellable"
     local function itemCount()
         if sellableOnly and type(_inventory.CountSellable) == "function" then
@@ -652,6 +670,67 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
         local lastMatchingSpawnAt=startedAt
         local nextHopAttemptAt=startedAt+WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER
         local nextStandHopAttemptAt=startedAt+STAND_NO_SPAWN_HOP_AFTER
+
+        if spawnedBatch then
+            if not permitted() then return false,"Restock owner state changed" end
+            if cycleBusy or startupBusy then return false,"Item Farm cycle is still busy" end
+            local wanted={}
+            for _,itemName in ipairs(batchNames) do wanted[itemName]=true end
+            local snapshot={}
+            if ItemSpawnFolder then
+                -- Capture exactly the currently spawned recognized Stand Farm
+                -- consumables before the next Stand roll; later spawns are for
+                -- the next snapshot, not silently skipped by the stock threshold.
+                for _,model in ipairs(ItemSpawnFolder:GetChildren()) do
+                    local info=GetItemInfo(model)
+                    if info and wanted[info.Name] then
+                        SpawnedItems[model]=info
+                        snapshot[#snapshot+1]={Index=model,ItemInfo=info}
+                    end
+                end
+            end
+
+            moduleLog("INFO",("[Farm][StandRestock] Spawned-consumable snapshot: %d live item(s)")
+                :format(#snapshot))
+            local confirmed,skipped,failed=0,0,0
+            for _,entry in ipairs(snapshot) do
+                if not permitted() then return false,"Restock owner state changed during spawned-consumable sweep" end
+                local info,model=entry.ItemInfo,entry.Index
+                if not model or not model.Parent or _inventory:HasMax(info.Name) then
+                    skipped=skipped+1
+                    SpawnedItems[model]=nil
+                else
+                    local acquired=false
+                    for attempt=1,2 do
+                        if not permitted() then return false,"Restock owner state changed during spawned-consumable sweep" end
+                        if not model.Parent then break end
+                        movementUsed=true
+                        local before=_inventory:Count(info.Name)
+                        local callOk,result=pcall(CollectItem,info,model,permitted)
+                        local after=_inventory:Count(info.Name)
+                        if after>before or (callOk and result==true) then
+                            acquired=true
+                            confirmed=confirmed+1
+                            break
+                        end
+                        if not model.Parent then break end
+                        if attempt<2 then task.wait(0.35) end
+                    end
+                    if not acquired and model.Parent then
+                        failed=failed+1
+                        moduleLog("WARN","[Farm][StandRestock] Snapshot pickup remains unconfirmed: "..tostring(info.Name))
+                    end
+                end
+            end
+
+            moduleLog(failed>0 and "WARN" or "INFO",
+                ("[Farm][StandRestock] Snapshot sweep complete: confirmed=%d skipped=%d stillSpawned=%d")
+                    :format(confirmed,skipped,failed))
+            if failed>0 then
+                return false,("%d spawned consumable(s) remain uncollected"):format(failed)
+            end
+            return true,("Spawned snapshot complete: %d collected, %d skipped"):format(confirmed,skipped)
+        end
 
         local function requestStandHop(trigger,now)
             if ownerKind~="stand" or now<nextStandHopAttemptAt then return nil end
@@ -810,6 +889,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
     restockFreeze, restockBusy = nil, false
     if not ok then return false, "Restock collection failed; nothing consumed" end
     if success then return true, reason end
+    if spawnedBatch then return false, reason or "Spawned-consumable sweep did not complete" end
 
     -- Preserve the actual cancellation cause. Stand Farm can safely recover a
     -- death/respawn, while mode changes and explicit user cancellation remain
