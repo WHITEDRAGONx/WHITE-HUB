@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R10-XENON-AFK-RESILIENT-WAITS
+-- STAND-FARM-20261201-R11-SHARED-SERVERHOP-ACTIVE-RETRY
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -19,6 +19,8 @@ local activeConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
 local restockInFlight, restockingItem = 0, nil
 local serverHop, hopInFlight = nil, 0
 local transfer, failureConnection, claimedResume
+local hopFailureRestartPending = false
+local lastHopFailureLogAt = 0
 local recovering = false
 local awaitingTransfer = false
 local chain = {hops=0,visited={}}
@@ -1321,19 +1323,44 @@ local function waitPendingResolution(token, sourceReason)
 end
 
 local function restockHop(token, name)
-    if config:Get("StandFarmAutoRestock") ~= true then return false,"Auto Restock disabled" end
-    if config:Get("StayInPrivateServer") then return false,"Restock hop blocked: Stay in Private Server is enabled" end
-    if not serverHop or type(serverHop.Hop) ~= "function" then return false,"Shared ServerHop module unavailable" end
+    if config:Get("StandFarmAutoRestock") ~= true then
+        return false,"Auto Restock disabled; waiting in the current server"
+    end
+    if config:Get("StayInPrivateServer") then
+        log("INFO","ServerHop postponed because StayInPrivateServer is enabled; Stand Farm remains active here")
+        return false,"StayInPrivateServer is enabled"
+    end
+    if not serverHop or type(serverHop.Hop) ~= "function" then
+        return false,"Shared ServerHop API unavailable; Stand Farm remains active"
+    end
 
     local char,standValue=getCharacter(),readStand()
     local teleportService=game:GetService("TeleportService")
-    if not transfer or not transfer:Available() or not teleportService or not teleportService.TeleportInitFailed then
-        return false,"Safe automatic resume is unavailable in this executor; no server transfer was attempted"
+    if not transfer or type(transfer.Available)~="function" or not transfer:Available()
+        or not teleportService or not teleportService.TeleportInitFailed then
+        local reason="StandTransfer/queue_on_teleport is unavailable; safe AFK resume cannot be queued"
+        if os.clock()-lastHopFailureLogAt>=30 then
+            lastHopFailureLogAt=os.clock()
+            log("WARN",reason.."; staying in this server and retrying restock")
+        end
+        return false,reason
     end
 
     local maxHops=tonumber(config:Get("StandFarmMaxHops")) or 3
-    if maxHops%1~=0 or maxHops<1 or maxHops>5 then return false,"Invalid internal hop safety limit" end
-    if chain.hops>=maxHops then return false,"Stand Farm automatic hop safety limit reached" end
+    if maxHops%1~=0 or maxHops<1 or maxHops>5 then
+        return false,"Invalid internal hop cycle limit; Stand Farm remains active"
+    end
+
+    -- The hop budget is a bounded transfer batch, not a permanent stop.
+    -- ServerHop's persistent NotSameServers cache continues excluding visited
+    -- public servers; start a fresh batch after the configured batch completes.
+    local baseHops=chain.hops
+    local baseVisited=chain.visited
+    if baseHops>=maxHops then
+        baseHops=0
+        baseVisited={}
+        log("INFO","Stand Farm ServerHop batch renewed; continuing to seek another public server")
+    end
 
     local function permitted()
         local pity=readPity()
@@ -1341,6 +1368,7 @@ local function restockHop(token, name)
         return runToken==token and char~=nil and getCharacter()==char and readStand()==standValue
             and restockInFlight==1 and not pending and not interactionBusy
             and callbackInFlight==0 and skillInFlight==0 and not dialogueGui()
+            and running and config:Get("StandFarmEnabled")==true
             and config:Get("StandFarmAutoRestock")==true and not config:Get("StayInPrivateServer")
             and not config:Get("FarmEnabled") and not config:Get("AutoPrestige")
             and not config:Get("QuestFarmEnabled") and not config:Get("NPCFarmEnabled")
@@ -1356,43 +1384,89 @@ local function restockHop(token, name)
         return permitted()
     end
 
-    if not guarded() then return false,"Restock transfer blocked by Stand/skin/state check" end
+    if not guarded() then return false,"Restock transfer blocked by Stand/skin/ownership guard" end
     clearTransfer()
-    local issuedRecord,transferFailed
+    local issuedRecord,transferFailed=nil,false
+    local hopRequestAccepted=false
+    local restartScheduled=false
+
+    local function scheduleFailedHopRestart()
+        if restartScheduled then return end
+        restartScheduled=true
+        task.spawn(function()
+            local deadline=os.clock()+120
+            while runToken==token and os.clock()<deadline
+                and (running or restockInFlight>0 or hopInFlight>0 or itemFarmBusy()) do
+                task.wait(0.25)
+            end
+            -- The existing worker normally continues after a pre-submit failure.
+            -- Only recreate it when TeleportInitFailed arrived after an accepted
+            -- request and the previous worker has already drained.
+            while runToken==token and hopFailureRestartPending
+                and config:Get("StandFarmEnabled")==true and not awaitingTransfer do
+                if not running and restockInFlight==0 and hopInFlight==0 and not itemFarmBusy()
+                    and not pending and not interactionBusy and not dialogueGui() then
+                    hopFailureRestartPending=false
+                    local started,startReason=StandFarm:Start()
+                    if started then
+                        log("INFO","Stand Farm worker restarted after failed teleport; restock/hop loop remains enabled")
+                        return
+                    end
+                    hopFailureRestartPending=true
+                    if os.clock()-lastHopFailureLogAt>=30 then
+                        lastHopFailureLogAt=os.clock()
+                        log("WARN","Stand Farm restart after failed teleport is waiting: "..tostring(startReason))
+                    end
+                end
+                task.wait(1)
+            end
+        end)
+    end
+
     local connected,connection=pcall(function()
-        return teleportService.TeleportInitFailed:Connect(function(who)
-            if who==player and runToken==token then
-                transferFailed=true
-                awaitingTransfer=false
-                if transfer then transfer:Invalidate() end
-                config:Set("StandFarmRestockPendingItem","")
-                stoppedOn="Teleport failed; automatic resume cancelled"
-                log("WARN",stoppedOn)
+        return teleportService.TeleportInitFailed:Connect(function(who,result,placeId,options)
+            if who~=player or runToken~=token then return end
+            transferFailed=true
+            awaitingTransfer=false
+            if transfer then transfer:Invalidate() end
+            config:Set("StandFarmRestockPendingItem","")
+            config:Set("StandFarmEnabled",true)
+            stoppedOn=nil
+            log("WARN","ServerHop teleport failed ("..tostring(result).."); Stand Farm remains ON and will retry from this server")
+            if hopRequestAccepted then
+                hopFailureRestartPending=true
+                scheduleFailedHopRestart()
             end
         end)
     end)
     if not connected or not connection then
-        return false,"Could not monitor TeleportInitFailed; no server transfer was attempted"
+        local reason="Could not monitor TeleportInitFailed; remaining in current server"
+        if os.clock()-lastHopFailureLogAt>=30 then
+            lastHopFailureLogAt=os.clock()
+            log("WARN",reason)
+        end
+        return false,reason
     end
     failureConnection=connection
 
     if not guarded() then
         clearTransfer()
-        return false,"Restock transfer cancelled before submission"
+        return false,"Restock transfer cancelled by ownership guard; Stand Farm remains active"
     end
 
     local function destination(id)
         if transferFailed or not guarded() then return false end
         local visited={}
-        for i,job in ipairs(chain.visited) do visited[i]=job end
+        for i,job in ipairs(baseVisited) do visited[i]=job end
         visited[#visited+1]=tostring(game.JobId)
         local issuedAt=os.time()
         issuedRecord={
             id=game:GetService("HttpService"):GenerateGUID(false),
             created=issuedAt,expires=issuedAt+900,
             place=game.PlaceId,origin=tostring(game.JobId),destination=id,
-            hops=chain.hops+1,maxHops=maxHops,visited=visited,
-            mode="stand",source=name,consumables=copyNames(activeConsumables),targets=copyNames(activeTargets),skins=copyNames(activeSkins),
+            hops=baseHops+1,maxHops=maxHops,visited=visited,
+            mode="stand",source=name,consumables=copyNames(activeConsumables),
+            targets=copyNames(activeTargets),skins=copyNames(activeSkins),
             pityLimit=tonumber(config:Get("StandFarmPityLimit")) or 0,
             stand=standValue,pity=readPity(),metrics=metricSnapshot()
         }
@@ -1400,33 +1474,57 @@ local function restockHop(token, name)
         return guarded()
     end
 
-    freezeMetrics()
-    running=false
-    config:Set("StandFarmEnabled",false)
     config:Set("StandFarmRestockPendingItem",name)
-    stoppedOn="Restock transfer pending; consumption paused"
-    log("INFO","No confirmed "..name.." stock on this server; requesting one guarded shared ServerHop")
+    log("INFO","No confirmed "..name.." stock; invoking the shared ServerHop selector while Stand Farm remains active")
     if type(serverHop.Prepare)=="function" then pcall(serverHop.Prepare,serverHop) end
     hopInFlight=hopInFlight+1
-    local ok,requested=pcall(function() return serverHop:Hop(guarded,destination) end)
-    hopInFlight=hopInFlight-1
+    local callOk,requested,hopReason=pcall(function()
+        return serverHop:Hop(guarded,destination)
+    end)
+    if callOk and requested then hopRequestAccepted=true end
+    hopInFlight=math.max(0,hopInFlight-1)
 
-    if runToken~=token then return false,"Stopped" end
-    if transferFailed then return false,stoppedOn end
-    if ok and requested then
+    if runToken~=token then return false,"Stand Farm run replaced during ServerHop" end
+    if transferFailed then
+        config:Set("StandFarmRestockPendingItem","")
+        if transfer then transfer:Invalidate() end
+        if failureConnection then pcall(function() failureConnection:Disconnect() end); failureConnection=nil end
+        stoppedOn=nil
+        hopFailureRestartPending=false
+        return false,"Teleport failed; Stand Farm will retry on the current server"
+    end
+    if callOk and requested then
         awaitingTransfer=true
-        chain.hops=chain.hops+1
+        chain.hops=issuedRecord and issuedRecord.hops or (baseHops+1)
         if issuedRecord then chain.visited=issuedRecord.visited end
-        stoppedOn="Server transfer requested; one-use automatic resume queued"
+        freezeMetrics()
+        running=false
+        config:Set("StandFarmEnabled",false)
+        stoppedOn="Server transfer accepted; one-use automatic resume queued"
         log("INFO",stoppedOn)
+        if transferFailed then
+            awaitingTransfer=false
+            config:Set("StandFarmEnabled",true)
+            config:Set("StandFarmRestockPendingItem","")
+            if transfer then transfer:Invalidate() end
+            hopFailureRestartPending=false
+            stoppedOn=nil
+            return false,"Teleport failed; Stand Farm remains active and will retry"
+        end
         return true,"STAND_TRANSFER_REQUESTED"
     end
 
     config:Set("StandFarmRestockPendingItem","")
-    clearTransfer()
-    stoppedOn="No eligible new server or transfer request failed; Stand Farm stopped safely"
-    log("WARN",stoppedOn)
-    return false,stoppedOn
+    if transfer then transfer:Invalidate() end
+    if failureConnection then pcall(function() failureConnection:Disconnect() end); failureConnection=nil end
+    local failure = (not callOk and tostring(requested))
+        or tostring(hopReason or "ServerHop did not find/accept a different public server")
+    if os.clock()-lastHopFailureLogAt>=30 then
+        lastHopFailureLogAt=os.clock()
+        log("WARN","Shared ServerHop did not transfer: "..failure.."; Stand Farm stays ON and will retry")
+    end
+    stoppedOn=nil
+    return false,failure
 end
 
 local function ensureItem(token, name)
@@ -1489,7 +1587,7 @@ local function ensureItem(token, name)
             if awaitingTransfer then return false,"STAND_TRANSFER_REQUESTED" end
             return false,stoppedOn or "Stopped"
         end
-        if awaitingTransfer or reason=="STAND_TRANSFER_REQUESTED" then
+        if awaitingTransfer then
             return false,"STAND_TRANSFER_REQUESTED"
         end
 
@@ -1569,7 +1667,7 @@ local function ensureSelectedConsumable(token)
             activeConsumable = name
             return true, nil, changed, name
         end
-        if not active(token) or awaitingTransfer or reason == "STAND_TRANSFER_REQUESTED" then
+        if not active(token) or awaitingTransfer then
             return false, reason, false, name
         end
         failures[#failures + 1] = tostring(name) .. ": " .. tostring(reason)
@@ -1720,9 +1818,18 @@ local function loop(token, mode)
     if runToken == token then
         freezeMetrics()
         running = false
-        config:Set("StandFarmEnabled", false)
-        if not stoppedOn then log("INFO", "Stand Farm stopped") end
-        notifyCompletion(token, outcome)
+        if hopFailureRestartPending then
+            config:Set("StandFarmEnabled", true)
+            config:Set("StandFarmRestockPendingItem","")
+            stoppedOn = nil
+            log("INFO","ServerHop failed after request acceptance; Stand Farm remains ON and its worker will restart")
+        elseif awaitingTransfer then
+            config:Set("StandFarmEnabled", false)
+        else
+            config:Set("StandFarmEnabled", false)
+            if not stoppedOn then log("INFO", "Stand Farm stopped") end
+            notifyCompletion(token, outcome)
+        end
     end
 end
 
@@ -1746,7 +1853,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R10-XENON-AFK-RESILIENT-WAITS; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R11-SHARED-SERVERHOP-ACTIVE-RETRY; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
