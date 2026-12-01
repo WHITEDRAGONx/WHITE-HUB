@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R21-REQUiem-MIH-SKIN-ASSOCIATION
+-- STAND-FARM-20261201-R22-AUTO-REQUiem-AUTO-DETECT
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -633,12 +633,11 @@ end
 
 local function selectedRequiemTargetForBase(stand)
     if not config or config:Get("StandFarmAutoRequiem") ~= true then return nil end
+    -- Auto-detect the currently equipped compatible base Stand. Requiem is not
+    -- a roll target: enabling the toggle is sufficient; no target/skin selection
+    -- is required before the owned Requiem Arrow can be used.
     local evolved = REQUIEM_EVOLUTIONS[stand]
-    if evolved and (containsName(activeTargets,evolved)
-        or containsName(activeSkins,evolved)
-        or selectedSkinMapsToStand(evolved)) then
-        return evolved
-    end
+    if evolved then return evolved end
     if stand == "Crazy Diamond" and selectedTarget("Crazy Diamond Requiem") then
         return "Crazy Diamond Requiem"
     end
@@ -652,22 +651,8 @@ end
 
 local function progressionTargetsValid(targets, skins)
     activeTargets, activeSkins = targets or {}, skins or {}
-    local hasRequiemTarget = false
-    for _, evolved in pairs(REQUIEM_EVOLUTIONS) do
-        if containsName(activeTargets,evolved) or containsName(activeSkins,evolved)
-            or selectedSkinMapsToStand(evolved,activeSkins) then
-            hasRequiemTarget = true
-            break
-        end
-    end
-    if containsName(activeTargets,"Crazy Diamond Requiem")
-        or containsName(activeSkins,"Crazy Diamond Requiem") then
-        hasRequiemTarget = true
-    end
-
-    if config:Get("StandFarmAutoRequiem") == true and not hasRequiemTarget then
-        return false, "Auto Requiem needs one of the five evolved Stand targets or a skin explicitly mapped to that evolved Stand in the online catalog"
-    end
+    -- Auto Requiem resolves the equipped base Stand at runtime. It must not
+    -- require a preselected evolved Stand or a skin-catalog entry.
     if config:Get("StandFarmAutoMIH") == true
         and not containsName(activeTargets,"Made in Heaven")
         and not containsName(activeSkins,"Made in Heaven")
@@ -691,6 +676,17 @@ local function shouldReplace(stand, char, token)
     end
 
     if skin ~= "None" then metrics.lastSkin = skin:sub(1,100) end
+
+    -- Do not reroll the evolved Stand after Auto Requiem succeeds. The toggle
+    -- itself marks any supported Requiem evolution as the completed objective.
+    if config:Get("StandFarmAutoRequiem") == true then
+        for _, evolved in pairs(REQUIEM_EVOLUTIONS) do
+            if stand == evolved then
+                return false, "Auto Requiem complete: " .. stand .. " preserved.",
+                    {kind="requiem_complete",stand=stand,skin=skin,desired_skin=false}
+            end
+        end
+    end
 
     local requiemTarget = selectedRequiemTargetForBase(stand)
     if requiemTarget then
@@ -2171,7 +2167,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R21-REQUiem-MIH-SKIN-ASSOCIATION; early hop excludes Lucky Arrow and resumes Roka restocks")
+    log("INFO","Build STAND-FARM-20261201-R22-AUTO-REQUiem-AUTO-DETECT; Auto Requiem detects compatible equipped Stands without target selection")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
