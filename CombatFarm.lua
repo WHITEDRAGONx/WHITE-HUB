@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R33-MIH-DIMENSION-SESSION-CHECKPOINT
+-- COMBAT-STANDFARM-20261201-R34-MIH-PUCCI-OBJECTIVE-REPLICATION-WAIT
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -428,7 +428,7 @@ end
 function CombatFarm:Init(Modules)
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R33-MIH-DIMENSION-SESSION-CHECKPOINT; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R34-MIH-PUCCI-OBJECTIVE-REPLICATION-WAIT; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -3365,10 +3365,31 @@ function CombatFarm:RunMIHFinal()
                 failure="Pucci did not advance to the next Heaven's Plan objective: "..tostring(turnInfo)
             else
                 local previousObjective=objective
-                objective,objectiveText=detectMIHObjective()
-                if not objective or objective==previousObjective then
-                    failure="Pucci dialogue completed, but the HUD did not reveal a new Bone/Disc objective. HUD: "
-                        ..tostring(objectiveText):sub(1,260)
+                local expectedObjective=needBone and "bone" or (needDisc and "disc" or nil)
+                local objectiveDeadline=tick()+18
+                local nextObjectiveLog=tick()+3
+                objective=nil
+                repeat
+                    local candidate,candidateText=detectMIHObjective()
+                    objectiveText=candidateText
+                    if candidate==expectedObjective and candidate~=previousObjective then
+                        objective=candidate
+                        break
+                    end
+                    if tick()>=nextObjectiveLog then
+                        nextObjectiveLog=tick()+3
+                        moduleLog("INFO",("[CombatFarm][StandFarm][MIH] Pucci conversation completed; waiting for objective replication (%s) | detected=%s")
+                            :format(tostring(expectedObjective),tostring(candidate or "not visible yet")))
+                    end
+                    task.wait(0.25)
+                until tick()>=objectiveDeadline or not isTokenActive(token,"StandFarm")
+
+                if not objective then
+                    failure=("Pucci conversation completed, but the new %s objective was not replicated within 18s. Previous=%s | HUD: %s")
+                        :format(tostring(expectedObjective or "Bone/Disc"),tostring(previousObjective or "unknown"),
+                            tostring(objectiveText):sub(1,260))
+                else
+                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Pucci next objective confirmed by HUD: "..tostring(objective))
                 end
             end
         end
