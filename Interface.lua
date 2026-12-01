@@ -13,7 +13,6 @@ local captions={
  ['Enable Farm']='Item farm', ['Auto Buy Lucky']='Buy Lucky',
  ['Stay in Private Server']='Stay in server', ['Auto Restock + Server Hop (BETA)']='Auto restock', ['Use Lucky Arrow (optional)']='Lucky Arrow',
  ['Add Skill (press a key)']='Add skill', ['Clear Skills']='Clear skills',
- ['STOP STAND FARM / CANCEL TRANSFER']='STOP STAND FARM',
 
  ['Stand consumable']='Consumable', ['Target Stand']='Stand', ['Select Quest']='Quest', ['Select NPC']='NPC',
  ['STAND FARM - EXPERIMENTAL']='STAND / BETA',
@@ -864,7 +863,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R9-STANDFARM-MULTI-CONSUMABLES"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R10-STANDFARM-OPTIONAL-TARGETS-CLEAN"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2001,14 +2000,51 @@ function UI:Create()
 
     do
     local FarmPage = StandPage
-    -- WHITE STAND FARM target list (DEV BETA): no inventory/merchant core changes.
-    MakeSection(FarmPage, "STAND FARM - EXPERIMENTAL")
+    local FarmPage = StandPage
+    MakeSection(FarmPage, "STAND FARM")
 
     local function stopStandFarmForSettingsChange()
         if _standFarm then _standFarm:Stop() end
         UI:SetToggleValue("Stand Farm (BETA)", false)
     end
 
+    local availableStands = {
+        "Star Platinum", "The World", "Crazy Diamond", "Killer Queen",
+        "Gold Experience", "King Crimson", "Silver Chariot", "Whitesnake",
+        "Stone Free", "The Hand", "Hierophant Green", "Magician's Red",
+        "Purple Haze", "White Album", "Aerosmith", "Six Pistols", "Cream",
+        "Mr. President", "Scary Monsters", "The World Alternate Universe",
+        "D4C", "Tusk ACT 1", "Soft & Wet", "Sticky Fingers", "Anubis",
+        "Hermit Purple", "Beach Boy", "Red Hot Chili Pepper",
+        "Gold Experience Requiem", "Chariot Requiem", "C-Moon", "Made in Heaven",
+        "Tusk ACT 2", "Tusk ACT 3", "Tusk ACT 4", "D4C: Love Train",
+        "Killer Queen: Bites the Dust", "King Crimson Requiem",
+        "Crazy Diamond Requiem", "Star Platinum: The World",
+        "The World Over Heaven", "Star Platinum Over Heaven",
+    }
+
+    local function selectedStandTargets()
+        local saved = _config and _config:Get("StandFarmTargets")
+        if type(saved) == "table" then return _catalog:Names(saved) end
+        local legacy = _config and _config:Get("StandFarmTarget")
+        return _catalog:Names({}, type(legacy) == "string" and {legacy} or {})
+    end
+    _choices:Build(FarmPage, "Stands",
+        function() return availableStands end,
+        selectedStandTargets,
+        function(names)
+            if not _config then return false end
+            _config:Set("StandFarmTargets", names)
+            _config:Set("StandFarmTarget", "")
+        end,
+        stopStandFarmForSettingsChange, UI, THEME, trackConnection)
+
+    if _standV2UI then
+        _standV2UI:BuildSkins(FarmPage, UI, _config, _standFarm,
+            stopStandFarmForSettingsChange, trackConnection, THEME, _choices, _catalog)
+    end
+
+    MakeSection(FarmPage, "CONSUMABLES")
     local function getSelectedConsumables()
         local saved = _config and _config:Get("StandFarmConsumables")
         if type(saved) ~= "table" then
@@ -2040,14 +2076,6 @@ function UI:Create()
 
     local savedConsumables = getSelectedConsumables()
     local luckyAllowed = (_config and _config:Get("StandFarmUseLuckyArrow")) == true
-    MakeSection(FarmPage, "CONSUMABLE ROTATION")
-    local consumableHelp = UI:AddLabel(FarmPage,
-        "Select multiple sources. The farm keeps using the current item while it has stock, then rotates to the next selected source.")
-    consumableHelp.TextScaled = false
-    consumableHelp.TextWrapped = true
-    consumableHelp.TextSize = 11
-    consumableHelp.Size = UDim2.new(1, -4, 0, 42)
-
     MakeToggle(FarmPage, "Select Mysterious Arrow",
         table.find(savedConsumables, "Mysterious Arrow") ~= nil, function(enabled)
             setConsumableSelected("Mysterious Arrow", enabled)
@@ -2060,7 +2088,6 @@ function UI:Create()
         luckyAllowed and table.find(savedConsumables, "Lucky Arrow") ~= nil, function(enabled)
             setConsumableSelected("Lucky Arrow", enabled)
         end)
-
     MakeToggle(FarmPage, "Use Lucky Arrow (optional)", luckyAllowed, function(enabled)
         stopStandFarmForSettingsChange()
         if _config then
@@ -2076,92 +2103,22 @@ function UI:Create()
         end
     end)
 
+    MakeSection(FarmPage, "PROTECTION")
     MakeToggle(FarmPage, "Keep Valuable Skin",
         not (_config and _config:Get("StandFarmKeepValuableSkin") == false), function(enabled)
             stopStandFarmForSettingsChange()
             if _config then _config:Set("StandFarmKeepValuableSkin", enabled) end
         end)
-    local valuableSkinHint = UI:AddLabel(FarmPage,
-        "Protects A-tier+ community-value skins and unclassified names. Turn OFF only when you accept replacing every skin.")
-    valuableSkinHint.TextScaled = false
-    valuableSkinHint.TextWrapped = true
-    valuableSkinHint.TextSize = 10
-    valuableSkinHint.Size = UDim2.new(1, -4, 0, 34)
-
+    MakeToggle(FarmPage, "Keep Any Shiny",
+        _config and _config:Get("StandFarmKeepAnyShiny") == true, function(enabled)
+            stopStandFarmForSettingsChange()
+            if _config then _config:Set("StandFarmKeepAnyShiny", enabled) end
+        end)
     MakeToggle(FarmPage, "Auto Restock + Server Hop (BETA)",
         (_config and _config:Get("StandFarmAutoRestock")) == true, function(enabled)
             if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)", false) end
             if _config then _config:Set("StandFarmAutoRestock", enabled) end
         end)
-
-    local cancelRestockHop = Instance.new("TextButton", FarmPage)
-    cancelRestockHop.Size = UDim2.new(1, -4, 0, 32)
-    cancelRestockHop.Text = "STOP STAND FARM / CANCEL TRANSFER"
-    cancelRestockHop.Font = Enum.Font.GothamBold
-    cancelRestockHop.TextSize = 11
-    styleActionButton(cancelRestockHop, false)
-    trackConnection(cancelRestockHop.MouseButton1Click:Connect(function()
-        if _standFarm then _standFarm:Stop() end
-        UI:SetToggleValue("Stand Farm (BETA)", false)
-    end))
-
-    local manualStorageHelp = UI:AddLabel(FarmPage,
-        "MANUAL SKIN STORAGE: when a valuable or unclassified skin is found, move it using the in-game Stands menu. Then choose the slot and verify it here. Confirmation requires the equipped Stand to be empty and the selected slot to return the same skin. Restart Stand Farm afterward.")
-    manualStorageHelp.TextScaled = false
-    manualStorageHelp.TextWrapped = true
-    manualStorageHelp.TextSize = 11
-    manualStorageHelp.Size = UDim2.new(1, -4, 0, 62)
-
-    local selectedStorageSlot = "Slot 1"
-    local storageSlotRow = Instance.new("Frame", FarmPage)
-    storageSlotRow.Size = UDim2.new(1, -4, 0, 32)
-    storageSlotRow.BackgroundTransparency = 1
-    storageSlotRow.BorderSizePixel = 0
-    local storageSlotLayout = Instance.new("UIListLayout", storageSlotRow)
-    storageSlotLayout.FillDirection = Enum.FillDirection.Horizontal
-    storageSlotLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    storageSlotLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-    storageSlotLayout.Padding = UDim.new(0, 4)
-    local storageSlotButtons = {}
-    for _, slotName in ipairs({"Slot 1", "Slot 2", "Slot 3"}) do
-        local slotValue = slotName
-        local slotButton = Instance.new("TextButton", storageSlotRow)
-        slotButton.Size = UDim2.new(1/3, -4, 1, 0)
-        slotButton.Text = slotValue
-        slotButton.Font = Enum.Font.GothamBold
-        slotButton.TextSize = 11
-        styleActionButton(slotButton, slotValue == selectedStorageSlot)
-        storageSlotButtons[slotValue] = slotButton
-        trackConnection(slotButton.MouseButton1Click:Connect(function()
-            selectedStorageSlot = slotValue
-            for name, button in pairs(storageSlotButtons) do
-                styleActionButton(button, name == selectedStorageSlot)
-            end
-        end))
-    end
-
-    local verifyManualStorage = Instance.new("TextButton", FarmPage)
-    verifyManualStorage.Size = UDim2.new(1, -4, 0, 32)
-    verifyManualStorage.Text = "VERIFY MANUAL STORAGE"
-    verifyManualStorage.Font = Enum.Font.GothamBold
-    verifyManualStorage.TextSize = 11
-    styleActionButton(verifyManualStorage, false)
-    trackConnection(verifyManualStorage.MouseButton1Click:Connect(function()
-        if not _standFarm or type(_standFarm.ConfirmManualStorage) ~= "function" then
-            UI:ShowPopup("Manual storage verification is unavailable in this build.", 5)
-            return
-        end
-        verifyManualStorage.Active = false
-        verifyManualStorage.Text = "VERIFYING STORAGE..."
-        task.spawn(function()
-            local ok, reason = _standFarm:ConfirmManualStorage(selectedStorageSlot)
-            if verifyManualStorage.Parent then
-                verifyManualStorage.Active = true
-                verifyManualStorage.Text = "VERIFY MANUAL STORAGE"
-            end
-            UI:ShowPopup(tostring(reason), 6)
-        end)
-    end))
 
     local pityInput = Instance.new("TextBox", FarmPage)
     pityInput.Size = UDim2.new(1, -4, 0, 30)
@@ -2185,6 +2142,7 @@ function UI:Create()
         pityInput.Text = "Stop at pity: " .. tostring(num)
     end))
 
+    MakeSection(FarmPage, "AUTOMATION")
     MakeToggle(FarmPage, "Stand Farm (BETA)",
         _config and _config:Get("StandFarmEnabled")==true, function(enabled)
         if enabled and _config and _config:Get("EventItemsFarmEnabled") then
@@ -2222,9 +2180,6 @@ function UI:Create()
                 standStatus.Text = ("%s | %s | Pity %s | Rolls %d\n%s"):format(
                     tostring(state.consumable or "no source"), tostring(state.stand or "?"), tostring(state.pity or "?"),
                     tonumber(state.rolls) or 0, tostring(state.message or "Idle"))
-                -- Keep the user's saved ON state visible while the loader is
-                -- verifying Stand/pity on arrival. The resume worker will switch
-                -- it OFF and log the reason if safe startup cannot be confirmed.
                 if not state.running and not (_config and _config:Get("StandFarmEnabled")==true) then
                     UI:SetToggleValue("Stand Farm (BETA)", false)
                 end
