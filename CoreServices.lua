@@ -1507,15 +1507,23 @@ local function serverListURL()
     return url
 end
 
+local lastHopFailureReason = nil
+
 local function TPReturner(canContinue, onDestination)
-    if canContinue and not canContinue() then return false end
+    if canContinue and not canContinue() then
+        lastHopFailureReason = "Owner/feature guard rejected the hop before server search"
+        return false
+    end
     resetHourlyCacheIfNeeded()
 
     local url = serverListURL()
     -- Never duplicate an in-flight API request, but do not expire an AFK
-    -- AutoPrestige hop merely because the prefetched server-list request is slow.
+    -- AutoPrestige/Stand Farm hop merely because the prefetched server-list request is slow.
     while prepareBusy do
-        if canContinue and not canContinue() then return false end
+        if canContinue and not canContinue() then
+            lastHopFailureReason = "Owner/feature guard changed while waiting for server-list preparation"
+            return false
+        end
         task.wait(0.05)
     end
     local Site
@@ -1526,7 +1534,10 @@ local function TPReturner(canContinue, onDestination)
         Site = HttpService:JSONDecode(game:HttpGet(url))
     end
     -- HttpGet can yield: a Stop during the request must prevent the teleport.
-    if canContinue and not canContinue() then return false end
+    if canContinue and not canContinue() then
+        lastHopFailureReason = "Owner/feature guard changed during server-list request"
+        return false
+    end
     if Site.nextPageCursor and Site.nextPageCursor ~= "null" then
         foundAnything = Site.nextPageCursor
     else
@@ -1545,17 +1556,31 @@ local function TPReturner(canContinue, onDestination)
             end
 
             if not seen and id ~= tostring(game.JobId) then
-                if canContinue and not canContinue() then return false end
+                if canContinue and not canContinue() then
+                    lastHopFailureReason = "Owner/feature guard changed before destination selection"
+                    return false
+                end
                 table.insert(AllIDs, id)
                 saveIds()
-                if canContinue and not canContinue() then return false end
-                if onDestination and not onDestination(id) then return false end
-                if canContinue and not canContinue() then return false end
+                if canContinue and not canContinue() then
+                    lastHopFailureReason = "Owner/feature guard changed after destination selection"
+                    return false
+                end
+                if onDestination and not onDestination(id) then
+                    lastHopFailureReason = "Destination callback rejected the server (transfer queue/guard not ready)"
+                    return false
+                end
+                if canContinue and not canContinue() then
+                    lastHopFailureReason = "Owner/feature guard changed before teleport submission"
+                    return false
+                end
                 TeleportService:TeleportToPlaceInstance(PlaceID, id, Player)
+                lastHopFailureReason = "Teleport request submitted to " .. id
                 return true
             end
         end
     end
+    lastHopFailureReason = "No eligible different public server with a free slot was found on this page"
     return false
 end
 
@@ -1804,25 +1829,31 @@ function ServerHop:CleanHop(canContinue)
 end
 
 function ServerHop:Hop(canContinue, onDestination)
-    if canContinue ~= nil and type(canContinue) ~= "function" then return false end
-    if onDestination ~= nil and type(onDestination) ~= "function" then return false end
-    if hopBusy then return false end
+    if canContinue ~= nil and type(canContinue) ~= "function" then
+        return false, "Invalid ServerHop continuation guard"
+    end
+    if onDestination ~= nil and type(onDestination) ~= "function" then
+        return false, "Invalid ServerHop destination callback"
+    end
+    if hopBusy then return false, "Shared ServerHop is already busy" end
     local cleanRequested=_config and _config:Get("CleanHopBeta")==true
     local prestigeTransfer=_modules and _modules.AutoPrestigeRuntime
         and type(_modules.AutoPrestigeRuntime.IsBusy)=="function"
         and _modules.AutoPrestigeRuntime:IsBusy()
     if cleanRequested and onDestination==nil and not prestigeTransfer then
-        return self:CleanHop(canContinue)
+        local accepted=self:CleanHop(canContinue)
+        return accepted, accepted and "CleanHop transfer submitted" or "CleanHop did not accept a transfer"
     end
     if cleanRequested and (onDestination~=nil or prestigeTransfer) then
         moduleLog("INFO","[CleanHop] Protected transfer/ownership requires an exact server; using classic hop")
     end
     if _config and _config:Get("StayInPrivateServer") then
         moduleLog("INFO", "[ServerHop] StayInPrivateServer is ON — skipping hop.")
-        return false
+        return false, "StayInPrivateServer is enabled"
     end
 
     moduleLog("INFO", "[ServerHop] Hopping to a new server...")
+    lastHopFailureReason = nil
     hopBusy = true
     local epoch = prepareEpoch
     local function permitted()
@@ -1830,8 +1861,13 @@ function ServerHop:Hop(canContinue, onDestination)
     end
     local ok, result = pcall(function()
         if TPReturner(permitted,onDestination) then return true end
-        if not permitted() then return false end
-        if foundAnything ~= "" then return TPReturner(permitted,onDestination) end
+        if not permitted() then
+            lastHopFailureReason = lastHopFailureReason or "ServerHop owner/feature guard is no longer active"
+            return false
+        end
+        if foundAnything ~= "" then
+            if TPReturner(permitted,onDestination) then return true end
+        end
         return false
     end)
     hopBusy = false
@@ -1840,8 +1876,15 @@ function ServerHop:Hop(canContinue, onDestination)
         task.delay(3, function() if epoch == prepareEpoch then _movement:FixCamera() end end)
     end
 
-    if not ok then moduleLog("WARN", "[ServerHop] Hop failed: " .. tostring(result)) end
-    return ok and result == true
+    if not ok then
+        local failure = tostring(result)
+        moduleLog("WARN", "[ServerHop] Hop failed: " .. failure)
+        return false, failure
+    end
+    if result == true then return true, lastHopFailureReason or "Teleport request submitted" end
+    local failure = lastHopFailureReason or "No eligible destination found in checked server-list pages"
+    moduleLog("WARN", "[ServerHop] Hop not accepted: " .. failure)
+    return false, failure
 end
 
 function ServerHop:Rejoin()
