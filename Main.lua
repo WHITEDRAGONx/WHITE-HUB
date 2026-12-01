@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R80-SELECTOR-QUEST-RECOVERY")
+LOG("BOOT", "Main loader build MAIN-20261201-R81-AUTO-MIH-RESUME-RECOVERY")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1328,7 +1328,7 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R28-PUCCI-QUEST-RECOVERY",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R29-STALE-TASK-RESUME-SUMMON-STATE",
     },
     {
         key = "StandFarm",
