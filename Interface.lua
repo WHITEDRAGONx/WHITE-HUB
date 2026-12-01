@@ -864,7 +864,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R8-MANUAL-STORAGE"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R9-STANDFARM-MULTI-CONSUMABLES"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2004,36 +2004,89 @@ function UI:Create()
     -- WHITE STAND FARM target list (DEV BETA): no inventory/merchant core changes.
     MakeSection(FarmPage, "STAND FARM - EXPERIMENTAL")
 
-    local sourceDropdown
-    sourceDropdown = MakeStyledDropdown(FarmPage, "Stand consumable",
-        {"Mysterious Arrow", "Rib Cage of The Saint's Corpse", "Lucky Arrow"}, function(selected)
-            if selected=="Lucky Arrow" and _config and _config:Get("StandFarmUseLuckyArrow")~=true then
-                sourceDropdown.Text="Mysterious Arrow"
-                UI:ShowPopup("Enable Use Lucky Arrow before selecting Lucky Arrow as the Stand consumable.",5)
-                return
-            end
-            if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)", false) end
-            if _config then _config:Set("StandFarmConsumable", selected) end
-        end)
-    local savedSource = _config and _config:Get("StandFarmConsumable")
-    local luckyAllowed = (_config and _config:Get("StandFarmUseLuckyArrow")) == true
-    if savedSource=="Lucky Arrow" and not luckyAllowed then
-        savedSource="Mysterious Arrow"
-        if _config then _config:Set("StandFarmConsumable",savedSource) end
+    local function stopStandFarmForSettingsChange()
+        if _standFarm then _standFarm:Stop() end
+        UI:SetToggleValue("Stand Farm (BETA)", false)
     end
-    sourceDropdown.Text = (savedSource=="Mysterious Arrow" or savedSource=="Rib Cage of The Saint's Corpse"
-        or (savedSource=="Lucky Arrow" and luckyAllowed)) and savedSource or "Mysterious Arrow"
 
-    MakeToggle(FarmPage,"Use Lucky Arrow (optional)",luckyAllowed,function(enabled)
-        if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)",false) end
+    local function getSelectedConsumables()
+        local saved = _config and _config:Get("StandFarmConsumables")
+        if type(saved) ~= "table" then
+            return {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
+        end
+        local out = {}
+        for _, name in ipairs(saved) do out[#out + 1] = name end
+        return out
+    end
+
+    local function setConsumableSelected(name, enabled)
+        if name == "Lucky Arrow" and enabled
+            and _config and _config:Get("StandFarmUseLuckyArrow") ~= true then
+            UI:SetToggleValue("Select Lucky Arrow", false)
+            UI:ShowPopup("Enable Lucky Arrow authorization before selecting it.", 5)
+            return
+        end
+        if not _config then return end
+        local selected = getSelectedConsumables()
+        local found = table.find(selected, name)
+        if enabled and not found then
+            selected[#selected + 1] = name
+        elseif not enabled and found then
+            table.remove(selected, found)
+        end
+        stopStandFarmForSettingsChange()
+        _config:Set("StandFarmConsumables", selected)
+    end
+
+    local savedConsumables = getSelectedConsumables()
+    local luckyAllowed = (_config and _config:Get("StandFarmUseLuckyArrow")) == true
+    MakeSection(FarmPage, "CONSUMABLE ROTATION")
+    local consumableHelp = UI:AddLabel(FarmPage,
+        "Select multiple sources. The farm keeps using the current item while it has stock, then rotates to the next selected source.")
+    consumableHelp.TextScaled = false
+    consumableHelp.TextWrapped = true
+    consumableHelp.TextSize = 11
+    consumableHelp.Size = UDim2.new(1, -4, 0, 42)
+
+    MakeToggle(FarmPage, "Select Mysterious Arrow",
+        table.find(savedConsumables, "Mysterious Arrow") ~= nil, function(enabled)
+            setConsumableSelected("Mysterious Arrow", enabled)
+        end)
+    MakeToggle(FarmPage, "Select Rib Cage",
+        table.find(savedConsumables, "Rib Cage of The Saint's Corpse") ~= nil, function(enabled)
+            setConsumableSelected("Rib Cage of The Saint's Corpse", enabled)
+        end)
+    MakeToggle(FarmPage, "Select Lucky Arrow",
+        luckyAllowed and table.find(savedConsumables, "Lucky Arrow") ~= nil, function(enabled)
+            setConsumableSelected("Lucky Arrow", enabled)
+        end)
+
+    MakeToggle(FarmPage, "Use Lucky Arrow (optional)", luckyAllowed, function(enabled)
+        stopStandFarmForSettingsChange()
         if _config then
-            _config:Set("StandFarmUseLuckyArrow",enabled)
-            if not enabled and _config:Get("StandFarmConsumable")=="Lucky Arrow" then
-                _config:Set("StandFarmConsumable","Mysterious Arrow")
-                if sourceDropdown then sourceDropdown.Text="Mysterious Arrow" end
+            _config:Set("StandFarmUseLuckyArrow", enabled)
+            if not enabled then
+                local selected = getSelectedConsumables()
+                for index = #selected, 1, -1 do
+                    if selected[index] == "Lucky Arrow" then table.remove(selected, index) end
+                end
+                _config:Set("StandFarmConsumables", selected)
+                UI:SetToggleValue("Select Lucky Arrow", false)
             end
         end
     end)
+
+    MakeToggle(FarmPage, "Keep Valuable Skin",
+        not (_config and _config:Get("StandFarmKeepValuableSkin") == false), function(enabled)
+            stopStandFarmForSettingsChange()
+            if _config then _config:Set("StandFarmKeepValuableSkin", enabled) end
+        end)
+    local valuableSkinHint = UI:AddLabel(FarmPage,
+        "Protects A-tier+ community-value skins and unclassified names. Turn OFF only when you accept replacing every skin.")
+    valuableSkinHint.TextScaled = false
+    valuableSkinHint.TextWrapped = true
+    valuableSkinHint.TextSize = 10
+    valuableSkinHint.Size = UDim2.new(1, -4, 0, 34)
 
     MakeToggle(FarmPage, "Auto Restock + Server Hop (BETA)",
         (_config and _config:Get("StandFarmAutoRestock")) == true, function(enabled)
@@ -2053,17 +2106,39 @@ function UI:Create()
     end))
 
     local manualStorageHelp = UI:AddLabel(FarmPage,
-        "MANUAL SKIN STORAGE: when a non-target skin is found, move the equipped Stand using the in-game Stands menu. Then choose the slot here and verify it. The hub only confirms storage when the equipped Stand is empty and the chosen slot returns the same skin. Restart Stand Farm after confirmation.")
+        "MANUAL SKIN STORAGE: when a valuable or unclassified skin is found, move it using the in-game Stands menu. Then choose the slot and verify it here. Confirmation requires the equipped Stand to be empty and the selected slot to return the same skin. Restart Stand Farm afterward.")
     manualStorageHelp.TextScaled = false
     manualStorageHelp.TextWrapped = true
     manualStorageHelp.TextSize = 11
     manualStorageHelp.Size = UDim2.new(1, -4, 0, 62)
 
     local selectedStorageSlot = "Slot 1"
-    MakeStyledDropdown(FarmPage, "Verify stored slot",
-        {"Slot 1", "Slot 2", "Slot 3"}, function(selected)
-            selectedStorageSlot = selected
-        end)
+    local storageSlotRow = Instance.new("Frame", FarmPage)
+    storageSlotRow.Size = UDim2.new(1, -4, 0, 32)
+    storageSlotRow.BackgroundTransparency = 1
+    storageSlotRow.BorderSizePixel = 0
+    local storageSlotLayout = Instance.new("UIListLayout", storageSlotRow)
+    storageSlotLayout.FillDirection = Enum.FillDirection.Horizontal
+    storageSlotLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    storageSlotLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+    storageSlotLayout.Padding = UDim.new(0, 4)
+    local storageSlotButtons = {}
+    for _, slotName in ipairs({"Slot 1", "Slot 2", "Slot 3"}) do
+        local slotValue = slotName
+        local slotButton = Instance.new("TextButton", storageSlotRow)
+        slotButton.Size = UDim2.new(1/3, -4, 1, 0)
+        slotButton.Text = slotValue
+        slotButton.Font = Enum.Font.GothamBold
+        slotButton.TextSize = 11
+        styleActionButton(slotButton, slotValue == selectedStorageSlot)
+        storageSlotButtons[slotValue] = slotButton
+        trackConnection(slotButton.MouseButton1Click:Connect(function()
+            selectedStorageSlot = slotValue
+            for name, button in pairs(storageSlotButtons) do
+                styleActionButton(button, name == selectedStorageSlot)
+            end
+        end))
+    end
 
     local verifyManualStorage = Instance.new("TextButton", FarmPage)
     verifyManualStorage.Size = UDim2.new(1, -4, 0, 32)
@@ -2087,53 +2162,6 @@ function UI:Create()
             UI:ShowPopup(tostring(reason), 6)
         end)
     end))
-
-    local refreshTargetList
-    local availableStands = {
-        "Star Platinum", "The World", "Crazy Diamond", "Killer Queen",
-        "Gold Experience", "King Crimson", "Silver Chariot", "Whitesnake",
-        "Stone Free", "The Hand", "Hierophant Green", "Magician's Red",
-        "Purple Haze", "White Album", "Aerosmith", "Six Pistols", "Cream",
-        "Mr. President", "Scary Monsters", "The World Alternate Universe",
-        "D4C", "Tusk ACT 1", "Soft & Wet", "Sticky Fingers", "Anubis",
-        "Hermit Purple", "Beach Boy", "Red Hot Chili Pepper",
-    }
-    local function stopForTargetEdit()
-        if _standFarm and _standFarm:IsRunning() then
-            _standFarm:Stop()
-            UI:SetToggleValue("Stand Farm (BETA)", false)
-        end
-    end
-    local targetListLabel = UI:AddLabel(FarmPage, "")
-    targetListLabel.TextWrapped = true
-    targetListLabel.Size = UDim2.new(1,-4,0,28)
-    local function selectedStands()
-        local list = _config and _config:Get("StandFarmTargets")
-        if type(list)=="table" and #list>0 then return _catalog:Names(list) end
-        local single = _config and _config:Get("StandFarmTarget")
-        return _catalog:Names({}, {single})
-    end
-    local standRefresh
-    refreshTargetList = function()
-        local names=selectedStands()
-        local skins=_config and _config:Get("StandFarmSkinTargets") or {}
-        targetListLabel.Text = (#names>0 and "Stand: "..table.concat(names,", ") or "Select a target Stand")
-            .. ((type(skins)=="table" and #skins>0) and (" | Skin: "..table.concat(skins,", "))
-                or " | Select a specific target skin")
-        if standRefresh then standRefresh() end
-    end
-    local standDropdown
-    standDropdown,standRefresh = _choices:Build(FarmPage,"Stands",
-        function() return availableStands end,selectedStands,function(names)
-            if not _config then return false end
-            _config:Set("StandFarmTargets",names)
-            _config:Set("StandFarmTarget",names[1] or "")
-            refreshTargetList()
-        end,stopForTargetEdit,UI,THEME,trackConnection)
-    refreshTargetList()
-    if _standV2UI then
-        _standV2UI:BuildSkins(FarmPage,UI,_config,_standFarm,stopForTargetEdit,trackConnection,THEME,_choices,_catalog)
-    end
 
     local pityInput = Instance.new("TextBox", FarmPage)
     pityInput.Size = UDim2.new(1, -4, 0, 30)
@@ -2192,7 +2220,7 @@ function UI:Create()
             if _standFarm then
                 local state = _standFarm:GetStatus()
                 standStatus.Text = ("%s | %s | Pity %s | Rolls %d\n%s"):format(
-                    tostring(state.mode or "stand"), tostring(state.stand or "?"), tostring(state.pity or "?"),
+                    tostring(state.consumable or "no source"), tostring(state.stand or "?"), tostring(state.pity or "?"),
                     tonumber(state.rolls) or 0, tostring(state.message or "Idle"))
                 -- Keep the user's saved ON state visible while the loader is
                 -- verifying Stand/pity on arrival. The resume worker will switch
