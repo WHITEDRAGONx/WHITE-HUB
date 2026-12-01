@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R67-OBJECTIVE-DRIVEN-MIH")
+LOG("BOOT", "Main loader build MAIN-20261201-R68-GAMEFEATURES-SYNTAX-FIX")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1331,7 +1331,7 @@ local moduleFiles = {
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R12-SKIN-STAND-CATALOG-MAP",
+        expectedMarker = "GAMEFEATURES-20261201-R13-SKIN-STAND-CATALOG-SYNTAX-FIX",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
