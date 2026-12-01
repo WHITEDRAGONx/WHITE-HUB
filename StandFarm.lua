@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R13-SERVERHOP-ONE-SHOT-FAILURE-HANDLER
+-- STAND-FARM-20261201-R14-SERVERHOP-RETRY-TARGET-TERMINAL
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1412,6 +1412,10 @@ local function restockHop(token, name)
                         log("INFO","Stand Farm worker restarted after failed teleport; restock/hop loop remains enabled")
                         return
                     end
+                    if config:Get("StandFarmEnabled") ~= true then
+                        hopFailureRestartPending=false
+                        return -- Start() found a terminal protection/target condition and disabled the saved switch.
+                    end
                     hopFailureRestartPending=true
                     if os.clock()-lastHopFailureLogAt>=30 then
                         lastHopFailureLogAt=os.clock()
@@ -1860,7 +1864,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R13-SERVERHOP-ONE-SHOT-FAILURE-HANDLER; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R14-SERVERHOP-RETRY-TARGET-TERMINAL; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -1931,6 +1935,15 @@ function StandFarm:Start(resumeRecord)
                 stoppedOn = reason
                 log("WARN", reason)
                 notifyStorageWebhook("manual_storage_required", manualStorageCheckpoint, nil)
+            elseif storageResult and storageResult.kind == "target_found" then
+                config:Set("StandFarmEnabled", false)
+                stoppedOn = reason
+                log("INFO", reason)
+                notifyCompletion(runToken, {
+                    kind="target", desired_skin=true,
+                    stand=storageResult.stand or stand,
+                    skin=storageResult.skin
+                })
             end
             return false, reason
         end
