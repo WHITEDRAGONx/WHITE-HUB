@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R15-CLEANHOP-PRESERVE-OWNED-TRANSFER
+-- STAND-FARM-20261201-R16-EARLY-RESTOCK-HOP-IGNORE-LUCKY
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1566,7 +1566,9 @@ local function ensureItem(token, name)
             :format(name,elapsed,confirmed,required))
         local requested,reason=restockHop(token,name)
         if requested then return "STAND_TRANSFER_REQUESTED" end
-        return false,reason
+        -- A failed/unavailable hop is a retry condition, not a reason to
+        -- terminate the Stand Farm owner or its Item Farm collector.
+        return "STAND_HOP_RETRY",reason
     end
 
     local nextStatusAt = os.clock() + 30
@@ -1650,39 +1652,75 @@ local function ensureSelectedConsumable(token)
     end
 
     local currentIndex = table.find(activeConsumables, activeConsumable) or 1
-    -- Keep using the current source while it has stock. Only rotate when it runs out.
-    for offset = 0, #activeConsumables - 1 do
-        local index = ((currentIndex + offset - 1) % #activeConsumables) + 1
-        local name = activeConsumables[index]
-        if getTool(name) then
-            if name ~= activeConsumable then
-                log("INFO", "Consumable rotation: switched to " .. name .. " (previous source ran out)")
+    local function chooseOwned()
+        -- Lucky Arrow can still be used when the user authorized and selected it,
+        -- but it never blocks the normal roll-stock requirement or causes a hop.
+        for offset = 0, #activeConsumables - 1 do
+            local index = ((currentIndex + offset - 1) % #activeConsumables) + 1
+            local name = activeConsumables[index]
+            if getTool(name) then
+                if name ~= activeConsumable then
+                    log("INFO", "Consumable rotation: switched to " .. name .. " (previous source ran out)")
+                end
+                activeConsumable = name
+                return true,nil,false,name
             end
-            activeConsumable = name
-            return true, nil, false, name
         end
+        return false
     end
 
-    -- No selected source is currently owned. Try each selected source in order;
-    -- Auto Restock/Server Hop stays on the existing shared path.
-    local failures = {}
+    local owned,ownedReason,ownedChanged,ownedName=chooseOwned()
+    if owned then return owned,ownedReason,ownedChanged,ownedName end
+
+    local regularSources={}
     for offset = 0, #activeConsumables - 1 do
         local index = ((currentIndex + offset - 1) % #activeConsumables) + 1
         local name = activeConsumables[index]
-        local ok, reason, changed = ensureItem(token, name)
-        if ok then
-            if name ~= activeConsumable then
-                log("INFO", "Consumable rotation: selected " .. name)
-            end
-            activeConsumable = name
-            return true, nil, changed, name
-        end
-        if not active(token) or awaitingTransfer then
-            return false, reason, false, name
-        end
-        failures[#failures + 1] = tostring(name) .. ": " .. tostring(reason)
+        if name ~= "Lucky Arrow" then regularSources[#regularSources+1]=name end
     end
-    return false, "No selected consumable is available. " .. table.concat(failures, " | ")
+
+    if #regularSources == 0 then
+        -- Lucky Arrows are optional bonus rolls. If the selection contains only
+        -- Lucky Arrow and none is owned, wait for inventory; do not farm/spin/
+        -- hop servers trying to satisfy a Lucky Arrow stock requirement.
+        local nextStatusAt=os.clock()+30
+        while active(token) do
+            local found,reason,changed,name=chooseOwned()
+            if found then return true,reason,changed,name end
+            if os.clock()>=nextStatusAt then
+                nextStatusAt=os.clock()+30
+                log("INFO","Waiting for selected Lucky Arrow inventory; Lucky Arrow is excluded from Auto Restock server-hop requirements")
+            end
+            task.wait(1)
+        end
+        return false,"Stopped"
+    end
+
+    -- Mysterious Arrow and Rib Cage are alternatives: one usable selected
+    -- source is enough for the next roll; both are not required at once.
+    local restockName=nil
+    if itemFarm and type(itemFarm.HasSpawn)=="function" then
+        for _,name in ipairs(regularSources) do
+            local ok,available=pcall(function() return itemFarm:HasSpawn(name) end)
+            if ok and available then
+                restockName=name
+                break
+            end
+        end
+    end
+    if not restockName then
+        restockName=regularSources[1]
+    end
+
+    local ok,reason,changed=ensureItem(token,restockName)
+    if ok then
+        if restockName ~= activeConsumable then
+            log("INFO", "Consumable rotation: selected " .. restockName)
+        end
+        activeConsumable=restockName
+        return true,nil,changed,restockName
+    end
+    return false,reason or ("Could not restock "..restockName),false,restockName
 end
 
 local function loop(token, mode)
@@ -1694,6 +1732,13 @@ local function loop(token, mode)
         .. "; Keep Any Shiny=" .. tostring(config:Get("StandFarmKeepAnyShiny")))
     log("INFO", "Auto-restock=" .. tostring(config:Get("StandFarmAutoRestock"))
         .. "; pity limit=" .. tostring(config:Get("StandFarmPityLimit")))
+    local regularRollSources={}
+    for _,name in ipairs(activeConsumables) do
+        if name~="Lucky Arrow" then regularRollSources[#regularRollSources+1]=name end
+    end
+    log("INFO","Roll stock requirement: one selected regular source ("
+        ..(#regularRollSources>0 and table.concat(regularRollSources," / ") or "none; Lucky Arrow excluded")
+        ..") and one Rokakaka when replacing an equipped Stand; hop checks ignore Lucky Arrow")
     local nextStateStatusAt = os.clock() + 30
     local outcome
     while active(token) do
@@ -1864,7 +1909,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R15-CLEANHOP-PRESERVE-OWNED-TRANSFER; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R16-EARLY-RESTOCK-HOP-IGNORE-LUCKY; roll stock requires one regular source + Rokakaka for replacement")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
