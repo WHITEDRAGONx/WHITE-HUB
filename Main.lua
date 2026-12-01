@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R68-GAMEFEATURES-SYNTAX-FIX")
+LOG("BOOT", "Main loader build MAIN-20261201-R69-AUTO-REQUiem-NO-SELECTION")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1310,7 +1310,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R14-SKIN-AWARE-EVOLUTIONS",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R15-AUTO-REQUiem-NO-SELECTION",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1326,7 +1326,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R21-REQUiem-MIH-SKIN-ASSOCIATION",
+        expectedMarker = "STAND-FARM-20261201-R22-AUTO-REQUiem-AUTO-DETECT",
     },
     {
         key = "GameFeatures",
