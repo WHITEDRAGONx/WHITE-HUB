@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R53-SERVERHOP-KEEP-ACTIVE-RETRY-STANDFARM")
+LOG("BOOT", "Main loader build MAIN-20261201-R54-SERVERHOP-KEEP-ACTIVE-RETRY-STANDFARM")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1203,7 +1203,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R13-SERVERHOP-ONE-SHOT-FAILURE-HANDLER",
+        expectedMarker = "STAND-FARM-20261201-R14-SERVERHOP-RETRY-TARGET-TERMINAL",
     },
     {
         key = "GameFeatures",
