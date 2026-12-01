@@ -751,13 +751,30 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
             task.wait(0.25)
         end
 
-        return false,"Restock cancelled/character changed"
+        return false,"Restock owner state changed"
     end)
     if restockFreeze then pcall(function() _movement:Unfreeze(restockFreeze) end) end
     if movementUsed then pcall(function() _movement:SetNoclip(false) end) end
     restockFreeze, restockBusy = nil, false
     if not ok then return false, "Restock collection failed; nothing consumed" end
-    return success, reason
+    if success then return true, reason end
+
+    -- Preserve the actual cancellation cause. Stand Farm can safely recover a
+    -- death/respawn, while mode changes and explicit user cancellation remain
+    -- real owner-stop conditions.
+    if Player.Character ~= char then return false, "CHARACTER_CHANGED" end
+    local humanoid = char and char:FindFirstChildWhichIsA("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return false, "CHARACTER_DEAD" end
+    if epoch ~= restockEpoch then return false, "RESTOCK_INVALIDATED" end
+    if stopRequested then return false, "ITEM_FARM_STOPPED" end
+    local ownerOk, ownerStillActive = pcall(ownerActive)
+    if not ownerOk or not ownerStillActive then return false, "RESTOCK_OWNER_INACTIVE" end
+    if _config:Get("FarmEnabled") or eventModeEnabled() then return false, "CONFLICTING_FARM_MODE" end
+    if _config:Get("StandFarmEnabled") ~= true or _config:Get("AutoPrestige")
+        or _config:Get("QuestFarmEnabled") or _config:Get("NPCFarmEnabled") then
+        return false, "FARM_MODE_CHANGED"
+    end
+    return false, "RESTOCK_CANCELLED"
 end
 
 -- Jack exchange toggles are independent of which item-collection mode is
