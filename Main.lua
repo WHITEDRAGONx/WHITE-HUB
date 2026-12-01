@@ -1196,7 +1196,7 @@ local moduleFiles = {
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R5-NATIVE-ATTACHMENT-OFFSET",
+        expectedMarker = "GAMEFEATURES-20261201-R6-PLAYER-BELOW-STAND",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     {
