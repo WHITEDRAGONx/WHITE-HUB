@@ -1,6 +1,6 @@
 -- =====================
 -- Inventory.lua
--- SALE-20261201-R2-ZERO-DELAY-UNPACED
+-- SALE-20261201-R3-MIH-SAFE-SELL-FILTER
 -- BUILD: ZERO-DELAY-2026.09.14-R1
 -- Handles item counting, selling, buying, and keep-item logic.
 -- Updated for YBA's new dialogue system (v1.7974+).
@@ -83,7 +83,7 @@ function Inventory:Init(Modules)
     _remoteAudit = Modules.RemoteAudit
     _config   = Modules.Config
     _movement = Modules.Movement
-    moduleLog("INFO", "[Inventory] Build SALE-20261201-R2-ZERO-DELAY-UNPACED; Merchant callback pacing removed")
+    moduleLog("INFO", "[Inventory] Build SALE-20261201-R3-MIH-SAFE-SELL-FILTER; Merchant callback pacing removed")
 
     -- Pass ownership is a network request and can yield indefinitely on some
     -- Roblox sessions. Never let an optional capacity check block Main.lua boot.
@@ -1600,7 +1600,7 @@ end
 -- =====================
 -- Manual invocation uses the exact same Merchant routes, but does not require
 -- the continuous Farm and Auto Sell toggles. All SellItems filters still apply.
-function Inventory:SellAll(manualRequest)
+function Inventory:SellAll(manualRequest, onlyNames)
     local isManual = manualRequest == true
     if not isManual and not _config:Get("FarmEnabled") then
         return false, 0, 0, "Farm disabled"
@@ -1618,7 +1618,8 @@ function Inventory:SellAll(manualRequest)
     local toSell = {}
 
     for name, sell in pairs(sellItems) do
-        if sell and self:CountSellable(name) > 0 then
+        if sell and (type(onlyNames) ~= "table" or onlyNames[name] == true)
+            and self:CountSellable(name) > 0 then
             table.insert(toSell, name)
         end
     end
