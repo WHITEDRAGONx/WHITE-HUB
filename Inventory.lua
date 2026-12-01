@@ -630,7 +630,7 @@ local function runMerchantSellDialogue(itemName, beforeCount, fastMode)
     local stepDelay = fastMode and 0.06 or 0.5
 
     for step = 1, 7 do
-        if Inventory:Count(itemName) < beforeCount then
+        if Inventory:CountSellable(itemName) < beforeCount then
             return true
         end
 
@@ -644,7 +644,7 @@ local function runMerchantSellDialogue(itemName, beforeCount, fastMode)
         local buttons = waitForDialogueButtons(timeout, fastMode)
         if #buttons == 0 then
             task.wait(fastMode and 0.08 or 0.35)
-            if Inventory:Count(itemName) < beforeCount then
+            if Inventory:CountSellable(itemName) < beforeCount then
                 return true
             end
             moduleLog("WARN", "[Inventory][Dialogue] No visible dialogue options at step " .. tostring(step) .. ".")
@@ -694,7 +694,7 @@ local function runMerchantSellDialogue(itemName, beforeCount, fastMode)
         task.wait(stepDelay)
     end
 
-    return Inventory:Count(itemName) < beforeCount
+    return Inventory:CountSellable(itemName) < beforeCount
 end
 
 local equipSellTool
