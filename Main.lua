@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R46-REDEEMED-STANDFARM-TARGETS-CLEAN")
+LOG("BOOT", "Main loader build MAIN-20261201-R47-REDEEMED-STANDFARM-TARGETS-CLEAN")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1212,7 +1212,7 @@ local moduleFiles = {
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
-        expectedMarker = "AP-STORY-20261129-R18-DIALOGUE-OBJECTIVE-RECOVERY",
+        expectedMarker = "AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES",
     },
     { key = "Farm", file = "Farm.lua" },
 }
