@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R73-AUTO-DESUMMON-ON-ROLL")
+LOG("BOOT", "Main loader build MAIN-20261201-R74-SUPPRESS-STALE-BOOT-DIAGNOSTIC")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -982,6 +982,13 @@ local function cleanupLoadedModules()
 end
 
 local function abortBoot(moduleName, stage, reason, trace)
+    -- A superseded loader must never display a fatal panel over the newer runtime.
+    -- This is expected during rapid re-execution while an earlier download is yielding.
+    if env.__WhiteHubRuntimeId ~= runtimeId then
+        LOG("BOOT", ("Ignoring stale boot failure from replaced runtime %s (%s / %s): %s")
+            :format(tostring(runtimeId), tostring(moduleName), tostring(stage), tostring(reason)))
+        return false
+    end
     if fatalShown then return false end
     fatalShown = true
 
