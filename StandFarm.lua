@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R18-REQUiem-MIH-AUTOMATION
+-- STAND-FARM-20261201-R19-REQUiem-MIH-TARGET-SYNC
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -56,7 +56,7 @@ local ALLOWED_CONSUMABLES = {
 
 local REQUIEM_EVOLUTIONS = {
     ["Star Platinum"] = "Star Platinum: The World",
-    ["Killer Queen"] = "Killer Queen: Bites The Dust",
+    ["Killer Queen"] = "Killer Queen: Bites the Dust",
     ["Gold Experience"] = "Gold Experience Requiem",
     ["Silver Chariot"] = "Chariot Requiem",
     ["King Crimson"] = "King Crimson Requiem",
@@ -2131,7 +2131,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R18-REQUiem-MIH-AUTOMATION; early hop excludes Lucky Arrow and resumes Roka restocks")
+    log("INFO","Build STAND-FARM-20261201-R19-REQUiem-MIH-TARGET-SYNC; early hop excludes Lucky Arrow and resumes Roka restocks")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
