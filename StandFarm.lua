@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R22-AUTO-REQUiem-AUTO-DETECT
+-- STAND-FARM-20261201-R23-AUTO-REQUiem-TARGET-FILTER
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -677,17 +677,9 @@ local function shouldReplace(stand, char, token)
 
     if skin ~= "None" then metrics.lastSkin = skin:sub(1,100) end
 
-    -- Do not reroll the evolved Stand after Auto Requiem succeeds. The toggle
-    -- itself marks any supported Requiem evolution as the completed objective.
-    if config:Get("StandFarmAutoRequiem") == true then
-        for _, evolved in pairs(REQUIEM_EVOLUTIONS) do
-            if stand == evolved then
-                return false, "Auto Requiem complete: " .. stand .. " preserved.",
-                    {kind="requiem_complete",stand=stand,skin=skin,desired_skin=false}
-            end
-        end
-    end
-
+    -- The evolved Stand follows the normal target filters below:
+    -- selected Stand/skin targets are preserved; unselected results remain replaceable.
+    
     local requiemTarget = selectedRequiemTargetForBase(stand)
     if requiemTarget then
         return false, nil, {kind="requiem_pending",stand=stand,target=requiemTarget,skin=skin}
@@ -2167,7 +2159,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R22-AUTO-REQUiem-AUTO-DETECT; Auto Requiem detects compatible equipped Stands without target selection")
+    log("INFO","Build STAND-FARM-20261201-R23-AUTO-REQUiem-TARGET-FILTER; evolved Stands obey the regular target list")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
