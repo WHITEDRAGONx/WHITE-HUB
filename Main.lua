@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R50-XENON-AFK-RESILIENT-STANDFARM")
+LOG("BOOT", "Main loader build MAIN-20261201-R51-SERVERHOP-RETRY-STANDFARM")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1180,8 +1180,8 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "f8f061a5259cd9e872cff04ffd6d9df7fa5a5e73",
-        expectedMarker = "CORE-SERVICES-20261201-R4-REDEEMED-CONSUMABLES-OPTIONAL-TARGETS",
+        revision = "b308e8475d297dc99b485a254f20688d84bc4ad6",
+        expectedMarker = "CORE-SERVICES-20261201-R5-SERVERHOP-REASONED-RESULTS",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
@@ -1203,7 +1203,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R10-XENON-AFK-RESILIENT-WAITS",
+        expectedMarker = "STAND-FARM-20261201-R11-SHARED-SERVERHOP-ACTIVE-RETRY",
     },
     {
         key = "GameFeatures",
