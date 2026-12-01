@@ -1688,8 +1688,13 @@ function StandFarm:RecoverTransfer()
     local token=runToken
     local function settingsMatch()
         local sources=consumableSelection()
+        local targets=targetSelection()
+        local skins=skinSelection()
         local expected=record.consumables or {record.source}
-        if not sources or not sameOrderedNames(sources,expected) or not table.find(sources,record.source) then
+        if not sources or not sameOrderedNames(sources,expected) or not table.find(sources,record.source)
+            or not targets or not skins
+            or not sameNameSet(targets,record.targets or {})
+            or not sameNameSet(skins,record.skins or {}) then
             return false
         end
         return runToken==token and not running and not pending and not interactionBusy
