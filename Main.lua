@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R47-REDEEMED-STANDFARM-TARGETS-CLEAN")
+LOG("BOOT", "Main loader build MAIN-20261201-R48-XENON-SAFE-AFK-STANDFARM")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1203,7 +1203,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R5-REDEEMED-OPTIONAL-TARGETS-KEEP-ANY-SHINY",
+        expectedMarker = "STAND-FARM-20261201-R7-XENON-SAFE-AFK-RECOVERY-WEBHOOK-SKIN",
     },
     {
         key = "GameFeatures",
