@@ -672,7 +672,7 @@ local function autoStoryStep()
     end
 
     if LocalPlayer.PlayerStats.Level.Value >= 25 and LocalPlayer.PlayerStats.Prestige.Value >= 1
-    and LocalPlayer.Backpack:FindFirstChild("Requiem Arrow")
+    and modules.Inventory:FindConsumableTool("Requiem Arrow")
     and (LocalPlayer.PlayerStats.Stand.Value == "King Crimson" or LocalPlayer.PlayerStats.Stand.Value == "Star Platinum") then
         LocalPlayer.Character.HumanoidRootPart.CFrame = CFrame.new(500, 2010, 500)
         local oldStand = LocalPlayer.PlayerStats.Stand.Value
