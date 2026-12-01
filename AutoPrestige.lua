@@ -133,7 +133,7 @@ local function hasKoichiSuitcaseItem()
     return false,nil
 end
 
-local function farmItem(name,amount) return ctx:Collect(name,amount) end
+local function farmItem(name,amount,sellableOnly) return ctx:Collect(name,amount,sellableOnly) end
 local function useItem(name,amount) return ctx:Consume(name) end
 local function attemptStandFarm()
     local attempt=0
@@ -684,7 +684,7 @@ local function autoStoryStep()
     if LocalPlayer.PlayerStats.Spec.Value == "None" and LocalPlayer.PlayerStats.Level.Value >= 25 then
         local function collectAndSell(toolName, amount)
             if LocalPlayer.PlayerStats.Money.Value>=10000 then return end
-            farmItem(toolName, 1)
+            farmItem(toolName, 1, true)
             endDialogue("Merchant", "Dialogue5", "Option2")
         end
 
