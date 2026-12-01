@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R79-GLOBAL-NPC-RETARGET")
+LOG("BOOT", "Main loader build MAIN-20261201-R80-SELECTOR-QUEST-RECOVERY")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1317,7 +1317,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R18-MIH-RETRY-STATUS",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R19-RIGHT-SIDE-SELECTORS",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1328,7 +1328,7 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R27-GLOBAL-NPC-RETARGET",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R28-PUCCI-QUEST-RECOVERY",
     },
     {
         key = "StandFarm",
