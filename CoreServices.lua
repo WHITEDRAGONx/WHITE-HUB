@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R1-STANDFARM-CONFIG-CLEANUP
+-- CORE-SERVICES-20261201-R2-OPT-IN-SPY-LAZY-SCAN
 local Bundle = {}
 
 do
@@ -257,7 +257,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local RemoteAudit = {}
-RemoteAudit.Build = "WHITE-SPY-20261129-R3-GAME-FLOW-OBSERVER"
+RemoteAudit.Build = "WHITE-SPY-20261201-R4-OPT-IN-LAZY-SCAN"
 RemoteAudit._records = {}
 RemoteAudit._coalesced = {}
 RemoteAudit._catalog = {}
@@ -267,7 +267,7 @@ RemoteAudit._listeners = {}
 RemoteAudit._nextListenerId = 0
 RemoteAudit._observedRemoteEvents = setmetatable({}, {__mode = "k"})
 RemoteAudit._observedTextObjects = setmetatable({}, {__mode = "k"})
-RemoteAudit._enabled = true
+RemoteAudit._enabled = false
 RemoteAudit._running = false
 RemoteAudit._maxRecords = 180
 
@@ -396,7 +396,7 @@ function RemoteAudit:_remember(instance)
     }
     -- ClientFX is a high-volume combat/cosmetic stream, not a dialogue/quest signal.
     -- Do not attach a per-packet observer to it; this avoids formatting every hit/sound.
-    if instance:IsA("RemoteEvent") and instance.Name ~= "ClientFX" and not self._observedRemoteEvents[instance] then
+    if instance:IsA("RemoteEvent") and instance.Name ~= "ClientFX" and self._enabled and not self._observedRemoteEvents[instance] then
         self._observedRemoteEvents[instance] = true
         local connection = instance.OnClientEvent:Connect(function(...)
             if not self._running or not self._enabled then return end
@@ -833,8 +833,21 @@ function RemoteAudit:GetReport()
 end
 
 function RemoteAudit:SetEnabled(value)
-    self._enabled = value == true
-    self:_write("INFO", "RemoteAudit", "Capture " .. (self._enabled and "enabled" or "disabled"))
+    local nextEnabled = value == true
+    local changed = nextEnabled ~= self._enabled
+    self._enabled = nextEnabled
+    if self._enabled and changed then
+        local ok, stats = pcall(self.Scan, self)
+        if not ok then
+            self:_write("WARN", "RemoteAudit", "Capture enabled but remote scan failed: " .. tostring(stats))
+            return false
+        end
+        self:_write("INFO", "RemoteAudit", "Capture enabled; map ready: "
+            .. tostring(stats.Events or 0) .. " RemoteEvents, "
+            .. tostring(stats.Functions or 0) .. " RemoteFunctions.")
+    else
+        self:_write("INFO", "RemoteAudit", "Capture " .. (self._enabled and "enabled" or "disabled"))
+    end
     return self._enabled
 end
 
@@ -849,8 +862,9 @@ function RemoteAudit:Init(Modules)
     self._observedRemoteEvents = setmetatable({}, {__mode = "k"})
     self._observedTextObjects = setmetatable({}, {__mode = "k"})
     self._running = true
-    self._enabled = true
-    self.Build = "WHITE-SPY-20261129-R3-GAME-FLOW-OBSERVER"
+    self._enabled = false
+    self.Build = "WHITE-SPY-20261201-R4-OPT-IN-LAZY-SCAN"
+    self._lastScanStats = {Events = 0, Functions = 0, Total = 0, Scanned = 0}
 
     self:_watchRoot(ReplicatedStorage)
     local dialogueRoot = workspace:FindFirstChild("Dialogues")
@@ -970,10 +984,8 @@ function RemoteAudit:Init(Modules)
         end
     end)
 
-    local stats = self:Scan()
-    self:_write("INFO", "RemoteAudit", self.Build .. " online; map ready: "
-        .. tostring(stats.Events) .. " RemoteEvents, "
-        .. tostring(stats.Functions) .. " RemoteFunctions. Dialogue / quest / NPC flow observers enabled; global hooks remain disabled.")
+    self:_write("INFO", "RemoteAudit", self.Build
+        .. " initialized with capture OFF; remote map and event observers are created only on explicit opt-in. Global hooks remain disabled.")
 end
 
 function RemoteAudit:Destroy()
