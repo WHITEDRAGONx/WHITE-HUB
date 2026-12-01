@@ -1,5 +1,14 @@
 # Changelog
 
+## Etapa C.1 — Physical Stand Pilot — 2026-12-01
+
+- Replaced the anchored/teleported player body with an unanchored AlignPosition physics tether targeting 35 studs below the Stand.
+- Preserved existing character CanCollide values and gravity; no noclip pass or per-frame body/Stand CFrame writer is used.
+- Routed JumpRequest to the Stand Humanoid and added animation/state diagnostics for the Stand Animator/Animate driver.
+- Restores physics tether, Stand movement settings, FocusCam and StandAttach constraint states on stop/respawn/error.
+- A collision-aware tether can be blocked by floors/walls; exact underground offset, remote invisibility and invulnerability are not guaranteed.
+- Static review only. Volt/Roblox physics, animation, ledge, collision and respawn validation is required.
+
 ## Etapa C — Xenon V3 Stand Pilot rebuild — 2026-12-01
 
 - Replaced manual Stand-root CFrame movement with the Xenon V3 camera-relative AnimationController:Move model.

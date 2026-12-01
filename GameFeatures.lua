@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R3-XENON-V3-RESTORE-GUARD
+-- GAMEFEATURES-20261201-R4-PHYSICS-TETHER
 local Bundle = {}
 
 do
@@ -986,8 +986,8 @@ function Community:OpenHalloweenDialogue()
     log("INFO","[Halloween] Opened NPC dialogue only; no candy or money spent.")
     return true,"Halloween dialogue requested. Select an option manually."
 end
--- Xenon V3 Control Stand movement model, with scoped cleanup and one body-position writer.
--- The Stand controller receives camera-relative input; the Stand root is never manually CFramed.
+-- Physics-based Stand Pilot: camera-relative Stand input + a collision-aware body tether.
+-- No root CFrame loop, no Anchored body, no CanCollide changes, and no noclip pass.
 function Community:StopPilot()
     local state=pilot
     if not state then
@@ -999,43 +999,30 @@ function Community:StopPilot()
     end
 
     pilot=nil
-    disconnect(state.move)
-    disconnect(state.jump)
-    disconnect(state.respawn)
-    disconnect(state.unsummon)
-    disconnect(state.standGone)
-
-    local currentCharacter=Player.Character==state.char
-    local characterAlive=currentCharacter and state.hum and state.hum.Parent and state.hum.Health>0
-    if state.hrp and state.hrp.Parent then
-        pcall(function()
-            if currentCharacter then
-                local destination=state.originalBodyCFrame
-                local standFrame=characterAlive and state.bodyPositionChanged and state.lastSafeStandCFrame or nil
-                if standFrame then
-                    local candidate=standFrame+Vector3.new(0,3,0)
-                    local distance=(candidate.Position-state.originalBodyCFrame.Position).Magnitude
-                    if candidate.Position.Y>(state.safeFloorY or -math.huge) and distance<=5000 then
-                        destination=candidate
-                    end
-                end
-                state.hrp.CFrame=destination
-                state.hrp.AssemblyLinearVelocity=Vector3.zero
-                state.hrp.AssemblyAngularVelocity=Vector3.zero
-            end
-            state.hrp.Anchored=state.originalBodyAnchored
-        end)
+    for _,key in ipairs({"move","jump","bodyJump","respawn","unsummon","standGone","animation","running","stateChanged"}) do
+        disconnect(state[key])
     end
 
-    for part,previous in pairs(state.collisions or {}) do
-        if part and part.Parent then
-            pcall(function() part.CanCollide=previous end)
-        end
+    if state.bodyFollow and state.bodyFollow.Parent then
+        pcall(function() state.bodyFollow:Destroy() end)
     end
+    if state.bodyAttachment and state.bodyAttachment.Parent then
+        pcall(function() state.bodyAttachment:Destroy() end)
+    end
+
     for object,previous in pairs(state.constraints or {}) do
         if object and object.Parent then
             pcall(function() object.Enabled=previous end)
         end
+    end
+
+    local standHumanoid=state.controller
+    if standHumanoid and standHumanoid.Parent then
+        pcall(function()
+            standHumanoid.WalkSpeed=state.standWalkSpeed
+            standHumanoid.JumpPower=state.standJumpPower
+            standHumanoid.JumpHeight=state.standJumpHeight
+        end)
     end
 
     if state.focus and state.focus.Parent then
@@ -1049,14 +1036,15 @@ function Community:StopPilot()
     local camera=workspace.CurrentCamera
     if camera and camera==state.camera then
         pcall(function()
-            if characterAlive then
+            local sameCharacter=Player.Character==state.char
+            if sameCharacter and state.hum and state.hum.Parent then
                 camera.CameraType=state.originalCameraType
                 camera.CameraSubject=state.originalSubject
             else
-                local newCharacter=Player.Character
-                local newHumanoid=newCharacter and newCharacter:FindFirstChildOfClass("Humanoid")
+                local current=Player.Character
+                local currentHumanoid=current and current:FindFirstChildOfClass("Humanoid")
                 camera.CameraType=Enum.CameraType.Custom
-                if newHumanoid then camera.CameraSubject=newHumanoid end
+                if currentHumanoid then camera.CameraSubject=currentHumanoid end
             end
         end)
     end
@@ -1064,8 +1052,8 @@ function Community:StopPilot()
     if self._pilotUI and self._pilotUI.SetToggleValue then
         pcall(function() self._pilotUI:SetToggleValue("Stand Pilot",false) end)
     end
-    log("INFO","[Pilot] Stopped; body position, collisions, Stand constraints and camera focus restored.")
-    return true,"Stand Pilot OFF. Character and Stand state restored."
+    log("INFO","[Pilot] Stopped; physics tether, Stand settings and StandAttach constraints restored. Body physics/collisions were not changed.")
+    return true,"Stand Pilot OFF. Physical tether removed and Stand settings restored."
 end
 
 function Community:IsPiloting()
@@ -1118,7 +1106,7 @@ function Community:StartPilot()
     local controller=stand:FindFirstChild("AnimationController")
         or stand:WaitForChild("AnimationController",2)
     if not controller or not controller:IsA("Humanoid") then
-        return abort("Xenon V3 controller requires StandMorph.AnimationController (Humanoid).")
+        return abort("StandMorph.AnimationController (Humanoid) was not found.")
     end
 
     local root=stand:FindFirstChild("HumanoidRootPart") or stand.PrimaryPart
@@ -1150,10 +1138,16 @@ function Community:StartPilot()
     local camera=workspace.CurrentCamera
     if not camera then return abort("Camera not ready.") end
 
-    local bodyHideOffset=36
+    local bodyOffset=35
     local safeFloorY=workspace.FallenPartsDestroyHeight+80
-    if root.Position.Y-bodyHideOffset<=safeFloorY then
+    if root.Position.Y-bodyOffset<=safeFloorY then
         return abort("Not enough safe vertical space below the Stand; Pilot was not started.")
+    end
+
+    for _,name in ipairs({"WhiteHubPilotBodyAttachment","WhiteHubPilotBodyFollow"}) do
+        if c:FindFirstChild(name,true) then
+            return abort("A previous Pilot physics object remains ("..name.."); reload before retrying.")
+        end
     end
 
     local focus=c:FindFirstChild("FocusCam")
@@ -1166,15 +1160,25 @@ function Community:StartPilot()
         createdFocus=true
     end
 
+    local animator=controller:FindFirstChildOfClass("Animator")
+        or controller:WaitForChild("Animator",1)
+    local animateDriver=stand:FindFirstChild("Animate",true)
+    local animationCount=0
+    for _,item in ipairs(stand:GetDescendants()) do
+        if item:IsA("Animation") then animationCount=animationCount+1 end
+    end
+
     local state={
         char=c,stand=stand,root=root,controller=controller,hrp=hrp,hum=h,
         focus=focus,createdFocus=createdFocus,oldFocus=previousFocus,
-        constraints=constraints,collisions={},
-        camera=camera,originalCameraType=camera.CameraType,
-        originalSubject=camera.CameraSubject,
-        originalBodyCFrame=hrp.CFrame,originalBodyAnchored=hrp.Anchored,
-        bodyHideOffset=bodyHideOffset,safeFloorY=safeFloorY,
-        bodyPositionChanged=false,lastSafeStandCFrame=root.CFrame,
+        constraints=constraints,camera=camera,
+        originalCameraType=camera.CameraType,originalSubject=camera.CameraSubject,
+        standWalkSpeed=controller.WalkSpeed,
+        standJumpPower=controller.JumpPower,
+        standJumpHeight=controller.JumpHeight,
+        bodyOffset=bodyOffset,safeFloorY=safeFloorY,
+        animator=animator,animateDriver=animateDriver,animationCount=animationCount,
+        lastJumpAt=0,walkReported=false,
     }
     pilot=state
     self._pilotStarting=false
@@ -1183,31 +1187,60 @@ function Community:StartPilot()
     local setupOk,setupError=pcall(function()
         for object in pairs(constraints) do object.Enabled=false end
 
-        -- Only the real character body is made non-collidable; every changed value
-        -- is stored and restored on Stop, unsummon, respawn, error or module teardown.
-        for _,part in ipairs(c:GetDescendants()) do
-            if part:IsA("BasePart") and not part:IsDescendantOf(stand) then
-                state.collisions[part]=part.CanCollide
-                part.CanCollide=false
-            end
+        -- Leave the player's Humanoid, jump, collisions and gravity untouched.
+        -- Only the Stand receives the movement and jump input in parallel.
+        if controller.WalkSpeed<=0 then
+            controller.WalkSpeed=math.max(16,h.WalkSpeed or 16)
+        end
+        if controller.UseJumpPower then
+            if controller.JumpPower<=0 then controller.JumpPower=50 end
+        elseif controller.JumpHeight<=0 then
+            controller.JumpHeight=7.2
         end
 
-        hrp.Anchored=true
-        hrp.AssemblyLinearVelocity=Vector3.zero
-        hrp.AssemblyAngularVelocity=Vector3.zero
-        hrp.CFrame=root.CFrame-Vector3.new(0,bodyHideOffset,0)
-        state.bodyPositionChanged=true
-        root.AssemblyLinearVelocity=Vector3.zero
+        local bodyAttachment=Instance.new("Attachment")
+        bodyAttachment.Name="WhiteHubPilotBodyAttachment"
+        bodyAttachment.Position=Vector3.zero
+        bodyAttachment.Parent=hrp
+        state.bodyAttachment=bodyAttachment
+
+        local follow=Instance.new("AlignPosition")
+        follow.Name="WhiteHubPilotBodyFollow"
+        follow.Mode=Enum.PositionAlignmentMode.OneAttachment
+        follow.Attachment0=bodyAttachment
+        follow.ApplyAtCenterOfMass=true
+        follow.ReactionForceEnabled=false
+        follow.RigidityEnabled=false
+        follow.MaxForce=1800
+        follow.MaxVelocity=38
+        follow.Responsiveness=5
+        pcall(function() follow.ForceLimitMode=Enum.ForceLimitMode.Magnitude end)
+        follow.Position=root.Position-Vector3.new(0,bodyOffset,0)
+        follow.Parent=hrp
+        state.bodyFollow=follow
+
+        -- CanCollide is deliberately never assigned on player or Stand parts.
         focus.Value=controller
 
-        state.jump=h:GetPropertyChangedSignal("Jump"):Connect(function()
-            if pilot==state and h.Jump and controller.Parent then
-                pcall(function() controller.Jump=true end)
-            end
+        local function jumpStand()
+            if pilot~=state or not controller.Parent then return end
+            local now=os.clock()
+            if now-state.lastJumpAt<0.28 then return end
+            state.lastJumpAt=now
+            pcall(function()
+                controller.Jump=true
+                controller:ChangeState(Enum.HumanoidStateType.Jumping)
+            end)
+        end
+
+        state.jump=UIS.JumpRequest:Connect(jumpStand)
+        state.bodyJump=h:GetPropertyChangedSignal("Jump"):Connect(function()
+            if h.Jump then jumpStand() end
         end)
         state.respawn=Player.CharacterAdded:Connect(function()
             self:StopPilot()
         end)
+
         local summoned=c:FindFirstChild("SummonedStand")
         if summoned and summoned:IsA("BoolValue") then
             state.unsummon=summoned:GetPropertyChangedSignal("Value"):Connect(function()
@@ -1218,18 +1251,48 @@ function Community:StartPilot()
             if pilot==state and not stand:IsDescendantOf(c) then self:StopPilot() end
         end)
 
+        if animator then
+            state.animation=animator.AnimationPlayed:Connect(function(track)
+                local animation=track and track.Animation
+                local animationName=animation and animation.Name or (track and track.Name) or "unknown"
+                log("INFO","[Pilot][Animation] Started "..tostring(animationName)..
+                    " | id="..tostring(animation and animation.AnimationId or "unknown"))
+            end)
+        end
+        state.running=controller.Running:Connect(function(speed)
+            if speed>0.5 and not state.walkReported then
+                state.walkReported=true
+                log("INFO","[Pilot] Stand controller reports movement speed="..string.format("%.1f",speed))
+            elseif speed<=0.1 then
+                state.walkReported=false
+            end
+        end)
+        state.stateChanged=controller.StateChanged:Connect(function(_,newState)
+            if newState==Enum.HumanoidStateType.Jumping or newState==Enum.HumanoidStateType.Landed then
+                log("INFO","[Pilot] Stand state="..tostring(newState))
+            end
+        end)
+
         state.move=RunService.Heartbeat:Connect(function()
             if pilot~=state then return end
             if Player.Character~=c or not root:IsDescendantOf(c)
                 or not controller:IsDescendantOf(stand)
                 or h.Health<=0 or not hrp.Parent
+                or not follow.Parent
                 or (summoned and summoned:IsA("BoolValue") and not summoned.Value) then
                 self:StopPilot()
                 return
             end
+
             local workerBusy,workerName=activeWorkers()
             if workerBusy then
                 log("WARN","[Pilot] Movement ownership changed ("..tostring(workerName).."); stopping safely.")
+                self:StopPilot()
+                return
+            end
+
+            if root.Position.Y-bodyOffset<=safeFloorY then
+                log("WARN","[Pilot] Stand reached the unsafe void boundary; restoring movement.")
                 self:StopPilot()
                 return
             end
@@ -1240,27 +1303,27 @@ function Community:StartPilot()
                 return
             end
 
-            local moved,moveError=pcall(function()
-                local cameraRelative=currentCamera.CFrame:VectorToObjectSpace(h.MoveDirection)
-                controller:Move(cameraRelative,true)
-                if h.Jump then controller.Jump=true end
-
-                if root.Position.Y-bodyHideOffset<=safeFloorY then
-                    log("WARN","[Pilot] Stand reached the unsafe void boundary; restoring character.")
-                    self:StopPilot()
-                    return
+            local direction=h.MoveDirection
+            if direction.Magnitude<0.05 and not UIS.TouchEnabled then
+                local f=Vector3.new(currentCamera.CFrame.LookVector.X,0,currentCamera.CFrame.LookVector.Z)
+                local r=Vector3.new(currentCamera.CFrame.RightVector.X,0,currentCamera.CFrame.RightVector.Z)
+                if f.Magnitude>0.05 and r.Magnitude>0.05 then
+                    f=f.Unit
+                    r=r.Unit
+                    direction=(UIS:IsKeyDown(Enum.KeyCode.W) and f or Vector3.zero)
+                        -(UIS:IsKeyDown(Enum.KeyCode.S) and f or Vector3.zero)
+                        +(UIS:IsKeyDown(Enum.KeyCode.D) and r or Vector3.zero)
+                        -(UIS:IsKeyDown(Enum.KeyCode.A) and r or Vector3.zero)
                 end
+            end
 
-                state.lastSafeStandCFrame=root.CFrame
-                -- Single body-position writer. The Stand is moved only by its
-                -- AnimationController, never by a competing root.CFrame loop.
-                hrp.Anchored=true
-                hrp.AssemblyLinearVelocity=Vector3.zero
-                hrp.AssemblyAngularVelocity=Vector3.zero
-                hrp.CFrame=root.CFrame-Vector3.new(0,bodyHideOffset,0)
+            local moved,moveError=pcall(function()
+                local cameraRelative=currentCamera.CFrame:VectorToObjectSpace(direction)
+                controller:Move(cameraRelative,true)
+                follow.Position=root.Position-Vector3.new(0,bodyOffset,0)
             end)
             if not moved and pilot==state then
-                log("WARN","[Pilot] Controller update failed; stopping: "..tostring(moveError))
+                log("WARN","[Pilot] Stand movement/physics target update failed; stopping: "..tostring(moveError))
                 self:StopPilot()
             end
         end)
@@ -1269,11 +1332,27 @@ function Community:StartPilot()
     if not setupOk then
         if pilot==state then self:StopPilot() end
         self._pilotStarting=false
-        return false,"Pilot setup failed and state was restored: "..tostring(setupError)
+        return false,"Pilot setup failed; created physics objects/settings were restored: "..tostring(setupError)
     end
 
-    log("INFO","[Pilot] Xenon V3 controller active; camera-relative Move, body anchored 36 studs below Stand.")
-    return true,"Stand Pilot ON using Xenon V3 movement. Stop, desummon or respawn restores the character."
+    local collidableParts=0
+    local bodyParts=0
+    for _,part in ipairs(c:GetDescendants()) do
+        if part:IsA("BasePart") and not part:IsDescendantOf(stand) then
+            bodyParts=bodyParts+1
+            if part.CanCollide then collidableParts=collidableParts+1 end
+        end
+    end
+    log("INFO",("[Pilot] Physics tether active | offset=%d | bodyCollidableParts=%d/%d | Animator=%s | Animate=%s | animationObjects=%d"):format(
+        bodyOffset,collidableParts,bodyParts,tostring(animator~=nil),
+        tostring(animateDriver~=nil),animationCount))
+    if not animator then
+        log("WARN","[Pilot] Stand has no Animator; native walk/jump animations may not play.")
+    elseif not animateDriver and animationCount==0 then
+        log("WARN","[Pilot] No Stand Animate driver or Animation objects were found; custom locomotion animation cannot be inferred safely.")
+    end
+    log("INFO","[Pilot] Player body remains unanchored; existing collisions and gravity are preserved. AlignPosition follows the Stand with limited force.")
+    return true,"Stand Pilot ON: physical 35-stud follow target. Existing collisions and gravity are preserved; body may remain visible and vulnerable."
 end
 
 function Community:SetAntiAFK(on)
@@ -1322,7 +1401,7 @@ end
 function Community:Build(standPage, questPage, eventsPage, settingsPage, UI, section, style, track)
     self._pilotUI=UI
     section(questPage, "STAND PILOT - BETA")
-    self._pilotToggle=UI:AddLabel(questPage, "Camera follows Stand; real body is anchored below it when safe. Stops/restores on desummon.")
+    self._pilotToggle=UI:AddLabel(questPage, "Physics follow: body follows about 35 studs below Stand while staying unanchored. Existing collisions and gravity remain on; visibility and damage protection are not guaranteed.")
     self._pilotToggle.TextWrapped=true
     UI._buildCommunityPilotToggle(questPage, "Stand Pilot", function(on)
         if on then
