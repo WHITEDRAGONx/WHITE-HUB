@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R5-REDEEMED-OPTIONAL-TARGETS-KEEP-ANY-SHINY
+-- STAND-FARM-20261201-R7-XENON-SAFE-AFK-RECOVERY-WEBHOOK-SKIN
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -431,13 +431,38 @@ local function notifyCompletion(token, outcome)
     if type(url) ~= "string" or url == "" then return end
     notifiedToken = token
     local counters = metricSnapshot()
+    local standSnapshot = outcome and outcome.stand or readStand()
+    local skinSnapshot = outcome and outcome.skin or nil
+    if skinSnapshot == nil and standSnapshot and standSnapshot ~= "None" then
+        local char = player and player.Character
+        local remote = char and char:FindFirstChild("RemoteFunction")
+        if remote then
+            local finished, lookupOk, lookupValue = false, false, nil
+            task.spawn(function()
+                lookupOk, lookupValue = pcall(function()
+                    return remote:InvokeServer("ReturnStandSkin", "Stand")
+                end)
+                finished = true
+            end)
+            local deadline = os.clock() + 3
+            while not finished and os.clock() < deadline and runToken == token do
+                task.wait(0.05)
+            end
+            if finished and lookupOk and type(lookupValue) == "string"
+                and player.Character == char then
+                skinSnapshot = lookupValue
+            else
+                log("WARN", "Webhook skin lookup unavailable; no stale skin value was used")
+            end
+        end
+    end
     local result = {
         kind = outcome and outcome.kind
             or (manualStorageCheckpoint and "manual_storage_required" or "stopped"),
         desired_skin = outcome and outcome.desired_skin or false,
         mode = activeMode, consumable = activeConsumable,
-        stand = outcome and outcome.stand or readStand(),
-        skin = outcome and outcome.skin or nil,
+        stand = standSnapshot,
+        skin = skinSnapshot,
         pity = readPity(), rolls = counters.rolls or rolls,
         elapsed = counters.elapsed, reason = stoppedOn or "Farm settings changed",
         pending = pending ~= nil,
@@ -1003,14 +1028,73 @@ local function awaitStand(token, wanted, timeout)
     return false
 end
 
--- Recovery belongs to this Stand worker; Item Farm is deliberately disabled.
--- Roka's None stat can replicate BEFORE the old Character dies/replaces.
--- Stand Farm does not need to move the player to a fixed safe spot.
--- Only wait for the new character and its required instances after a Roka/respawn.
+-- XenonLock's established safe location. Park only once per Character:
+-- startup and every confirmed respawn, never before each individual consumable.
+local STAND_SAFE_SPOT = CFrame.new(978, -42, -49)
+local nextSafeSpotStatusAt = 0
+
+local function parkAtXenonSafeSpot(token, char, root, reason)
+    local lastError
+    while active(token) do
+        if player.Character ~= char or not char.Parent or not root or root.Parent ~= char then
+            return false, "Character changed before Xenon safe-spot parking"
+        end
+        local distance = (root.Position - STAND_SAFE_SPOT.Position).Magnitude
+        if distance <= 6 then
+            pcall(function()
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end)
+            return true
+        end
+
+        if movement then
+            local moved, moveResult = pcall(function()
+                movement:SetNoclip(true)
+                movement:ClearFocus()
+                if not movement:Teleport(STAND_SAFE_SPOT) then
+                    error("Movement:Teleport returned false", 0)
+                end
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end)
+            pcall(function() movement:SetNoclip(false) end)
+            pcall(function() movement:FixCamera() end)
+            if not moved then
+                lastError = tostring(moveResult)
+            else
+                task.wait(0.2)
+                if player.Character == char and root.Parent == char then
+                    local after = (root.Position - STAND_SAFE_SPOT.Position).Magnitude
+                    if after <= 10 then
+                        pcall(function()
+                            root.AssemblyLinearVelocity = Vector3.zero
+                            root.AssemblyAngularVelocity = Vector3.zero
+                        end)
+                        log("INFO", "[SafeSpot] Parked at XenonLock location after " .. tostring(reason or "character ready"))
+                        return true
+                    end
+                    lastError = ("Teleport did not settle at safe spot (%.1f studs away)"):format(after)
+                end
+            end
+        else
+            lastError = "Movement service unavailable"
+        end
+
+        if os.clock() >= nextSafeSpotStatusAt then
+            nextSafeSpotStatusAt = os.clock() + 30
+            log("WARN", "Waiting to confirm Xenon safe spot; Stand Farm remains active. " .. tostring(lastError or "retrying"))
+        end
+        task.wait(1)
+    end
+    return false, "Stopped"
+end
+
 local function prepareCharacter(token)
-    local started, stableSince, candidate = os.clock(), nil, nil
+    local stableSince, candidate = nil, nil
+    local nextStatusAt = os.clock() + 30
     local announced = false
-    while active(token) and os.clock() - started < 20 do
+    while active(token) do
         local char, humanoid = getCharacter()
         local root = char and char:FindFirstChild("HumanoidRootPart")
         local remote = char and char:FindFirstChild("RemoteFunction")
@@ -1026,13 +1110,20 @@ local function prepareCharacter(token)
                 if player.Character ~= char or humanoid.Health <= 0 then
                     candidate, stableSince = nil, nil
                 else
-                    preparedCharacter, respawnFrom = char, nil
-                    pcall(function()
-                        local camera = workspace.CurrentCamera
-                        if camera then camera.CameraType = Enum.CameraType.Custom end
-                    end)
-                    log("INFO", "Character ready; no safe-spot teleport needed")
-                    return true
+                    local reason = respawnFrom and "Rokakaka/player respawn" or "Stand Farm startup/new Character"
+                    local parked, parkReason = parkAtXenonSafeSpot(token, char, root, reason)
+                    if not parked then
+                        if not active(token) then return false, "Stopped" end
+                        candidate, stableSince = nil, nil
+                    else
+                        preparedCharacter, respawnFrom, worthinessCharacter = char, nil, nil
+                        pcall(function()
+                            local camera = workspace.CurrentCamera
+                            if camera then camera.CameraType = Enum.CameraType.Custom end
+                        end)
+                        log("INFO", "Character ready; Xenon safe spot confirmed")
+                        return true
+                    end
                 end
             end
         else
@@ -1040,13 +1131,16 @@ local function prepareCharacter(token)
         end
         if not announced then
             announced = true
-            log("INFO", respawnFrom and "Rokakaka confirmed; waiting for NEW Character/root/remotes"
+            log("INFO", respawnFrom and "Waiting for NEW Character/root/remotes after respawn"
                 or "Waiting for ready Character/root/remotes before Stand Farm")
         end
-        task.wait(0.1)
+        if os.clock() >= nextStatusAt then
+            nextStatusAt = os.clock() + 30
+            log("INFO", "Stand Farm remains active while waiting for the Character to finish loading")
+        end
+        task.wait(0.2)
     end
-    if not active(token) then return false, "Stopped" end
-    return false, "Character recovery timed out after 20s; nothing else consumed"
+    return false, "Stopped"
 end
 
 local function prepareWorthiness(token)
@@ -1193,20 +1287,16 @@ local function restockHop(token, name)
 end
 
 local function ensureItem(token, name)
-    if getTool(name) then return true,nil,false end
     if name=="Lucky Arrow" and config:Get("StandFarmUseLuckyArrow")~=true then
         return false,"Lucky Arrow use is not explicitly enabled"
     end
-    if not config:Get("StandFarmAutoRestock") then return false,"Out of "..name end
+    if getTool(name) then return true,nil,false end
     if not itemFarm or type(itemFarm.Restock)~="function" then
         return false,"Item Farm shared restock API unavailable"
     end
     if pending or interactionBusy or callbackInFlight>0 or skillInFlight>0 or dialogueGui() then
         return false,"Restock blocked by unresolved interaction"
     end
-
-    log("INFO","Shared Item Farm restock: collecting one "..name.."; Stand Farm consumption paused")
-    restockInFlight,restockingItem=restockInFlight+1,name
 
     local function ownerActive()
         local pity=readPity()
@@ -1218,7 +1308,7 @@ local function ensureItem(token, name)
     end
 
     local function onDry(currentCount,required,elapsed)
-        if not ownerActive() then return false,"Stand Farm cancelled during restock" end
+        if not ownerActive() then return false,"Stand Farm owner inactive" end
         local confirmed=inventory:Count(name)
         if confirmed>=required then return "STOCK_CONFIRMED" end
         log("WARN",("No %s stock progress after %.0fs (%d/%d); trying shared ServerHop")
@@ -1228,25 +1318,70 @@ local function ensureItem(token, name)
         return false,reason
     end
 
-    local ok,restored,reason=pcall(function()
-        return itemFarm:Restock(name,ownerActive,"stand",1,onDry)
-    end)
-    restockInFlight,restockingItem=restockInFlight-1,nil
+    local nextStatusAt = os.clock() + 30
+    local retries = 0
+    while active(token) do
+        if getTool(name) then return true,nil,false end
+        if not config:Get("StandFarmAutoRestock") then
+            if os.clock() >= nextStatusAt then
+                nextStatusAt = os.clock() + 30
+                log("INFO", "Waiting for " .. name .. " inventory or Auto Restock; Stand Farm remains active")
+            end
+            task.wait(1)
+            continue
+        end
+        if pending or interactionBusy or callbackInFlight>0 or skillInFlight>0 or dialogueGui() then
+            task.wait(0.5)
+            continue
+        end
 
-    if not active(token) then
-        if awaitingTransfer then return false,"STAND_TRANSFER_REQUESTED" end
-        return false,stoppedOn or "Stopped"
+        local restockCharacter = player.Character
+        restockInFlight,restockingItem=restockInFlight+1,name
+        local ok,restored,reason=pcall(function()
+            return itemFarm:Restock(name,ownerActive,"stand",1,onDry)
+        end)
+        restockInFlight,restockingItem=math.max(0,restockInFlight-1),nil
+
+        if not active(token) then
+            if awaitingTransfer then return false,"STAND_TRANSFER_REQUESTED" end
+            return false,stoppedOn or "Stopped"
+        end
+        if awaitingTransfer or reason=="STAND_TRANSFER_REQUESTED" then
+            return false,"STAND_TRANSFER_REQUESTED"
+        end
+        if getTool(name) then
+            metrics.restocks=(metrics.restocks or 0)+1
+            return true,nil,true
+        end
+
+        local currentCharacter = player.Character
+        local oldHumanoid = restockCharacter and restockCharacter:FindFirstChildWhichIsA("Humanoid")
+        local characterChanged = currentCharacter ~= restockCharacter
+            or not oldHumanoid or oldHumanoid.Health <= 0
+        if characterChanged or tostring(reason):find("character changed",1,true) then
+            respawnFrom = restockCharacter or respawnFrom
+            preparedCharacter, worthinessCharacter = nil, nil
+            log("WARN", "Character changed during " .. name .. " restock; recovering and retrying without stopping Stand Farm")
+            local ready,recoveryReason = prepareCharacter(token)
+            if not active(token) then return false,"Stopped" end
+            if not ready then
+                task.wait(1)
+            else
+                log("INFO", "Character recovered at Xenon safe spot; retrying " .. name .. " restock")
+            end
+        elseif not ok or not restored then
+            retries = retries + 1
+            if os.clock() >= nextStatusAt then
+                nextStatusAt = os.clock() + 30
+                log("WARN", ("Stand Restock is still pending for %s (retry %d): %s")
+                    :format(name,retries,tostring(reason or "pickup not confirmed")))
+            end
+            task.wait(math.min(5,1 + retries % 5))
+        else
+            task.wait(1)
+        end
     end
-    if not ok or not restored then return false,reason or "Restock failed; no item consumed" end
-    if not getTool(name) then return false,"Restock inventory/tool not confirmed for "..name end
-
-    preparedCharacter=nil
-    local ready,recoveryReason=prepareCharacter(token)
-    if not active(token) then return false,"Stopped" end
-    if not ready then return false,recoveryReason end
-    log("INFO","Restock confirmed: "..name.."; safe spot ready; rechecking skin/pity")
-    metrics.restocks=(metrics.restocks or 0)+1
-    return true,nil,true
+    return false,"Stopped"
 end
 
 local function ensureSelectedConsumable(token)
@@ -1448,7 +1583,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R5-REDEEMED-OPTIONAL-TARGETS-KEEP-ANY-SHINY; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R7-XENON-SAFE-AFK-RECOVERY-WEBHOOK-SKIN; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
