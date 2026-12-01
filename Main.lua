@@ -1180,7 +1180,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "1f39a10b2e09260f893e9778f4a8062f0848ab4f",
+        revision = "d8377ac55598fb2a660bfb3172f4c3055ef48a9f",
         expectedMarker = "CORE-SERVICES-20261201-R2-OPT-IN-SPY-LAZY-SCAN",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
