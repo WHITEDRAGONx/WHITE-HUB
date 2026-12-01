@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R20-MIH-FINAL-STATE-CONFIRMATION
+-- COMBAT-STANDFARM-20261201-R21-HEAVEN-DIALOGUE-TERMS
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R20-MIH-FINAL-STATE-CONFIRMATION
+-- COMBAT-STANDFARM-20261201-R21-HEAVEN-DIALOGUE-TERMS
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R20-MIH-FINAL-STATE-CONFIRMATION; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R21-HEAVEN-DIALOGUE-TERMS; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2740,8 +2740,6 @@ function CombatFarm:ExchangeRequiemArrow()
     local token,reason=startStandFarmCombat("Isabelle Requiem Arrow exchange")
     if not token then return false,reason end
     local beforeReq=_inventory:Count("Requiem Arrow")
-    local beforeArrow=_inventory:Count("Mysterious Arrow")
-    local beforeMoney=_inventory:GetMoney()
     local modules=_G.WhiteHubModules
     local community=modules and modules.CommunityFeatures
     if not community or type(community.TeleportToNPC)~="function" then
@@ -2767,8 +2765,6 @@ function CombatFarm:ExchangeRequiemArrow()
         task.wait(0.1)
     end
     local obtained=_inventory:Count("Requiem Arrow")>beforeReq
-    local spentArrow=_inventory:Count("Mysterious Arrow")<beforeArrow
-    local spentMoney=(beforeMoney-_inventory:GetMoney())>=7500
     if token==runId then
         finishStandFarmCombat(token,obtained and "Requiem Arrow trade confirmed" or "Isabelle trade was not available")
     end
@@ -2840,7 +2836,7 @@ function CombatFarm:RunMIHFinal()
         if tostring(promptName):lower():find("pucci",1,true) then
             intentTerms={"heaven","made in heaven","jotaro's disc","dio's bone"}
         elseif tostring(promptName):lower():find("jotaro",1,true) then
-            intentTerms="heaven"
+            intentTerms={"heaven","jotaro","joe","dio","bone","corpse"}
         end
         return runPromptDialogueFast(prompt,token,nil,5.0,label,"StandFarm",intentTerms)
     end
