@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R45-REDEEMED-CONSUMABLES-OPTIONAL-TARGETS-CLEAN")
+LOG("BOOT", "Main loader build MAIN-20261201-R46-REDEEMED-STANDFARM-TARGETS-CLEAN")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
