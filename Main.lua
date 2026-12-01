@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R82-MIH-SHOP-JOTARO-RESUME")
+LOG("BOOT", "Main loader build MAIN-20261201-R83-OFFICIAL-SKIN-TIERS-V181")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1317,7 +1317,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R19-RIGHT-SIDE-SELECTORS",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R20-SKIN-TIER-LABELS",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1333,12 +1333,12 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R29-MIH-SHOP-PURCHASE-MONEY-FARM",
+        expectedMarker = "STAND-FARM-20261201-R30-OFFICIAL-TIERLIST-V181-PROTECTION",
     },
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R13-SKIN-STAND-CATALOG-SYNTAX-FIX",
+        expectedMarker = "GAMEFEATURES-20261201-R14-OFFICIAL-TIERLIST-V1-81",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
