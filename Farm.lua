@@ -1,6 +1,7 @@
 -- =====================
 -- Farm.lua
 -- Main farm controller.
+-- PICKUP-TUNE-20261201-R3-STAND-EARLY-HOP
 -- =====================
 
 local Players           = game:GetService("Players")
