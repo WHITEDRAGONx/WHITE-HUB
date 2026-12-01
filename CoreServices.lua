@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R4-REDEEMED-CONSUMABLES-OPTIONAL-TARGETS
+-- CORE-SERVICES-20261201-R5-SERVERHOP-REASONED-RESULTS
 local Bundle = {}
 
 do
