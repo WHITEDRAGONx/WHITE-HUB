@@ -116,29 +116,63 @@ end
 -- ITEM COUNTING
 -- =====================
 
--- Counts how many of a given item the player currently has
--- (checks both Backpack and Character)
+-- Consumable names are canonicalized here so every farm sees normal,
+-- Redeemed and Giorno-reward Stand Arrows as the same usable stock.
+local function compactItemName(value)
+    return tostring(value or ""):lower():gsub("[^%w]", "")
+end
+
+local function matchesInventoryAlias(actualName, canonicalName)
+    local actual, canonical = compactItemName(actualName), compactItemName(canonicalName)
+    if actual == canonical then return true end
+    if actual == "redeemed" .. canonical or actual == canonical .. "redeemed" then return true end
+    if canonicalName == "Mysterious Arrow" and actual == "standarrow" then return true end
+    return false
+end
+
+local function inventoryTools()
+    local out = {}
+    local backpack = Player and Player:FindFirstChildOfClass("Backpack")
+    local character = Player and Player.Character
+    for _, container in ipairs({backpack, character}) do
+        if container then
+            for _, object in ipairs(container:GetChildren()) do
+                if object:IsA("Tool") then out[#out + 1] = object end
+            end
+        end
+    end
+    return out
+end
+
+-- Returns the real Tool instance and its actual in-game name. Exact canonical
+-- names are preferred; redeemed variants are equivalent, never renamed.
+function Inventory:FindConsumableTool(name)
+    local tools = inventoryTools()
+    for _, tool in ipairs(tools) do
+        if tool.Name == name then return tool, tool.Name end
+    end
+    for _, tool in ipairs(tools) do
+        if matchesInventoryAlias(tool.Name, name) then return tool, tool.Name end
+    end
+    return nil, nil
+end
+
+-- Counts normal + Redeemed variants. Stand Arrow is a Mysterious Arrow alias.
 function Inventory:Count(name)
     local count = 0
-
-    -- Count in backpack
-    if Player.Backpack then
-        for _, tool in pairs(Player.Backpack:GetChildren()) do
-            if tool.Name == name then
-                count = count + 1
-            end
-        end
+    for _, tool in ipairs(inventoryTools()) do
+        if matchesInventoryAlias(tool.Name, name) then count = count + 1 end
     end
+    return count
+end
 
-    -- Count equipped tools in character
-    if Player.Character then
-        for _, obj in pairs(Player.Character:GetChildren()) do
-            if obj:IsA("Tool") and obj.Name == name then
-                count = count + 1
-            end
-        end
+-- Merchant selling intentionally counts only the exact ordinary item name.
+-- Redeemed items and Stand Arrow cannot be sold/traded and must never be offered.
+function Inventory:CountSellable(name)
+    local count = 0
+    for _, tool in ipairs(inventoryTools()) do
+        if tool.Name == name then count = count + 1 end
     end
-
     return count
 end
 
@@ -1209,7 +1243,7 @@ local function tryFinalMerchantSell(itemName, merchantPrompt)
         return false, 0, "FINAL APIs unsupported"
     end
 
-    local before = Inventory:Count(itemName)
+    local before = Inventory:CountSellable(itemName)
     if before <= 0 then return true, 0 end
     local itemStartedAt=tick()
 
@@ -1286,11 +1320,11 @@ local function tryFinalMerchantSell(itemName, merchantPrompt)
         local verifyStartedAt=tick()
         local verifyDeadline = verifyStartedAt + 0.55
         while tick() < verifyDeadline do
-            local now = Inventory:Count(itemName)
+            local now = Inventory:CountSellable(itemName)
             if now < before then
                 task.wait(0.03)
                 verifyWaitMs=math.floor((tick()-verifyStartedAt)*1000+0.5)
-                return before - Inventory:Count(itemName), nil
+                return before - Inventory:CountSellable(itemName), nil
             end
             task.wait(0.02)
         end
@@ -1338,7 +1372,7 @@ local function tryInternalMerchantSell(itemName, merchantPrompt)
         return false, 0, "setupvalue/getconnections unsupported"
     end
 
-    local before = Inventory:Count(itemName)
+    local before = Inventory:CountSellable(itemName)
     if before <= 0 then return true, 0 end
 
     local tool = equipSellTool(itemName)
@@ -1385,10 +1419,10 @@ local function tryInternalMerchantSell(itemName, merchantPrompt)
 
     local deadline = tick() + 0.8
     while tick() < deadline do
-        local now = Inventory:Count(itemName)
+        local now = Inventory:CountSellable(itemName)
         if now < before then
             task.wait(0.05)
-            local final = Inventory:Count(itemName)
+            local final = Inventory:CountSellable(itemName)
             closeDialogueIfOpen()
             restoreDialogueRendering()
             return true, before - final
@@ -1443,7 +1477,7 @@ end
 --   true, soldAmount   -> direct server call worked
 --   false, 0           -> no inventory progress; caller should use UI fallback
 local function tryDirectMerchantSell(itemName)
-    local before = Inventory:Count(itemName)
+    local before = Inventory:CountSellable(itemName)
     if before <= 0 then return true, 0 end
 
     local tool = equipSellTool(itemName)
@@ -1476,12 +1510,12 @@ local function tryDirectMerchantSell(itemName)
 
         local deadline = tick() + 0.35
         while tick() < deadline do
-            local now = Inventory:Count(itemName)
+            local now = Inventory:CountSellable(itemName)
             if now < before then
                 -- Give the server one tiny replication window; on the old route
                 -- a single call normally removes the whole stack immediately.
                 task.wait(0.04)
-                local final = Inventory:Count(itemName)
+                local final = Inventory:CountSellable(itemName)
                 return true, before - final
             end
             task.wait(0.025)
@@ -1492,7 +1526,7 @@ local function tryDirectMerchantSell(itemName)
 end
 
 local function sellItemViaDialogueFallback(itemName, merchantPrompt, fastMode)
-    local initialCount = Inventory:Count(itemName)
+    local initialCount = Inventory:CountSellable(itemName)
     local currentCount = initialCount
     local attempts = 0
 
@@ -1519,11 +1553,11 @@ local function sellItemViaDialogueFallback(itemName, merchantPrompt, fastMode)
 
         task.wait(fastMode and 0.06 or 0.45)
 
-        local beforeAttempt = Inventory:Count(itemName)
+        local beforeAttempt = Inventory:CountSellable(itemName)
         local dialogueWorked = runMerchantSellDialogue(itemName, beforeAttempt, fastMode)
         task.wait(fastMode and 0.12 or 0.75)
 
-        local afterAttempt = Inventory:Count(itemName)
+        local afterAttempt = Inventory:CountSellable(itemName)
 
         if fastMode and afterAttempt >= beforeAttempt then
             moduleLog("WARN", "[Inventory] Hidden dialogue made no progress for " .. itemName
@@ -1539,7 +1573,7 @@ local function sellItemViaDialogueFallback(itemName, merchantPrompt, fastMode)
                 task.wait(0.4)
                 dialogueWorked = runMerchantSellDialogue(itemName, beforeAttempt, false)
                 task.wait(0.65)
-                afterAttempt = Inventory:Count(itemName)
+                afterAttempt = Inventory:CountSellable(itemName)
             end
         end
 
@@ -1548,13 +1582,13 @@ local function sellItemViaDialogueFallback(itemName, merchantPrompt, fastMode)
                 .. " through dialogue fallback (remaining: " .. tostring(afterAttempt) .. ")")
         elseif dialogueWorked then
             local deadline = tick() + 1.5
-            while tick() < deadline and Inventory:Count(itemName) >= beforeAttempt do
+            while tick() < deadline and Inventory:CountSellable(itemName) >= beforeAttempt do
                 task.wait(0.1)
             end
-            afterAttempt = Inventory:Count(itemName)
+            afterAttempt = Inventory:CountSellable(itemName)
         end
 
-        currentCount = Inventory:Count(itemName)
+        currentCount = Inventory:CountSellable(itemName)
         if currentCount >= beforeAttempt then
             moduleLog("WARN", "[Inventory] Merchant dialogue made no inventory progress for: " .. itemName)
             closeDialogueIfOpen()
@@ -1567,7 +1601,7 @@ local function sellItemViaDialogueFallback(itemName, merchantPrompt, fastMode)
         task.wait(fastMode and 0.06 or 0.25)
     end
 
-    return Inventory:Count(itemName) < initialCount, initialCount - Inventory:Count(itemName)
+    return Inventory:CountSellable(itemName) < initialCount, initialCount - Inventory:CountSellable(itemName)
 end
 
 -- =====================
@@ -1595,7 +1629,7 @@ function Inventory:SellAll(manualRequest)
     local toSell = {}
 
     for name, sell in pairs(sellItems) do
-        if sell and self:Count(name) > 0 then
+        if sell and self:CountSellable(name) > 0 then
             table.insert(toSell, name)
         end
     end
