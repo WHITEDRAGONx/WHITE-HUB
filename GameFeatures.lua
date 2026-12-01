@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R5-NATIVE-ATTACHMENT-OFFSET
+-- GAMEFEATURES-20261201-R6-PLAYER-BELOW-STAND
 local Bundle = {}
 
 do
@@ -989,7 +989,7 @@ end
 -- Physics-based Stand Pilot: camera-relative Stand input + a collision-aware body tether.
 -- No root CFrame loop, no Anchored body, no CanCollide changes, and no noclip pass.
 -- Physics-preserving Stand Pilot. Keep YBA's native StandAttach constraints active;
--- keep the native character-side offset instead of detaching the Stand or pulling the body.
+-- raise only its character-side target so the Stand stays 35 studs above the player.
 function Community:StopPilot()
     local state=pilot
     if not state then
@@ -1142,7 +1142,7 @@ function Community:StartPilot()
         return abort("StandAttach AlignPosition is already disabled; Pilot will not detach or replace it.")
     end
 
-    local bodyOffset=0
+    local bodyOffset=35
     local alignMode=tostring(alignPosition.Mode)
     local offsetAttachment=nil
     local offsetAttachmentBasePosition=nil
@@ -1250,7 +1250,7 @@ function Community:StartPilot()
 
     local setupOk,setupError=pcall(function()
         -- Do NOT disable StandAttach: it is the native support that prevents the Stand
-        -- from dropping through the map. Keep the native character-side target; add no artificial vertical lift.
+        -- from dropping through the map. Raise only the character-side target; do not teleport the player.
         if alignPositionOneAttachment then
             alignPosition.Position=hrp.Position+Vector3.new(0,bodyOffset,0)
         else
@@ -1396,7 +1396,7 @@ function Community:StartPilot()
         end
     end
     local targetType=alignPositionOneAttachment and "world-position" or ("character-attachment:"..tostring(offsetAttachment.Name).."@"..tostring(offsetAttachment.Parent and offsetAttachment.Parent.Name or "?"))
-    log("INFO",("[Pilot] Native StandAttach active | additionalVerticalOffset=%d studs | mode=%s | target=%s | bodyCollidableParts=%d/%d | Animator=%s | Animate=%s | animationObjects=%d"):format(
+    log("INFO",("[Pilot] Native StandAttach active | playerBelowStandOffset=%d studs | mode=%s | target=%s | bodyCollidableParts=%d/%d | Animator=%s | Animate=%s | animationObjects=%d"):format(
         bodyOffset,alignMode,targetType,collidableParts,bodyParts,tostring(animator~=nil),
         tostring(animateDriver~=nil),animationCount))
     if not animator then
@@ -1405,7 +1405,7 @@ function Community:StartPilot()
         log("WARN","[Pilot] No Stand Animate driver or Animation objects were found; custom locomotion animation cannot be inferred safely.")
     end
     log("INFO","[Pilot] YBA's native StandAttach remains enabled; character stays grounded with normal gravity and collisions.")
-    return true,"Stand Pilot ON: native StandAttach keeps the Stand at its normal attachment offset. No artificial vertical lift is applied."
+    return true,"Stand Pilot ON: player remains 35 studs below the Stand; only the native StandAttach target offset is adjusted."
 end
 
 function Community:SetAntiAFK(on)
