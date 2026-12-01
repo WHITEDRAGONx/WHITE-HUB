@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R29-STALE-TASK-RESUME-SUMMON-STATE
+-- COMBAT-STANDFARM-20261201-R30-MIH-PATH-TO-HEAVEN-RESUME
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -425,7 +425,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R29-STALE-TASK-RESUME-SUMMON-STATE; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R30-MIH-PATH-TO-HEAVEN-RESUME; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -1698,7 +1698,7 @@ end
 -- objective is complete. DialogueAnalyzer mapped Dio/Jotaro's final page as
 -- Option1 = "Very well." using the same ClientFunctions:2063 callback used by
 -- Merchant and quest acceptance. Hide and clear it before re-taking the quest.
-runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, expectedMode, intentTerms, triggerCallback)
+runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, expectedMode, intentTerms, triggerCallback, adoptExistingDialogue)
     if not prompt and type(triggerCallback)~="function" then
         return false, "missing ProximityPrompt/trigger callback"
     end
@@ -1846,7 +1846,7 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, 
                 if dialogueMatchesIntent(originalGui) then
                     intentConfirmed = true
                 elseif tick() >= intentDeadline then
-                    return false, "dialogue did not contain the required intent text: " .. tostring(intentTerms)
+                    return false, "dialogue intent mismatch; observed text: " .. combined:sub(1,260)
                 else
                     task.wait(0.025)
                     continue
@@ -1933,13 +1933,21 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, 
         return false, ("timeout option=%d continue=%d"):format(optionAdvances, continueAdvances)
     end
 
-    -- Clear only a stale QUEST dialogue. No Inventory/merchant code is touched.
+    -- Resume an already-open MIH dialogue instead of firing a second NPC
+    -- remote over it. This prevents repeated Pucci/Jotaro dialogue reopening.
     local stale = playerGui:FindFirstChild("DialogueGui")
     if stale then
         hideDialogue(stale)
-        local staleOk = select(1, processExistingDialogue(stale, 1.25))
+        local staleOk, staleInfo = processExistingDialogue(
+            stale, adoptExistingDialogue and math.max(waitTimeout,6.0) or 1.25)
+        if adoptExistingDialogue then
+            if staleOk or not stale.Parent then
+                return finishDialogue(true, "resumed existing DialogueGui: "..tostring(staleInfo or "closed"))
+            end
+            return finishDialogue(false, "existing DialogueGui could not be advanced: "..tostring(staleInfo))
+        end
         if not staleOk and stale.Parent then
-            return finishDialogue(false, "stale quest DialogueGui could not be cleared")
+            return finishDialogue(false, "stale quest DialogueGui could not be cleared: "..tostring(staleInfo))
         end
         task.wait(0.01)
     end
@@ -2552,6 +2560,11 @@ local function readPucciObjectiveText()
                         or lower:find("thug",1,true)
                         or lower:find("vampire",1,true)
                         or lower:find("corrupt police",1,true)
+                        or lower:find("jotaro",1,true)
+                        or lower:find("dio's bone",1,true)
+                        or lower:find("dios bone",1,true)
+                        or lower:find("path to heaven",1,true)
+                        or lower:find("jotaro's disc",1,true)
                         or lower:find("zombie hench",1,true)
                         or lower:find("defeat",1,true)
                         or lower:find("kill",1,true)
@@ -2677,311 +2690,36 @@ function CombatFarm:RunPucciGreenBabyQuest()
         auditedFire(remote,"PromptTriggered",pucciDialogue)
         return true
     end
-    local function openPucciDialogue(label,isComplete)
-        return runPromptDialogueFast(nil,token,isComplete,5.0,label,"StandFarm",nil,triggerPucciDialogue)
-    end
 
-    local progress,maxProgress=readQuestState()
-        progress,maxProgress=tonumber(progress) or 0,tonumber(maxProgress) or 0
-        local activeIncomplete=maxProgress>0 and progress<maxProgress
-        local questText=readPucciObjectiveText()
-        local pucciQuestIdentified,identityInfo=identifyPucciGreenBabyQuest(
-            progress,maxProgress,questText)
-        if sessionQuestName==QUEST_NAME then
-            pucciQuestIdentified=true
-            identityInfo="Pucci dialogue was confirmed during this runtime"
-        end
-        if activeIncomplete and not pucciQuestIdentified then
-            failure=("Another quest appears active (%s/%s) and Pucci could not be identified. Quest scan: %s")
-                :format(tostring(progress),tostring(maxProgress),string.sub(questText,1,220))
-        else
-            if activeIncomplete and sessionQuestName~=QUEST_NAME then
-                moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Recovered active Green Baby quest after session loss: "
-                    ..tostring(identityInfo).." | progress="..tostring(progress).."/"..tostring(maxProgress))
-            end
-            if not activeIncomplete then
-                moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Opening Enrico Pucci (Diver Down) Green Baby quest")
-                local accepted,acceptInfo=openPucciDialogue("Pucci Green Baby quest accept",function()
-                    local p,m=readQuestState()
-                    return (tonumber(m) or 0)>0 and (tonumber(p) or 0)<(tonumber(m) or 0)
-                end)
-                if not accepted then
-                    failure="Pucci quest acceptance was not confirmed: "..tostring(acceptInfo)
-                else
-                    sessionQuestName=QUEST_NAME
-                    questCompleted=false
-                end
-            else
-                sessionQuestName=QUEST_NAME
-            end
-
-            local stageTurns=0
-            while not failure and isTokenActive(token,"StandFarm") do
-                if _inventory:Count("Green Baby")>0 then
-                    success=true
-                    break
-                end
-                local p,m=readQuestState()
-                p,m=tonumber(p) or 0,tonumber(m) or 0
-                if m<=0 then
-                    failure="Pucci quest progress is not active; refusing to attack without an objective"
-                    break
-                end
-                if p>=m then
-                    stageTurns=stageTurns+1
-                    if stageTurns>7 then
-                        failure="Pucci progression did not advance after 7 verified turn-ins"
-                        break
-                    end
-                    local beforeP,beforeM=p,m
-                    moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] Objective complete (%d/%d); returning to Pucci")
-                        :format(p,m))
-                    local turned,turnInfo=openPucciDialogue("Pucci objective turn-in",nil)
-                    if not turned then
-                        failure="Pucci turn-in dialogue did not complete: "..tostring(turnInfo)
-                        break
-                    end
-                    local changed=false
-                    local deadline=tick()+6
-                    repeat
-                        if _inventory:Count("Green Baby")>0 then
-                            success=true
-                            break
-                        end
-                        local nextP,nextM=readQuestState()
-                        nextP,nextM=tonumber(nextP) or 0,tonumber(nextM) or 0
-                        if nextM~=beforeM or nextP~=beforeP then
-                            changed=true
-                            break
-                        end
-                        task.wait(0.1)
-                    until tick()>=deadline or not isTokenActive(token,"StandFarm")
-                    if success then break end
-                    if not changed then
-                        failure="Pucci dialogue closed but the next objective/Green Baby was not confirmed; no repeated dialogue"
-                        break
-                    end
-                    sessionQuestName=QUEST_NAME
-                else
-                    local targetName=pucciTargetForState(p,m)
-                    if not targetName then
-                        failure=("Unknown Pucci objective progress %d/%d; no NPC target was guessed"):format(p,m)
-                        break
-                    end
-                    local target=getClosestNPCByAliases({targetName})
-                    local spawnDeadline=tick()+90
-                    local nextLog=tick()+20
-                    while isTokenActive(token,"StandFarm") and not target and tick()<spawnDeadline do
-                        if tick()>=nextLog then
-                            nextLog=tick()+20
-                            moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Waiting for exact NPC spawn: "..targetName)
-                        end
-                        task.wait(0.25)
-                        target=getClosestNPCByAliases({targetName})
-                    end
-                    if not isTokenActive(token,"StandFarm") then break end
-                    if not target then
-                        failure="Timed out waiting for Pucci objective NPC: "..targetName
-                        break
-                    end
-                    moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] XenonLock target=%s | progress=%d/%d")
-                        :format(targetName,p,m))
-                    local killedOk,killed=pcall(killTarget,targetName,token,nil,target)
-                    if not killedOk or killed~=true then
-                        failure="Shared NPC combat did not confirm "..targetName..": "..tostring(killed)
-                        break
-                    end
-                    local credited=false
-                    local creditDeadline=tick()+0.85
-                    repeat
-                        local nextP,nextM=readQuestState()
-                        nextP,nextM=tonumber(nextP) or 0,tonumber(nextM) or 0
-                        if nextP>p or nextM~=m or (nextM>0 and nextP>=nextM) then
-                            credited=true
-                            moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] Kill credit confirmed | %s -> %s/%s")
-                                :format(targetName,tostring(nextP),tostring(nextM)))
-                            break
-                        end
-                        task.wait(0.04)
-                    until tick()>=creditDeadline or not isTokenActive(token,"StandFarm")
-                    if not credited then
-                        local replacement=getClosestNPCByAliases({targetName},target)
-                        moduleLog("WARN",replacement
-                            and ("[CombatFarm][StandFarm][Pucci] %s was killed without quest credit; another live spawn exists, switching immediately.")
-                                :format(targetName)
-                            or ("[CombatFarm][StandFarm][Pucci] %s was killed without quest credit; skipping it and waiting for the next live spawn.")
-                                :format(targetName))
-                        task.wait(replacement and 0.01 or 0.10)
-                        continue
-                    end
-                end
-            end
-            if not success and not failure then failure="Stopped while running the Pucci Green Baby quest" end
-        end
-    if token==runId then finishStandFarmCombat(token,success and "Green Baby obtained" or tostring(failure or "Stopped")) end
-    return success,failure or (success and "Green Baby obtained" or "Pucci quest incomplete")
-end
-
-local function defeatOneStandFarmTarget(token,aliases,label,timeout)
-    local deadline=tick()+(tonumber(timeout) or 90)
-    local nextLog=tick()+20
-    local target=getClosestNPCByAliases(aliases)
-    while isTokenActive(token,"StandFarm") and not target and tick()<deadline do
-        if tick()>=nextLog then
-            nextLog=tick()+20
-            moduleLog("INFO","[CombatFarm][StandFarm] Waiting for boss/NPC: "..tostring(label))
-        end
-        task.wait(0.25)
-        target=getClosestNPCByAliases(aliases)
-    end
-    if not isTokenActive(token,"StandFarm") then return false,"Stopped" end
-    if not target then return false,"No live model matched the documented target: "..tostring(label) end
-    local exactName=tostring(target.Name)
-    moduleLog("INFO","[CombatFarm][StandFarm] XenonLock boss target confirmed: "..exactName)
-    local ok,result=pcall(killTarget,exactName,token,nil,target)
-    if not ok then return false,tostring(result) end
-    if result~=true then return false,"Shared XenonLock did not confirm the defeat of "..exactName end
-    return true
-end
-
-function CombatFarm:DefeatStandFarmTarget(aliases,label)
-    if type(aliases)=="string" then aliases={aliases} end
-    if type(aliases)~="table" or #aliases==0 then return false,"No exact target aliases supplied" end
-    local token,reason=startStandFarmCombat("One-target progression fight: "..tostring(label or aliases[1]))
-    if not token then return false,reason end
-    local ok,result=defeatOneStandFarmTarget(token,aliases,label or aliases[1],90)
-    if token==runId then finishStandFarmCombat(token,ok and "Target defeated" or tostring(result)) end
-    return ok,result
-end
-
-function CombatFarm:RunStandFarmDialogue(promptName,label)
-    return runStandFarmDialogue(promptName,label or promptName)
-end
-
-function CombatFarm:ExchangeRequiemArrow()
-    if not standFarmModeActive() or _config:Get("StandFarmAutoRequiem")~=true then
-        return false,"Auto Requiem is disabled"
-    end
-    local stats=Player:FindFirstChild("PlayerStats")
-    local prestige=stats and stats:FindFirstChild("Prestige")
-    local prestigeValue=prestige and tonumber(prestige.Value) or 0
-    if prestigeValue<2 then
-        return false,"Reach Prestige II, then speak with Prestige Master Rin inside Steel Ball Run to unlock the Requiem Arrow purchase."
-    end
-    if _inventory:Count("Requiem Arrow")>0 then return true,"Requiem Arrow already available" end
-    if _inventory:Count("Mysterious Arrow")<1 then
-        return false,"Arrowsmith requires one Mysterious Arrow. Stand Farm will continue with its normal Rokakaka/roll cycle."
-    end
-    if _inventory:GetMoney()<7500 then
-        return false,"Arrowsmith requires $7,500. Stand Farm will continue with its normal Rokakaka/roll cycle."
-    end
-
-    local token,reason=startStandFarmCombat("Arrowsmith Requiem Arrow exchange")
-    if not token then return false,reason end
-
-    local beforeReq=_inventory:Count("Requiem Arrow")
-    local character=Player.Character
-    local remote=character and character:FindFirstChild("RemoteEvent")
-    local dialogueRoot=ReplicatedStorage:FindFirstChild("Dialogue")
-    local arrowsmith=dialogueRoot and dialogueRoot:FindFirstChild("Arrowsmith")
-
-    if not remote or not remote:IsA("RemoteEvent") then
-        if token==runId then finishStandFarmCombat(token,"Arrowsmith RemoteEvent unavailable") end
-        return false,"Arrowsmith RemoteEvent is unavailable. Speak with Prestige Master Rin inside Steel Ball Run to complete the unlock; Stand Farm will continue normally."
-    end
-    if not arrowsmith then
-        if token==runId then finishStandFarmCombat(token,"ReplicatedStorage Dialogue.Arrowsmith missing") end
-        return false,"ReplicatedStorage.Dialogue.Arrowsmith is unavailable. Speak with Prestige Master Rin inside Steel Ball Run to complete the unlock; Stand Farm will continue normally."
-    end
-
-    moduleLog("INFO","[CombatFarm][StandFarm][Requiem] Triggering observed Arrowsmith dialogue through Character.RemoteEvent")
-    local dialogueOk,dialogueInfo=runPromptDialogueFast(nil,token,function()
-        return _inventory:Count("Requiem Arrow")>beforeReq
-    end,6.0,"Arrowsmith Requiem Arrow purchase","StandFarm",nil,function()
-        auditedFire(remote,"PromptTriggered",arrowsmith)
-        return true
-    end)
-
-    local deadline=tick()+5
-    while isTokenActive(token,"StandFarm") and tick()<deadline
-        and _inventory:Count("Requiem Arrow")<=beforeReq do
-        task.wait(0.1)
-    end
-    local obtained=_inventory:Count("Requiem Arrow")>beforeReq
-    if token==runId then
-        finishStandFarmCombat(token,obtained and "Arrowsmith Requiem Arrow purchase confirmed"
-            or "Arrowsmith did not award a Requiem Arrow")
-    end
-    if obtained then
-        moduleLog("INFO","[CombatFarm][StandFarm][Requiem] Arrowsmith purchase confirmed; inventory count increased")
-        return true
-    end
-
-    local unavailableReason="Arrowsmith did not grant a Requiem Arrow. Talk to Prestige Master Rin inside Steel Ball Run and complete the Requiem Arrow purchase-unlock objective. Stand Farm remains active and will continue using Rokakaka plus its selected roll consumables. Dialogue="
-        ..tostring(dialogueInfo or "not confirmed")
-    moduleLog("WARN","[CombatFarm][StandFarm][Requiem] "..unavailableReason)
-    return false,unavailableReason
-end
-
-function CombatFarm:RunMIHFinal()
-    if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
-        return false,"Auto MIH is disabled"
-    end
-    local statsFolder=Player:FindFirstChild("PlayerStats")
-    local standValue=statsFolder and statsFolder:FindFirstChild("Stand")
-    if not standValue or tostring(standValue.Value)~="C-Moon" then
-        return false,"Equip C-Moon to start Heaven's Plan"
-    end
-
-    local modules=_G.WhiteHubModules
-    local community=modules and modules.CommunityFeatures
-    if not community or type(community.TeleportToPreset)~="function" then
-        return false,"Community teleport service is unavailable"
-    end
-
-    local token,reason=startStandFarmCombat("Made in Heaven — Heaven's Plan progression")
-    if not token then return false,reason end
-    local success=false
-    local failure=nil
-    local pucciPrompt=nil
-    local jotaroPrompt=nil
-
-    local baselineBone=tonumber(_config:Get("StandFarmMIHBaseBoneCount"))
-    local baselineDisc=tonumber(_config:Get("StandFarmMIHBaseDiscCount"))
-    if baselineBone==nil then
-        baselineBone=_inventory:Count("Dio's Bone")
-        _config:Set("StandFarmMIHBaseBoneCount",baselineBone)
-    end
-    if baselineDisc==nil then
-        baselineDisc=_inventory:Count("Jotaro's Disc")
-        _config:Set("StandFarmMIHBaseDiscCount",baselineDisc)
-    end
-
-    local function triggerPucciDialogue()
+    local function triggerJotaroPathToHeaven()
         local character=Player.Character
         local remote=character and character:FindFirstChild("RemoteEvent")
         local dialogueRoot=ReplicatedStorage:FindFirstChild("Dialogue")
-        local pucciDialogue=dialogueRoot and dialogueRoot:FindFirstChild("Pucci")
+        local pathToHeaven=dialogueRoot and dialogueRoot:FindFirstChild("Path to Heaven")
         if not remote or not remote:IsA("RemoteEvent") then return false end
-        if not pucciDialogue then return false end
-        auditedFire(remote,"PromptTriggered",pucciDialogue)
+        if not pathToHeaven then return false end
+        auditedFire(remote,"PromptTriggered",pathToHeaven)
         return true
     end
 
     local function talk(prompt,promptName,label)
-        local isPucci=tostring(promptName):lower():find("pucci",1,true)~=nil
+        local lowered=tostring(promptName):lower()
+        local isPucci=lowered:find("pucci",1,true)~=nil
+        local isJotaro=lowered:find("jotaro",1,true)~=nil
         local triggerCallback=nil
         local moved,moveInfo=true,""
         if isPucci then
-            -- The live Pucci NPC has no reliable streamed world anchor in this
-            -- server. Use the exact PromptTriggered remote observed in SimpleSpy.
+            -- Pucci's live dialogue is triggered by the exact Dialogue.Pucci object.
             prompt=nil
             triggerCallback=triggerPucciDialogue
-        elseif tostring(promptName):lower():find("jotaro",1,true) then
+        elseif isJotaro then
             moved,moveInfo=community:TeleportToPreset("Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
             if moved then
                 task.wait(0.15)
-                prompt=standFarmPrompt("Jotaro (Tallest Peak)")
+                -- SimpleSpy confirmed Jotaro uses Dialogue.Path to Heaven, not a
+                -- streamed ProximityPrompt from the Tallest Peak model.
+                prompt=nil
+                triggerCallback=triggerJotaroPathToHeaven
             end
         end
         if not moved then
@@ -2990,41 +2728,32 @@ function CombatFarm:RunMIHFinal()
         if not triggerCallback and (not prompt or not prompt.Parent) then
             return false,"Live "..tostring(promptName).." quest prompt is not streamed after reaching the NPC"
         end
-        local intentTerms
-        if isPucci then
-            intentTerms={"heaven","made in heaven","jotaro's disc","dio's bone"}
-        elseif tostring(promptName):lower():find("jotaro",1,true) then
-            intentTerms={"heaven","jotaro","joe","dio","bone","corpse"}
-        end
-        return runPromptDialogueFast(prompt,token,nil,5.0,label,"StandFarm",intentTerms,triggerCallback)
+        -- Remote identity specifies the NPC. Text gating is unsafe here because
+        -- the local DialogueGui may be blank/localized while options are live.
+        return runPromptDialogueFast(prompt,token,nil,8.0,label,"StandFarm",nil,triggerCallback,true)
     end
 
-    local function missingCorpseParts()
-        local requirements={
-            {"Rib Cage of The Saint's Corpse","Ribcage of the Saint's Corpse"},
-            {"Heart of The Saint's Corpse","Heart of the Saint's Corpse"},
-            {"Pelvis of The Saint's Corpse","Pelvis of the Saint's Corpse"},
-            {"Left Arm of The Saint's Corpse","Left Arm of the Saint's Corpse"},
-        }
-        local missing={}
-        for _,row in ipairs(requirements) do
-            if _inventory:Count(row[1])<1 and _inventory:Count(row[2])<1 then
-                missing[#missing+1]=row[1]
-            end
-        end
-        return missing
-    end
-
+    local trackerBefore=readPucciObjectiveText()
+    local trackerBeforeLower=trackerBefore:lower():gsub("’","'")
+    local recoveredBoneObjective=trackerBeforeLower:find("dio's bone",1,true)
+        or trackerBeforeLower:find("dios bone",1,true)
+        or trackerBeforeLower:find("help jotaro",1,true)
+        or (trackerBeforeLower:find("jotaro",1,true) and trackerBeforeLower:find("heaven",1,true))
     if _config:Get("StandFarmMIHHeavenStarted")~=true then
-        local ok,info=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci Heaven's Plan start")
-        if not ok then
-            failure="Pucci Heaven's Plan dialogue not confirmed: "..tostring(info)
-        else
+        if recoveredBoneObjective then
             _config:Set("StandFarmMIHHeavenStarted",true)
-            _config:Set("StandFarmMIHGateAccepted",false)
-            _config:Set("StandFarmMIHDiscStarted",false)
-            _config:Set("StandFarmMIHBoneStarted",false)
-            moduleLog("INFO","[CombatFarm][StandFarm][MIH] C-Moon branch opened; boss drops after this point are tracked")
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH][SessionResume] Existing Jotaro/DIO's Bone objective detected; skipping the already-completed Pucci start dialogue")
+        else
+            local ok,info=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci Heaven's Plan start")
+            if not ok then
+                failure="Pucci Heaven's Plan dialogue not confirmed: "..tostring(info)
+            else
+                _config:Set("StandFarmMIHHeavenStarted",true)
+                _config:Set("StandFarmMIHGateAccepted",false)
+                _config:Set("StandFarmMIHDiscStarted",false)
+                _config:Set("StandFarmMIHBoneStarted",false)
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] Pucci start dialogue completed; continuing to Jotaro's Path to Heaven")
+            end
         end
     end
 
@@ -3119,11 +2848,12 @@ function CombatFarm:RunMIHFinal()
     local needDisc=_inventory:Count("Jotaro's Disc")<=baselineDisc
     local objective,objectiveText=detectMIHObjective()
     if not failure and not objective and (needBone or needDisc) then
-        local objectiveLower=tostring(objectiveText):lower()
-        if objectiveLower:find("jotaro",1,true) or objectiveLower:find("befriend",1,true) then
-            local befriended,befriendInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)","Begin Jotaro Heaven's Plan handoff")
+        local objectiveLower=tostring(objectiveText):lower():gsub("’","'")
+        if objectiveLower:find("jotaro",1,true) or objectiveLower:find("befriend",1,true)
+            or objectiveLower:find("path to heaven",1,true) or objectiveLower:find("dio",1,true) then
+            local befriended,befriendInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)","Begin Jotaro Path to Heaven handoff")
             if not befriended then
-                failure="The HUD asks for Jotaro, but his Heaven's Plan handoff did not complete: "..tostring(befriendInfo)
+                failure="Jotaro Path to Heaven dialogue did not complete: "..tostring(befriendInfo)
             else
                 objective,objectiveText=detectMIHObjective()
             end
