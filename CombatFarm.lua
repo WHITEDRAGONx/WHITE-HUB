@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R13-REQUiem-MIH-PROGRESSION
+-- COMBAT-STANDFARM-20261201-R14-REQUiem-MIH-QUEST-SAFETY
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R13-REQUiem-MIH-PROGRESSION
+-- COMBAT-STANDFARM-20261201-R14-REQUiem-MIH-QUEST-SAFETY
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R13-REQUiem-MIH-PROGRESSION; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R14-REQUiem-MIH-QUEST-SAFETY; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -1681,7 +1681,7 @@ end
 -- objective is complete. DialogueAnalyzer mapped Dio/Jotaro's final page as
 -- Option1 = "Very well." using the same ClientFunctions:2063 callback used by
 -- Merchant and quest acceptance. Hide and clear it before re-taking the quest.
-runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, expectedMode)
+runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, expectedMode, intentTerms)
     if not prompt then return false, "missing ProximityPrompt" end
 
     waitTimeout = math.max(0.75, tonumber(waitTimeout) or 3.50)
@@ -1784,6 +1784,34 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, 
         local lastContinueAt = 0
         local optionAdvances = 0
         local continueAdvances = 0
+        local intentConfirmed = intentTerms == nil
+        local intentDeadline = tick() + 2.0
+
+        local function dialogueMatchesIntent(currentGui)
+            if intentTerms == nil then return true end
+            if not currentGui then return false end
+            local terms = type(intentTerms) == "table" and intentTerms or {intentTerms}
+            local fragments = {}
+            for _, object in ipairs(currentGui:GetDescendants()) do
+                if (object:IsA("TextLabel") or object:IsA("TextButton")) then
+                    local visible = false
+                    pcall(function() visible = object.Visible end)
+                    if visible then
+                        local value = ""
+                        pcall(function() value = tostring(object.Text or "") end)
+                        if value ~= "" then fragments[#fragments + 1] = value:lower() end
+                    end
+                end
+            end
+            local combined = table.concat(fragments, " | ")
+            for _, term in ipairs(terms) do
+                local expected = tostring(term or ""):lower()
+                if expected ~= "" and combined:find(expected, 1, true) then
+                    return true
+                end
+            end
+            return false
+        end
 
         while tick() < deadline and isTokenActive(token, expectedMode or "Quest") do
             if type(isComplete) == "function" then
@@ -1793,6 +1821,17 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, 
                 end
             elseif dialogueGone(originalGui) then
                 return true, ("closed option=%d continue=%d"):format(optionAdvances, continueAdvances)
+            end
+
+            if not intentConfirmed then
+                if dialogueMatchesIntent(originalGui) then
+                    intentConfirmed = true
+                elseif tick() >= intentDeadline then
+                    return false, "dialogue did not contain the required intent text: " .. tostring(intentTerms)
+                else
+                    task.wait(0.025)
+                    continue
+                end
             end
 
             local current = playerGui:FindFirstChild("DialogueGui")
@@ -2460,38 +2499,47 @@ local function readPucciObjectiveText()
 end
 
 local function pucciTargetForState(progress,maxProgress)
-    local text=readPucciObjectiveText()
-    if text:find("alpha thug",1,true) then return "Alpha Thug" end
-    if text:find("corrupt police",1,true) then return "Corrupt Police" end
-    if text:find("zombie henchman",1,true) then return "Zombie Henchman" end
-    if text:find("vampire",1,true) then return "Vampire" end
-    if text:find("thug",1,true) then return "Thug" end
-    local fixed={
-        [30]="Thug", [25]="Alpha Thug", [20]="Corrupt Police",
-        [15]="Zombie Henchman", [10]="Vampire",
+    local fixed = {
+        [30] = "Thug",
+        [25] = "Alpha Thug",
+        [20] = "Corrupt Police",
+        [15] = "Zombie Henchman",
+        [10] = "Vampire",
     }
     if fixed[maxProgress] then return fixed[maxProgress] end
-    if maxProgress==100 then
-        if progress<30 then return "Thug" end
-        if progress<55 then return "Alpha Thug" end
-        if progress<75 then return "Corrupt Police" end
-        if progress<90 then return "Zombie Henchman" end
-        if progress<100 then return "Vampire" end
+
+    if maxProgress == 100 then
+        if progress < 30 then return "Thug" end
+        if progress < 55 then return "Alpha Thug" end
+        if progress < 75 then return "Corrupt Police" end
+        if progress < 90 then return "Zombie Henchman" end
+        if progress < 100 then return "Vampire" end
     end
+
+    -- HUD text is only a fallback for an unfamiliar server-side counter shape.
+    local text = readPucciObjectiveText()
+    local matches = {}
+    for _, pair in ipairs({
+        {"alpha thug", "Alpha Thug"},
+        {"corrupt police", "Corrupt Police"},
+        {"zombie henchman", "Zombie Henchman"},
+        {"vampire", "Vampire"},
+        {"thug", "Thug"},
+    }) do
+        if text:find(pair[1], 1, true) then
+            matches[#matches + 1] = pair[2]
+        end
+    end
+    if #matches == 1 then return matches[1] end
     return nil
 end
+
 
 function CombatFarm:RunPucciGreenBabyQuest()
     if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
         return false,"Auto MIH is disabled"
     end
     if _inventory:Count("Green Baby")>0 then return true,"Green Baby already in inventory" end
-    local stats=Player:FindFirstChild("PlayerStats")
-    local level=stats and stats:FindFirstChild("Level")
-    local levelValue=level and tonumber(level.Value) or 0
-    if levelValue<40 then return false,"Pucci's first quest requires Level 40; current Level="..tostring(levelValue) end
-    if _inventory:Count("Dio's Diary")<1 then return false,"Missing DIO's Diary; Pucci will not start the Green Baby quest" end
-
     local token,reason=startStandFarmCombat("Pucci Green Baby chain — shared Quest/NPC combat")
     if not token then return false,reason end
     local success=false
@@ -2672,7 +2720,7 @@ function CombatFarm:ExchangeRequiemArrow()
     local stats=Player:FindFirstChild("PlayerStats")
     local prestige=stats and stats:FindFirstChild("Prestige")
     local prestigeValue=prestige and tonumber(prestige.Value) or 0
-    if prestigeValue<1 then return false,"Requiem Arrow requires Prestige I" end
+    if prestigeValue<1 then return false,"Requiem Arrow requires Prestige I or higher" end
     if _inventory:Count("Requiem Arrow")>0 then return true,"Requiem Arrow already available" end
     if _inventory:Count("Mysterious Arrow")<1 then return false,"Need one Mysterious Arrow for Isabelle's exchange" end
     if _inventory:GetMoney()<7500 then return false,"Need $7,500 for Isabelle's Requiem Arrow exchange" end
@@ -2687,7 +2735,7 @@ function CombatFarm:ExchangeRequiemArrow()
     if prompt then
         ok,info=runPromptDialogueFast(prompt,token,function()
             return _inventory:Count("Requiem Arrow")>beforeReq
-        end,6.0,"Isabelle Requiem Arrow exchange","StandFarm")
+        end,6.0,"Isabelle Requiem Arrow exchange","StandFarm","requiem")
     end
     local deadline=tick()+5
     while isTokenActive(token,"StandFarm") and tick()<deadline
@@ -2711,7 +2759,6 @@ function CombatFarm:SummonStandForStandFarm()
     if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
         return false,"Auto MIH is disabled"
     end
-    local currentStand=stats and nil
     local playerStats=Player:FindFirstChild("PlayerStats")
     local standValue=playerStats and playerStats:FindFirstChild("Stand")
     if not standValue or tostring(standValue.Value)~="C-Moon" then
@@ -2752,6 +2799,7 @@ function CombatFarm:RunMIHFinal()
     if not standValue or tostring(standValue.Value)~="C-Moon" then
         return false,"Equip C-Moon to start Heaven's Plan"
     end
+
     local modules=_G.WhiteHubModules
     local community=modules and modules.CommunityFeatures
     if not community or type(community.TeleportToPreset)~="function" then
@@ -2762,8 +2810,10 @@ function CombatFarm:RunMIHFinal()
     if not token then return false,reason end
     local success=false
     local failure=nil
-    local pucciPrompt=standFarmPrompt("Pucci [Lvl. 40+]")
+    local pucciPrompt=standFarmPrompt("Enrico Pucci (Heaven's Plan)")
+        or standFarmPrompt("Pucci [Lvl. 40+]")
     local jotaroPrompt=standFarmPrompt("Jotaro (Tallest Peak)")
+
     local baselineBone=tonumber(_config:Get("StandFarmMIHBaseBoneCount"))
     local baselineDisc=tonumber(_config:Get("StandFarmMIHBaseDiscCount"))
     if baselineBone==nil then
@@ -2799,131 +2849,183 @@ function CombatFarm:RunMIHFinal()
     end
 
     if _config:Get("StandFarmMIHHeavenStarted")~=true then
-        if not pucciPrompt then failure="Pucci prompt is not streamed; cannot start Heaven's Plan" end
-        if not failure then
-            local ok,info=talk(pucciPrompt,"Pucci","Pucci Heaven's Plan start")
-            if not ok then failure="Pucci Heaven's Plan dialogue not confirmed: "..tostring(info)
+        if not pucciPrompt then
+            failure="Pucci (Heaven's Plan) prompt is not streamed; cannot start the C-Moon branch"
+        else
+            local ok,info=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci Heaven's Plan start")
+            if not ok then
+                failure="Pucci Heaven's Plan dialogue not confirmed: "..tostring(info)
             else
                 _config:Set("StandFarmMIHHeavenStarted",true)
-                moduleLog("INFO","[CombatFarm][StandFarm][MIH] C-Moon branch dialogue started")
+                _config:Set("StandFarmMIHGateAccepted",false)
+                _config:Set("StandFarmMIHDiscStarted",false)
+                _config:Set("StandFarmMIHBoneStarted",false)
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] C-Moon branch opened; boss drops after this point are tracked")
             end
         end
     end
 
-    if not failure and _config:Get("StandFarmMIHGateAccepted")~=true then
-        if not jotaroPrompt then failure="Jotaro (Tallest Peak) prompt is not streamed"
+    local missing=missingCorpseParts()
+    if not failure and #missing>0 then
+        failure="Heaven Dimension is locked. Obtain these four Saint's Corpse parts before entering: "
+            ..table.concat(missing,", ")
+    end
+
+    -- The Jotaro [6] Disc is the first boss requirement; DIO (Heaven Ascended)
+    -- comes second and supplies DIO's Bone. The order matters to Heaven's Plan.
+    if not failure and _inventory:Count("Jotaro's Disc")<=baselineDisc then
+        if not jotaroPrompt then
+            failure="Jotaro (Tallest Peak) gate prompt is not streamed"
         else
-            local ok,info=talk(jotaroPrompt,"Jotaro (Tallest Peak)","Jotaro Heaven Dimension gate")
-            if not ok then failure="Jotaro gate dialogue not confirmed: "..tostring(info)
-            else
-                _config:Set("StandFarmMIHGateAccepted",true)
-                moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro's four-part gate accepted")
+            _config:Set("StandFarmMIHDiscStarted",true)
+            local attempts=0
+            while isTokenActive(token,"StandFarm")
+                and _inventory:Count("Jotaro's Disc")<=baselineDisc do
+                attempts=attempts+1
+                if attempts>100 then
+                    failure="Stopped after 100 Jotaro Kujo [6] attempts without a new Jotaro's Disc"
+                    break
+                end
+
+                local entered,entryInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)",
+                    "Enter Heaven Dimension for Jotaro Kujo [6]")
+                if not entered then
+                    failure="Could not enter Heaven Dimension for Jotaro [6]: "..tostring(entryInfo)
+                    break
+                end
+
+                local beforeDisc=_inventory:Count("Jotaro's Disc")
+                local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
+                    "Jotaro Kujo [6]","Jotaro Kujo (6)","Jotaro [6]","Jotaro Part 6"
+                },"Jotaro Kujo [6]",90)
+                if not defeated then
+                    failure=defeatInfo
+                    break
+                end
+
+                local dropDeadline=tick()+6
+                while isTokenActive(token,"StandFarm") and tick()<dropDeadline
+                    and _inventory:Count("Jotaro's Disc")<=beforeDisc do
+                    task.wait(0.1)
+                end
+                if _inventory:Count("Jotaro's Disc")<=beforeDisc then
+                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro [6] defeated; Disc not received, reopening the gate for another attempt")
+                end
             end
         end
     end
 
     if not failure and _inventory:Count("Dio's Bone")<=baselineBone then
-        local missing=missingCorpseParts()
-        if #missing>0 then
-            failure="Heaven Dimension is locked. Missing Saint's Corpse parts: "..table.concat(missing,", ")
+        if not jotaroPrompt then
+            failure="Jotaro (Tallest Peak) gate prompt is not streamed for the DIO stage"
         else
+            _config:Set("StandFarmMIHBoneStarted",true)
             local attempts=0
-            while isTokenActive(token,"StandFarm") and _inventory:Count("Dio's Bone")<=baselineBone do
+            while isTokenActive(token,"StandFarm")
+                and _inventory:Count("Dio's Bone")<=baselineBone do
                 attempts=attempts+1
-                if attempts>100 then failure="Stopped after 100 Heaven Ascension DIO attempts without a new DIO's Bone"; break end
-                if not jotaroPrompt then failure="Jotaro gate prompt is not streamed for Heaven Dimension entry"; break end
-                local entered,entryInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)","Enter Heaven Dimension")
-                if not entered then failure="Could not confirm Heaven Dimension entry: "..tostring(entryInfo); break end
+                if attempts>100 then
+                    failure="Stopped after 100 Heaven Ascension DIO attempts without a new DIO's Bone"
+                    break
+                end
+
+                local entered,entryInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)",
+                    "Re-enter Heaven Dimension for Heaven Ascension DIO")
+                if not entered then
+                    failure="Could not enter Heaven Dimension for Heaven Ascension DIO: "..tostring(entryInfo)
+                    break
+                end
+
                 local beforeBone=_inventory:Count("Dio's Bone")
                 local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
                     "Heaven Ascension DIO","Heaven Ascended DIO","DIO (Heaven Ascended)","DIO Heaven Ascension"
                 },"Heaven Ascension DIO",90)
-                if not defeated then failure=defeatInfo; break end
-                local dropDeadline=tick()+4
+                if not defeated then
+                    failure=defeatInfo
+                    break
+                end
+
+                local dropDeadline=tick()+6
                 while isTokenActive(token,"StandFarm") and tick()<dropDeadline
                     and _inventory:Count("Dio's Bone")<=beforeBone do
                     task.wait(0.1)
                 end
                 if _inventory:Count("Dio's Bone")<=beforeBone then
-                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Heaven Ascension DIO defeated; DIO's Bone did not drop, re-entering")
+                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Heaven Ascension DIO defeated; Bone not received, reopening the gate for another attempt")
                 end
             end
         end
     end
 
     if not failure and isTokenActive(token,"StandFarm") then
-        local pucciTurned,turnInfo=talk(pucciPrompt,"Pucci","Pucci DIO's Bone turn-in")
-        if not pucciTurned then failure="Pucci did not accept the DIO's Bone progression: "..tostring(turnInfo) end
-    end
-
-    if not failure and _inventory:Count("Jotaro's Disc")<=baselineDisc then
-        local attempts=0
-        while isTokenActive(token,"StandFarm") and _inventory:Count("Jotaro's Disc")<=baselineDisc do
-            attempts=attempts+1
-            if attempts>100 then failure="Stopped after 100 Jotaro [6] attempts without a new Jotaro's Disc"; break end
-            local beforeDisc=_inventory:Count("Jotaro's Disc")
-            local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
-                "Jotaro Kujo [6]","Jotaro Kujo (6)","Jotaro [6]","Jotaro Part 6"
-            },"Jotaro Kujo [6]",90)
-            if not defeated then failure=defeatInfo; break end
-            local dropDeadline=tick()+4
-            while isTokenActive(token,"StandFarm") and tick()<dropDeadline
-                and _inventory:Count("Jotaro's Disc")<=beforeDisc do
-                task.wait(0.1)
-            end
-            if _inventory:Count("Jotaro's Disc")<=beforeDisc then
-                moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro [6] defeated; no Disc drop yet, retrying")
-            end
-        end
-    end
-
-    if not failure and isTokenActive(token,"StandFarm") then
-        local pucciFinal,finalInfo=talk(pucciPrompt,"Pucci","Pucci Made in Heaven final instruction")
-        if not pucciFinal then failure="Pucci final instruction did not complete: "..tostring(finalInfo) end
-    end
-
-    if not failure and isTokenActive(token,"StandFarm") then
-        local teleported,teleportInfo=community:TeleportToPreset("Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
-        if not teleported then
-            failure="Tallest Peak teleport failed: "..tostring(teleportInfo)
+        local pucciFinal,finalInfo=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci final Made in Heaven dialogue")
+        if not pucciFinal then
+            failure="Pucci final dialogue did not complete: "..tostring(finalInfo)
         else
-            moduleLog("INFO","[CombatFarm][StandFarm][MIH] At Tallest Peak; summoning C-Moon with quest items")
-            local character=_movement:GetCharacter()
-            local summoned=false
-            local summonDeadline=tick()+8
-            while isTokenActive(token,"StandFarm") and tick()<summonDeadline do
-                if character and Player.Character==character then
-                    local okSummon=ensureStandSummoned(character)
-                    if okSummon then summoned=true; break end
-                end
-                task.wait(0.1)
+            local latest=statsFolder and statsFolder:FindFirstChild("Stand")
+            if latest and tostring(latest.Value)=="Made in Heaven" then
+                success=true
             end
-            if not summoned then failure="C-Moon summon was not confirmed at Tallest Peak"
+        end
+    end
+
+    if not failure and not success and isTokenActive(token,"StandFarm") then
+        local latest=statsFolder and statsFolder:FindFirstChild("Stand")
+        if not latest or tostring(latest.Value)~="C-Moon" then
+            failure="PlayerStats.Stand changed unexpectedly before the Tallest Peak step"
+        else
+            local teleported,teleportInfo=community:TeleportToPreset(
+                "Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
+            if not teleported then
+                failure="Tallest Peak teleport failed: "..tostring(teleportInfo)
             else
-                local verifyDeadline=tick()+25
-                repeat
-                    local current=statsFolder and statsFolder:FindFirstChild("Stand")
-                    if current and tostring(current.Value)=="Made in Heaven" then
-                        success=true
-                        break
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] At Tallest Peak; summoning C-Moon with both quest items")
+                local character=_movement:GetCharacter()
+                local summoned=false
+                local summonDeadline=tick()+8
+                while isTokenActive(token,"StandFarm") and tick()<summonDeadline do
+                    if character and Player.Character==character then
+                        local okSummon=ensureStandSummoned(character)
+                        if okSummon then summoned=true; break end
                     end
                     task.wait(0.1)
-                until tick()>=verifyDeadline or not isTokenActive(token,"StandFarm")
-                if not success then failure="C-Moon was summoned, but the server did not confirm Made in Heaven"
+                end
+                if not summoned then
+                    failure="C-Moon summon was not confirmed at Tallest Peak"
                 else
-                    _config:Set("StandFarmMIHHeavenStarted",false)
-                    _config:Set("StandFarmMIHGateAccepted",false)
-                    _config:Set("StandFarmMIHBaseBoneCount",nil)
-                    _config:Set("StandFarmMIHBaseDiscCount",nil)
-                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven confirmed")
+                    local verifyDeadline=tick()+25
+                    repeat
+                        local current=statsFolder and statsFolder:FindFirstChild("Stand")
+                        if current and tostring(current.Value)=="Made in Heaven" then
+                            success=true
+                            break
+                        end
+                        task.wait(0.1)
+                    until tick()>=verifyDeadline or not isTokenActive(token,"StandFarm")
+                    if not success then
+                        failure="C-Moon was summoned, but the server did not confirm Made in Heaven"
+                    end
                 end
             end
         end
     end
 
-    if token==runId then finishStandFarmCombat(token,success and "Made in Heaven obtained" or tostring(failure or "Stopped")) end
+    if success then
+        _config:Set("StandFarmMIHHeavenStarted",false)
+        _config:Set("StandFarmMIHGateAccepted",false)
+        _config:Set("StandFarmMIHDiscStarted",false)
+        _config:Set("StandFarmMIHBoneStarted",false)
+        _config:Set("StandFarmMIHBaseBoneCount",nil)
+        _config:Set("StandFarmMIHBaseDiscCount",nil)
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven confirmed")
+    end
+
+    if token==runId then
+        finishStandFarmCombat(token,success and "Made in Heaven obtained" or tostring(failure or "Stopped"))
+    end
     return success,failure or (success and "Made in Heaven obtained" or "Stopped")
 end
+
 
 
 function CombatFarm:Stop()
