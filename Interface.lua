@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R15-AUTO-REQUiem-NO-SELECTION
+-- SILVER-V5-PUBLIC-20261201-UX-R16-AUTO-MIH-LIVE-TOGGLE
 local Bundle = {}
 
 do
@@ -864,7 +864,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R14-SKIN-AWARE-EVOLUTIONS"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R16-AUTO-MIH-LIVE-TOGGLE"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2127,13 +2127,16 @@ function UI:Create()
     mihInfo.TextYAlignment = Enum.TextYAlignment.Top
     MakeToggle(FarmPage, "Auto MIH",
         _config and _config:Get("StandFarmAutoMIH") == true, function(enabled)
-            stopStandFarmForSettingsChange()
+            -- Validate before changing any running feature. A rejected Auto MIH
+            -- toggle must not stop an otherwise healthy Stand Farm worker.
             if enabled and not hasSelectedEvolutionTarget("Made in Heaven") then
                 if _config then _config:Set("StandFarmAutoMIH", false) end
                 UI:SetToggleValue("Auto MIH", false)
-                UI:ShowPopup("Select Made in Heaven as a Stand target or select a skin whose catalog category maps to Made in Heaven.", 6)
+                UI:ShowPopup("Select Made in Heaven as a Stand target or select a skin whose catalog category maps to Made in Heaven. Stand Farm was left running.", 6)
                 return
             end
+            -- The Stand Farm loop reads this progression flag live between rolls;
+            -- no worker restart is needed when Auto MIH is switched on/off.
             if _config then _config:Set("StandFarmAutoMIH", enabled) end
         end)
     local requiemExceptionInfo = UI:AddLabel(FarmPage,
