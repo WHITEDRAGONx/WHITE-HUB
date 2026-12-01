@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R26-MIH-AUTO-SNAPSHOT-RESTOCK
+-- STAND-FARM-20261201-R27-ARROWSMITH-FALLBACK-CONTINUE
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -9,6 +9,7 @@ local StandFarm = {}
 
 local config, inventory, logger, movement, itemFarm, webhook, combatFarm, catalog, remoteAudit
 local notifiedToken
+local requiemPurchaseUnavailable = false
 local running, runToken = false, 0
 local status = "Idle"
 local rolls, stoppedOn = 0, nil
@@ -732,15 +733,38 @@ end
 
 local function selectedRequiemTargetForBase(stand)
     if not config or config:Get("StandFarmAutoRequiem") ~= true then return nil end
-    -- Auto-detect the currently equipped compatible base Stand. Requiem is not
-    -- a roll target: enabling the toggle is sufficient; no target/skin selection
-    -- is required before the owned Requiem Arrow can be used.
+    -- A failed/unavailable Arrowsmith purchase should not freeze Stand Farm.
+    -- Skip Auto Requiem for this run, but resume automatically if the Arrow is
+    -- acquired manually while the worker is still active.
+    if requiemPurchaseUnavailable then
+        if inventory and inventory:Count("Requiem Arrow")>0 then
+            requiemPurchaseUnavailable=false
+            log("INFO","[AutoRequiem] Requiem Arrow appeared in inventory; automatic evolution re-enabled")
+        else
+            return nil
+        end
+    end
     local evolved = REQUIEM_EVOLUTIONS[stand]
     if evolved then return evolved end
     if stand == "Crazy Diamond" and selectedTarget("Crazy Diamond Requiem") then
         return "Crazy Diamond Requiem"
     end
     return nil
+end
+
+local function pauseUnavailableRequiemPurchase(reason)
+    if requiemPurchaseUnavailable then return end
+    requiemPurchaseUnavailable=true
+    local message="Auto Requiem could not obtain a Requiem Arrow: "..tostring(reason)
+        ..". Talk to Prestige Master Rin inside Steel Ball Run and complete the purchase unlock. Stand Farm will keep running normally with Rokakaka and the selected roll consumables."
+    log("WARN","[AutoRequiem] "..message)
+    local modules=_G.WhiteHubModules
+    local ui=modules and modules.UI
+    if ui and type(ui.ShowPopup)=="function" then
+        pcall(function()
+            ui:ShowPopup("Auto Requiem unavailable. Talk to Prestige Master Rin in Steel Ball Run to unlock the Requiem Arrow. Stand Farm will continue normally.",8)
+        end)
+    end
 end
 
 local function selectedMIHTarget()
@@ -2039,30 +2063,27 @@ local function loop(token, mode)
         end
 
         if requiemTarget then
-            if not combatFarm or type(combatFarm.ExchangeRequiemArrow)~="function" then
-                stoppedOn = "CombatFarm progression service unavailable; Requiem Arrow not used"
-                log("WARN", stoppedOn)
-                break
-            end
-
             if inventory:Count("Requiem Arrow") < 1 then
-                if inventory:Count("Mysterious Arrow") < 1 then
-                    local stocked, stockReason, changed = ensureItem(token, "Mysterious Arrow")
-                    if not active(token) then break end
-                    if not stocked then
-                        stoppedOn = "Requiem exchange needs a Mysterious Arrow: " .. tostring(stockReason)
-                        log("WARN", stoppedOn)
-                        break
-                    end
-                    if changed then continue end
+                if not combatFarm or type(combatFarm.ExchangeRequiemArrow)~="function" then
+                    pauseUnavailableRequiemPurchase("Arrowsmith purchase controller is unavailable")
+                    continue
                 end
 
-                local obtained, exchangeReason = combatFarm:ExchangeRequiemArrow()
+                -- Do not restock a purchase-only Mysterious Arrow here. If the
+                -- Arrow cannot be bought yet, return to the normal roll path:
+                -- that path will collect its selected consumable and Rokakaka.
+                local callOk,obtained,exchangeReason=pcall(function()
+                    return combatFarm:ExchangeRequiemArrow()
+                end)
+                if not callOk then
+                    exchangeReason=obtained
+                    obtained=false
+                end
                 if not active(token) then break end
                 if not obtained or inventory:Count("Requiem Arrow") < 1 then
-                    stoppedOn = "Could not obtain another Requiem Arrow: " .. tostring(exchangeReason)
-                    log("WARN", stoppedOn)
-                    break
+                    pauseUnavailableRequiemPurchase(exchangeReason or "Arrowsmith did not grant a Requiem Arrow")
+                    task.wait(0.15)
+                    continue
                 end
             end
 
@@ -2333,6 +2354,7 @@ function StandFarm:Init(modules)
     hopFailureRestartPending=false
     preparedCharacter, respawnFrom, worthinessCharacter = nil, nil, nil
     running, rolls, stoppedOn = false, 0, nil
+    requiemPurchaseUnavailable = false
     activeMode = "stand"
     activeConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
     activeConsumable = "Mysterious Arrow"
@@ -2459,6 +2481,7 @@ function StandFarm:Start(resumeRecord)
     local token = runToken
     hopFailureRestartPending = false
     running, stoppedOn = true, nil
+    requiemPurchaseUnavailable = false
     activeMode = "stand"
     activeTargets, activeSkins = copyNames(targets), copyNames(skins)
     activeConsumables = copyNames(consumables)
