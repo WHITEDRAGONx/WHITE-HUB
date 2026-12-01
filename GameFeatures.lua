@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R12-SKIN-STAND-CATALOG-MAP
+-- GAMEFEATURES-20261201-R13-SKIN-STAND-CATALOG-SYNTAX-FIX
 -- CATALOG-FALLBACK-20261201-V183-R1: 21 skins from YBA v1.81-v1.83 added; online Trello names refresh remains enabled.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 local Bundle = {}
@@ -14,84 +14,199 @@ local modules,epoch,busy,names,state=nil,0,false,{},'fallback'
 local skinStandByName={}
 local TTL=21600
 local BASE='https://api.trello.com/1/boards/ROfFdASc/'
+
 local function checked(values)
- if type(values)~='table' or #values>1000 then return nil end
- local out,seen,count={},{},0
- for k,v in pairs(values) do
-  count=count+1
-  if type(k)~='number' or k%1~=0 or k<1 or k>#values or type(v)~='string' or v=='' or v=='None' or #v>100 or v:find('%c') then return nil end
- end
- if count~=#values then return nil end
- for _,name in ipairs(values) do if not seen[name] then seen[name]=true; out[#out+1]=name end end
- table.sort(out); return out
+    if type(values)~='table' or #values>1000 then return nil end
+    local out,seen,count={},{},0
+    for key,value in pairs(values) do
+        count=count+1
+        if type(key)~='number' or key%1~=0 or key<1 or key>#values
+            or type(value)~='string' or value=='' or value=='None'
+            or #value>100 or value:find('%c') then
+            return nil
+        end
+    end
+    if count~=#values then return nil end
+    for _,name in ipairs(values) do
+        if not seen[name] then
+            seen[name]=true
+            out[#out+1]=name
+        end
+    end
+    table.sort(out)
+    return out
 end
+
 local function checkedStandMap(values)
- if type(values)~='table' then return nil end
- local out,count={},0
- for skin,stand in pairs(values) do
-  count=count+1
-  if count>1000 or type(skin)~='string' or skin=='' or #skin>100 or skin:find('%c')
-   or type(stand)~='string' or stand=='' or #stand>100 or stand:find('%c') then return nil end
-  out[skin]=stand
- end
- return out
+    if type(values)~='table' then return nil end
+    local out,count={},0
+    for skin,stand in pairs(values) do
+        count=count+1
+        if count>1000 or type(skin)~='string' or skin=='' or #skin>100
+            or skin:find('%c') or type(stand)~='string' or stand==''
+            or #stand>100 or stand:find('%c') then
+            return nil
+        end
+        out[skin]=stand
+    end
+    return out
 end
+
 local function log(message)
- if modules and modules.RuntimeLog then pcall(modules.RuntimeLog.Write,modules.RuntimeLog,'INFO','GameCatalog',message) end
+    if modules and modules.RuntimeLog then
+        pcall(modules.RuntimeLog.Write,modules.RuntimeLog,'INFO','GameCatalog',message)
+    end
 end
-function Refresh:GetNames() local out={} for i,v in ipairs(names) do out[i]=v end; return out end
+
+function Refresh:GetNames()
+    local out={}
+    for index,value in ipairs(names) do out[index]=value end
+    return out
+end
+
 function Refresh:GetStandForSkin(skin)
- if type(skin)~='string' then return nil end
- local direct=skinStandByName[skin]
- if direct then return direct end
- local wanted=skin:lower()
- for name,stand in pairs(skinStandByName) do
-  if name:lower()==wanted then return stand end
- end
- return nil
+    if type(skin)~='string' then return nil end
+    local direct=skinStandByName[skin]
+    if direct then return direct end
+    local wanted=skin:lower()
+    for name,stand in pairs(skinStandByName) do
+        if name:lower()==wanted then return stand end
+    end
+    return nil
 end
-function Refresh:GetState() return state end
-function Refresh:Destroy() epoch=epoch+1; modules=nil; skinStandByName={}; state='stopped' end
+
+function Refresh:GetState()
+    return state
+end
+
+function Refresh:Destroy()
+    epoch=epoch+1
+    modules=nil
+    busy=false
+    skinStandByName={}
+    state='stopped'
+end
+
 function Refresh:Refresh()
- if busy or not modules then return false end
- busy=true; state='refreshing'; local token=epoch; local deadline=os.clock()+10
- local owner=modules
- local function alive() return token==epoch and modules==owner and os.clock()<deadline end
- local function read(path)
-  if not alive() then error('cancelled') end
-  local body=game:HttpGet(BASE..path)
-  if not alive() or type(body)~='string' or #body>250000 then error('unavailable') end
-  return game:GetService('HttpService'):JSONDecode(body)
- end
- task.delay(10,function() if token==epoch and busy then state='timeout'; log('Skin catalog refresh timed out; local/fixed names retained') end end)
- task.spawn(function()
-  local ok,result,standMap=pcall(function()
-   local lists=read('lists?fields=name'); local standByListId={}
-   if type(lists)~='table' or #lists>128 then error('invalid lists') end
-   for _,list in ipairs(lists) do
-    if type(list)=='table' and type(list.name)=='string'
-     and list.name:sub(1,12)=='Stand Skins:' and type(list.id)=='string' then
-     local standName=list.name:sub(13):gsub('^%s+',''):gsub('%s+
- return true
+    if busy or not modules then return false end
+    busy=true
+    state='refreshing'
+    local token=epoch
+    local deadline=os.clock()+10
+    local owner=modules
+
+    local function alive()
+        return token==epoch and modules==owner and os.clock()<deadline
+    end
+
+    local function read(path)
+        if not alive() then error('cancelled') end
+        local body=game:HttpGet(BASE..path)
+        if not alive() or type(body)~='string' or #body>250000 then
+            error('unavailable')
+        end
+        return game:GetService('HttpService'):JSONDecode(body)
+    end
+
+    task.delay(10,function()
+        if token==epoch and busy then
+            state='timeout'
+            log('Skin catalog refresh timed out; local/fixed names retained')
+        end
+    end)
+
+    task.spawn(function()
+        local ok,result,standMap=pcall(function()
+            local lists=read('lists?fields=name')
+            local standByListId={}
+            if type(lists)~='table' or #lists>128 then error('invalid lists') end
+
+            local prefix='Stand Skins:'
+            for _,list in ipairs(lists) do
+                if type(list)=='table' and type(list.name)=='string'
+                    and list.name:sub(1,#prefix)==prefix and type(list.id)=='string' then
+                    local standName=string.match(list.name:sub(#prefix+1),'^%s*(.-)%s*$') or ''
+                    if standName~='' and #standName<=100 then
+                        standByListId[list.id]=standName
+                    end
+                end
+            end
+            if next(standByListId)==nil then error('no skin lists') end
+
+            local cards=read('cards?fields=name,idList&limit=1000')
+            local titles,map={},{}
+            if type(cards)~='table' or #cards>1000 then error('invalid cards') end
+            for _,card in ipairs(cards) do
+                local standName=type(card)=='table' and standByListId[card.idList]
+                if standName and type(card.name)=='string' and card.name~='' then
+                    titles[#titles+1]=card.name
+                    map[card.name]=standName
+                end
+            end
+
+            local clean=checked(titles)
+            local cleanMap=checkedStandMap(map)
+            if not clean or #clean==0 or not cleanMap or next(cleanMap)==nil then
+                error('invalid skin/Stand mapping')
+            end
+            return clean,cleanMap
+        end)
+
+        busy=false
+        if token~=epoch or modules~=owner then return end
+        if ok and alive() then
+            names=result
+            skinStandByName=standMap
+            state='trello'
+            if owner.Config then
+                pcall(owner.Config.Set,owner.Config,'SkinCatalogCache',{
+                    schema=2,
+                    board='ROfFdASc',
+                    time=os.time(),
+                    names=names,
+                    standMap=skinStandByName
+                })
+            end
+            log('Skin catalog updated automatically: '..tostring(#names)..' Trello names with explicit Stand ownership')
+        else
+            state='offline'
+            log('Skin catalog online refresh unavailable; local/fixed names retained; skin-to-Stand mapping unavailable')
+        end
+    end)
+    return true
 end
+
 function Refresh:Init(all)
- epoch=epoch+1; modules=all; names={}; skinStandByName={}; state='fallback'
- local cache=all.Config and all.Config:Get('SkinCatalogCache')
- local clean=type(cache)=='table' and (cache.schema==1 or cache.schema==2)
-  and cache.board=='ROfFdASc' and checked(cache.names)
- local cachedMap=type(cache)=='table' and cache.schema==2 and checkedStandMap(cache.standMap)
- local fresh=type(cache)=='table' and cache.schema==2 and clean and cachedMap
-  and type(cache.time)=='number' and cache.time<=os.time()+60 and os.time()-cache.time<TTL
- if clean then names=clean; state='cache' end
- if cachedMap then skinStandByName=cachedMap end
- if not fresh then self:Refresh() end
- local token=epoch
- local function scheduled()
-  if token~=epoch or not modules then return end
-  self:Refresh(); task.delay(TTL,scheduled)
- end
- task.delay(TTL,scheduled)
+    epoch=epoch+1
+    modules=all
+    names={}
+    skinStandByName={}
+    state='fallback'
+
+    local cache=all.Config and all.Config:Get('SkinCatalogCache')
+    local clean=type(cache)=='table' and (cache.schema==1 or cache.schema==2)
+        and cache.board=='ROfFdASc' and checked(cache.names)
+    local cachedMap=type(cache)=='table' and cache.schema==2 and checkedStandMap(cache.standMap)
+    local fresh=type(cache)=='table' and cache.schema==2 and clean and cachedMap
+        and type(cache.time)=='number' and cache.time<=os.time()+60
+        and os.time()-cache.time<TTL
+
+    if clean then
+        names=clean
+        state='cache'
+    end
+    if cachedMap then skinStandByName=cachedMap end
+    if not fresh then self:Refresh() end
+
+    local token=epoch
+    local function scheduled()
+        if token~=epoch or not modules then return end
+        self:Refresh()
+        task.delay(TTL,scheduled)
+    end
+    task.delay(TTL,scheduled)
 end
+
 return Refresh
 
 end)()
