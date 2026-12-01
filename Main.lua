@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R38-LUCKY-ARROW-TRANSFER-VALIDATION")
+LOG("BOOT", "Main loader build MAIN-20261201-R39-PITY-LIMIT-10000")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1180,7 +1180,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "381016ad03af5702d1392a99413d5a1ae7e3dca2",
+        revision = "2e14339f95c2ebab3fc6fa208cded6f3c0766fbb",
         expectedMarker = "CORE-SERVICES-20261201-R1-STANDFARM-CONFIG-CLEANUP",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },

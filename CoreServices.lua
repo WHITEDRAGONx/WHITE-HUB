@@ -140,6 +140,13 @@ local function ApplyDefaults(data)
     if type(data.AutoSkills) ~= "table" then data.AutoSkills = {} end
     if type(data.SellItems) ~= "table" then data.SellItems = {} end
     if type(data.StandFarmUseLuckyArrow) ~= "boolean" then data.StandFarmUseLuckyArrow = false end
+    local standPityLimit=tonumber(data.StandFarmPityLimit)
+    if not standPityLimit or standPityLimit~=standPityLimit or standPityLimit%1~=0
+        or standPityLimit<0 or standPityLimit>10000 then
+        data.StandFarmPityLimit=Defaults.StandFarmPityLimit
+    else
+        data.StandFarmPityLimit=standPityLimit
+    end
 
     -- Retire the former split Stand/Shiny and manual restock-hop controls.
     data.StandFarmMode = nil
@@ -1829,7 +1836,7 @@ function Transfer:Validate(value)
     if value.source~="Mysterious Arrow" and value.source~="Rib Cage of The Saint's Corpse"
         and value.source~="Lucky Arrow" then return false end
     if not list(value.targets,25) or not list(value.skins,25) or (value.mode=="stand" and #value.targets==0)
-        or not integer(value.pityLimit,0,125) or not name(value.stand,100)
+        or not integer(value.pityLimit,0,10000) or not name(value.stand,100)
         or not integer(value.pity,0,10000) or type(value.metrics)~="table" then return false end
     for k,v in pairs(value.metrics) do
         if not METRICS[k] then return false end

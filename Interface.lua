@@ -2088,7 +2088,7 @@ function UI:Create()
     trackConnection(pityInput.FocusLost:Connect(function()
         local raw = pityInput.Text:match("(%d+)")
         local num = raw and tonumber(raw)
-        if num == nil or num < 0 or num > 125 then
+        if num == nil or num < 0 or num > 10000 then
             num = _config and _config:Get("StandFarmPityLimit") or 20
         elseif _config then
             _config:Set("StandFarmPityLimit", num)
