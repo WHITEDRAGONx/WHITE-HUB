@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R30-MIH-PATH-TO-HEAVEN-RESUME
+-- COMBAT-STANDFARM-20261201-R31-MIH-DIMENSION-DIO-QUEST-LOOP
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -426,7 +426,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R30-MIH-PATH-TO-HEAVEN-RESUME; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R31-MIH-DIMENSION-DIO-QUEST-LOOP; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -3122,7 +3122,61 @@ function CombatFarm:RunMIHFinal()
         end
         -- The remote identity identifies the NPC. Do not reject this dialogue
         -- based on visible English strings that can be blank/localized.
-        return runPromptDialogueFast(prompt,token,nil,8.0,label,"StandFarm",nil,triggerCallback,true)
+        return runPromptDialogueFast(prompt,token,nil,8.0,label,"StandFarm",nil,triggerCallback,false)
+    end
+
+    local function runMIHDialogueRemote(dialogueName,label)
+        local dialogueRoot=ReplicatedStorage:FindFirstChild("Dialogue")
+        local dialogue=dialogueRoot and dialogueRoot:FindFirstChild(dialogueName)
+        if not dialogue then
+            return false,"ReplicatedStorage.Dialogue."..tostring(dialogueName).." is unavailable"
+        end
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH][Dialogue] Triggering Dialogue."..tostring(dialogueName))
+        local ok,info=runPromptDialogueFast(nil,token,nil,8.0,label,"StandFarm",nil,function()
+            local character=Player.Character
+            local remote=character and character:FindFirstChild("RemoteEvent")
+            if not remote or not remote:IsA("RemoteEvent") then return false end
+            auditedFire(remote,"PromptTriggered",dialogue)
+            return true
+        end,false)
+        if ok then
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH][Dialogue] "..tostring(dialogueName).." conversation completed: "..tostring(info))
+        end
+        return ok,info
+    end
+
+    local function enterHeavenDimension()
+        if _config:Get("StandFarmMIHDimensionEntered")==true then
+            return true,"Heaven Dimension entry already confirmed for this progression"
+        end
+        local moved,moveInfo=community:TeleportToPreset("Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
+        if not moved then
+            return false,"Could not reach Jotaro at Tallest Peak: "..tostring(moveInfo)
+        end
+        local entered,entryInfo=runMIHDialogueRemote(
+            "Path to Heaven","Jotaro Tallest Peak — enter Heaven Dimension")
+        if not entered then
+            return false,"Jotaro Tallest Peak Path to Heaven dialogue did not complete: "..tostring(entryInfo)
+        end
+        _config:Set("StandFarmMIHDimensionEntered",true)
+        _config:Set("StandFarmMIHDioQuestAccepted",false)
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro Tallest Peak handoff completed; Heaven Dimension entry checkpoint saved")
+        return true,entryInfo
+    end
+
+    local dioQuestAccepted=false
+    local function acceptDioOHQuest(label)
+        if dioQuestAccepted then return true,"DIO OH quest already accepted in this run" end
+        local accepted,questInfo=runMIHDialogueRemote(
+            "Heaven Ascension DIO Quest",label or "Jotaro inside Heaven Dimension — accept DIO OH quest")
+        if not accepted then
+            _config:Set("StandFarmMIHDioQuestAccepted",false)
+            return false,"Jotaro inside Heaven Dimension did not grant the Heaven Ascension DIO quest: "..tostring(questInfo)
+        end
+        dioQuestAccepted=true
+        _config:Set("StandFarmMIHDioQuestAccepted",true)
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Heaven Ascension DIO quest accepted; DIO OH can now be targeted")
+        return true,questInfo
     end
 
     local trackerBefore=readPucciObjectiveText()
@@ -3180,11 +3234,12 @@ function CombatFarm:RunMIHFinal()
                 return false,"Stopped after 100 Heaven Ascension DIO attempts without a new DIO's Bone"
             end
 
-            local entered,entryInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)",
-                "Enter Heaven Dimension for Heaven Ascension DIO")
-            if not entered then
-                return false,"Could not enter Heaven Dimension for Heaven Ascension DIO: "..tostring(entryInfo)
-            end
+            -- Tallest Peak is only the one-time dimension entrance. Inside the
+            -- dimension, Jotaro's quest remote must be accepted before every
+            -- DIO OH attempt, including after a kill without a Bone drop.
+            local questReady,questInfo=acceptDioOHQuest(
+                ("Accept DIO OH quest before attempt %d"):format(attempts))
+            if not questReady then return false,questInfo end
 
             local beforeBone=_inventory:Count("Dio's Bone")
             local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
@@ -3192,13 +3247,16 @@ function CombatFarm:RunMIHFinal()
             },"Heaven Ascension DIO",90)
             if not defeated then return false,defeatInfo end
 
+            dioQuestAccepted=false
+            _config:Set("StandFarmMIHDioQuestAccepted",false)
+
             local dropDeadline=tick()+6
             while isTokenActive(token,"StandFarm") and tick()<dropDeadline
                 and _inventory:Count("Dio's Bone")<=beforeBone do
                 task.wait(0.1)
             end
             if _inventory:Count("Dio's Bone")<=beforeBone then
-                moduleLog("INFO","[CombatFarm][StandFarm][MIH] Heaven Ascension DIO defeated; Bone not received, reopening the gate")
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] DIO OH defeated without DIO's Bone; reacquiring the in-dimension Jotaro quest before the next attempt")
             end
         end
         return _inventory:Count("Dio's Bone")>baselineBone,"DIO's Bone count was not increased"
@@ -3238,18 +3296,28 @@ function CombatFarm:RunMIHFinal()
 
     local needBone=_inventory:Count("Dio's Bone")<=baselineBone
     local needDisc=_inventory:Count("Jotaro's Disc")<=baselineDisc
-    local objective,objectiveText=detectMIHObjective()
-    if not failure and not objective and (needBone or needDisc) then
-        local objectiveLower=tostring(objectiveText):lower():gsub("’","'")
-        if objectiveLower:find("jotaro",1,true) or objectiveLower:find("befriend",1,true)
-            or objectiveLower:find("path to heaven",1,true) or objectiveLower:find("dio",1,true) then
-            local befriended,befriendInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)","Begin Jotaro Path to Heaven handoff")
-            if not befriended then
-                failure="Jotaro Path to Heaven dialogue did not complete: "..tostring(befriendInfo)
-            else
-                objective,objectiveText=detectMIHObjective()
+
+    -- 1) Jotaro outside at Tallest Peak -> Path to Heaven -> dimension entry.
+    -- 2) Jotaro inside dimension -> Heaven Ascension DIO Quest.
+    -- 3) After every DIO OH kill without a Bone, reacquire only step 2.
+    if not failure and needBone then
+        local dimensionReady,dimensionInfo=enterHeavenDimension()
+        if not dimensionReady then
+            failure="Could not enter Heaven Dimension through Jotaro at Tallest Peak: "..tostring(dimensionInfo)
+        else
+            local questReady,questInfo=acceptDioOHQuest("Initial Heaven Ascension DIO quest")
+            if not questReady then
+                failure=questInfo
+                _config:Set("StandFarmMIHDimensionEntered",false)
             end
         end
+    end
+
+    local objective,objectiveText=detectMIHObjective()
+    if not failure and needBone and not objective then
+        objective="bone"
+        objectiveText="Heaven Ascension DIO Quest accepted from Jotaro inside Heaven Dimension"
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Exact DIO OH quest remote confirms the Bone stage; HUD text is blank or delayed")
     end
     if not failure and (not objective or (not needBone and not needDisc)) then
         if needBone or needDisc then
@@ -3326,6 +3394,8 @@ function CombatFarm:RunMIHFinal()
         _config:Set("StandFarmMIHGateAccepted",false)
         _config:Set("StandFarmMIHDiscStarted",false)
         _config:Set("StandFarmMIHBoneStarted",false)
+        _config:Set("StandFarmMIHDimensionEntered",false)
+        _config:Set("StandFarmMIHDioQuestAccepted",false)
         _config:Set("StandFarmMIHBaseBoneCount",nil)
         _config:Set("StandFarmMIHBaseDiscCount",nil)
         moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven confirmed")
