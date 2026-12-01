@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R16-PUCCI-ALIAS-ROUTING
+-- COMBAT-STANDFARM-20261201-R17-MIH-DIALOGUE-STATE-GUARDS
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R16-PUCCI-ALIAS-ROUTING
+-- COMBAT-STANDFARM-20261201-R17-MIH-DIALOGUE-STATE-GUARDS
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R16-PUCCI-ALIAS-ROUTING; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R17-MIH-DIALOGUE-STATE-GUARDS; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2564,10 +2564,11 @@ function CombatFarm:RunPucciGreenBabyQuest()
         progress,maxProgress=tonumber(progress) or 0,tonumber(maxProgress) or 0
         local activeIncomplete=maxProgress>0 and progress<maxProgress
         local hudText=readPucciObjectiveText()
-        local objectiveKnown=pucciTargetForState(progress,maxProgress)~=nil
-        if activeIncomplete and sessionQuestName~=QUEST_NAME
-            and not objectiveKnown and not hudText:find("sinner",1,true) then
-            failure=("Another quest appears active (%s/%s); finish or turn it in before Auto MIH")
+        local pucciQuestIdentified = hudText:find("pucci",1,true)
+            or hudText:find("green baby",1,true)
+            or hudText:find("sinner",1,true)
+        if activeIncomplete and sessionQuestName~=QUEST_NAME and not pucciQuestIdentified then
+            failure=("Another quest appears active (%s/%s) and no Pucci/Green Baby objective is visible; finish it before Auto MIH")
                 :format(tostring(progress),tostring(maxProgress))
         else
             if not activeIncomplete then
@@ -2870,7 +2871,13 @@ function CombatFarm:RunMIHFinal()
         if not prompt or not prompt.Parent then
             return false,"Live "..tostring(promptName).." quest prompt is not streamed after reaching the NPC"
         end
-        return runPromptDialogueFast(prompt,token,nil,5.0,label,"StandFarm")
+        local intentTerms
+        if tostring(promptName):lower():find("pucci",1,true) then
+            intentTerms={"heaven","made in heaven","jotaro's disc","dio's bone"}
+        elseif tostring(promptName):lower():find("jotaro",1,true) then
+            intentTerms="heaven"
+        end
+        return runPromptDialogueFast(prompt,token,nil,5.0,label,"StandFarm",intentTerms)
     end
 
     local function missingCorpseParts()
