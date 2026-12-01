@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R9-STANDFARM-OWNED-TELEPORTS
+-- GAMEFEATURES-20261201-R10-PUCCI-ISABELLE-LIVE-ALIASES
 -- CATALOG-FALLBACK-20261201-V183-R1: 21 skins from YBA v1.81-v1.83 added; online Trello names refresh remains enabled.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 local Bundle = {}
@@ -1756,9 +1756,10 @@ local function liveNPCNames()
 end
 local NPC_TELEPORT_ALIASES={
     jotarotallestpeak={"Jotaro Kujo (6)","Jotaro (6)","Jotaro"},
-    pucci={"Enrico Pucci"},
+    pucci={"Enrico Pucci","Enrico Pucci (Diver Down)","Enrico Pucci (Heaven's Plan)"},
+    enricopucci={"Enrico Pucci (Diver Down)","Enrico Pucci (Heaven's Plan)"},
     williamzeppeli={"Zeppeli"},
-    isabelle={"Isabelle"},
+    isabelle={"Isabelle","Prestige Master Isabelle"},
 }
 local function findNamedNPC(folder, requestedName)
     if not folder then return nil end
