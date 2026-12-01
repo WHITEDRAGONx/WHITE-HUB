@@ -127,8 +127,11 @@ local fastPickupFailed=0
 local lastPromptAt=0
 local pickupDiagLastLogAt=0
 local pickupDiagFirstLog=true
-local function pickupFastEnabled(restockGuard)
-    return not restockGuard and _config and _config:Get("FastPickupEnabled")==true
+-- One shared pickup policy for normal Item Farm, Event Farm, Auto Prestige
+-- restocks and Stand Farm restocks. Ownership guards and inventory confirmation
+-- remain identical; only the validated fast timing preset is shared.
+local function pickupFastEnabled(_restockGuard)
+    return _config and _config:Get("FastPickupEnabled")==true
 end
 local function notePickupResult(fast,confirmed,name)
     if not fast then return end
@@ -168,7 +171,7 @@ function Farm:Init(Modules)
     _webhook   = Modules.Webhook
     _halloween = Modules.HalloweenExchange
     _ui = Modules.UI
-    moduleLog("INFO", "[Farm] Build PICKUP-TUNE-20261018-R1; original stable timings by default; faster timing opt-in only")
+    moduleLog("INFO", "[Farm] Build PICKUP-TUNE-20261201-R2-SHARED-ALL-COLLECTORS; Fast Pickup setting applies to Item/Event/Prestige/Stand restocks")
 end
 
 -- Config change detection
