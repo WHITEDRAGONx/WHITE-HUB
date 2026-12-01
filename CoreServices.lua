@@ -394,17 +394,21 @@ function RemoteAudit:_remember(instance)
         Class = tostring(className),
         Name = tostring(instance.Name),
     }
-    if instance:IsA("RemoteEvent") and not self._observedRemoteEvents[instance] then
+    -- ClientFX is a high-volume combat/cosmetic stream, not a dialogue/quest signal.
+    -- Do not attach a per-packet observer to it; this avoids formatting every hit/sound.
+    if instance:IsA("RemoteEvent") and instance.Name ~= "ClientFX" and not self._observedRemoteEvents[instance] then
         self._observedRemoteEvents[instance] = true
         local connection = instance.OnClientEvent:Connect(function(...)
             if not self._running or not self._enabled then return end
             local args = table.pack(...)
             local payload = summarizeArgs(args)
+            -- Only retain explicit quest/dialogue terms. NPC names inside combat FX
+            -- payloads are not evidence of story flow and caused false-positive spam.
             local searchable = (path .. " " .. payload):lower()
             local relevant = false
             for _, keyword in ipairs({
-                "dialogue", "quest", "storyline", "npc", "prompt", "objective",
-                "mission", "giorno", "trish", "bucciarati", "fugo", "pesci", "diavolo",
+                "dialogue", "quest", "storyline", "prompttriggered",
+                "enddialogue", "objective", "mission",
             }) do
                 if searchable:find(keyword, 1, true) then
                     relevant = true
