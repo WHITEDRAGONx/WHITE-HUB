@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R41-LOWGFX-FIRST-OPTIN-SPY")
+LOG("BOOT", "Main loader build MAIN-20261201-R42-STAND-MANUAL-STORAGE-CHECKPOINT")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1065,7 +1065,7 @@ local moduleRequirements = {
     ServerHop  = {"Init"},
     Inventory  = {"Init"},
     CombatFarm = {"Init", "DefeatTarget", "StartPlayerTarget"},
-    StandFarm  = {"Init", "Start", "Stop", "GetStatus", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
+    StandFarm  = {"Init", "Start", "Stop", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
     StandTransfer = {"Init", "Issue", "Claim", "Invalidate"},
     GameCatalog = {"Init", "Names", "GetSkins", "GetQuests", "IsInfo", "Destroy"},
     UIComponents = {"Init", "Destroy"},
@@ -1180,7 +1180,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "d8377ac55598fb2a660bfb3172f4c3055ef48a9f",
+        revision = "9087b2d61bc211a1d4e8ae7bfb73bba594b06633",
         expectedMarker = "CORE-SERVICES-20261201-R2-OPT-IN-SPY-LAZY-SCAN",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
@@ -1189,7 +1189,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R7-LOWGFX-FIRST",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R8-MANUAL-STORAGE",
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "Inventory", file = "Inventory.lua" },
@@ -1203,7 +1203,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R1-AUTORESTOCK-EXACT-SKIN",
+        expectedMarker = "STAND-FARM-20261201-R2-MANUAL-STORAGE-CHECKPOINT",
     },
     {
         key = "GameFeatures",
