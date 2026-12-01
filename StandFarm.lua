@@ -1349,6 +1349,12 @@ local function ensureItem(token, name)
         if awaitingTransfer or reason=="STAND_TRANSFER_REQUESTED" then
             return false,"STAND_TRANSFER_REQUESTED"
         end
+
+        local pityNow = readPity()
+        local pityLimit = tonumber(config:Get("StandFarmPityLimit")) or 0
+        if pityNow ~= nil and pityLimit > 0 and pityNow >= pityLimit then
+            return false, "Pity limit"
+        end
         if getTool(name) then
             metrics.restocks=(metrics.restocks or 0)+1
             return true,nil,true
@@ -1358,27 +1364,30 @@ local function ensureItem(token, name)
         local oldHumanoid = restockCharacter and restockCharacter:FindFirstChildWhichIsA("Humanoid")
         local characterChanged = currentCharacter ~= restockCharacter
             or not oldHumanoid or oldHumanoid.Health <= 0
-        if characterChanged or tostring(reason):find("character changed",1,true) then
+            or reason=="CHARACTER_CHANGED" or reason=="CHARACTER_DEAD"
+        if characterChanged then
             respawnFrom = restockCharacter or respawnFrom
             preparedCharacter, worthinessCharacter = nil, nil
             log("WARN", "Character changed during " .. name .. " restock; recovering and retrying without stopping Stand Farm")
             local ready,recoveryReason = prepareCharacter(token)
             if not active(token) then return false,"Stopped" end
             if not ready then
+                log("WARN", "Respawn recovery remains pending: " .. tostring(recoveryReason))
                 task.wait(1)
             else
                 log("INFO", "Character recovered at Xenon safe spot; retrying " .. name .. " restock")
             end
-        elseif not ok or not restored then
+        elseif reason=="ITEM_FARM_STOPPED" or reason=="FARM_MODE_CHANGED"
+            or reason=="CONFLICTING_FARM_MODE" then
+            return false, tostring(reason)
+        else
             retries = retries + 1
             if os.clock() >= nextStatusAt then
                 nextStatusAt = os.clock() + 30
                 log("WARN", ("Stand Restock is still pending for %s (retry %d): %s")
-                    :format(name,retries,tostring(reason or "pickup not confirmed")))
+                    :format(name,retries,tostring(reason or (ok and "pickup not confirmed" or "restock call failed"))))
             end
             task.wait(math.min(5,1 + retries % 5))
-        else
-            task.wait(1)
         end
     end
     return false,"Stopped"
