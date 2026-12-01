@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R11-SHARED-SERVERHOP-ACTIVE-RETRY
+-- STAND-FARM-20261201-R12-SERVERHOP-FAILURE-RESTART-RACE
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1507,8 +1507,10 @@ local function restockHop(token, name)
             config:Set("StandFarmEnabled",true)
             config:Set("StandFarmRestockPendingItem","")
             if transfer then transfer:Invalidate() end
-            hopFailureRestartPending=false
+            if failureConnection then pcall(function() failureConnection:Disconnect() end); failureConnection=nil end
+            hopFailureRestartPending=true
             stoppedOn=nil
+            scheduleFailedHopRestart()
             return false,"Teleport failed; Stand Farm remains active and will retry"
         end
         return true,"STAND_TRANSFER_REQUESTED"
@@ -1846,6 +1848,7 @@ function StandFarm:Init(modules)
     metrics,metricClock,chain=newMetrics(),nil, {hops=0,visited={}}
     recovering,claimedResume=false,nil
     awaitingTransfer=false
+    hopFailureRestartPending=false
     preparedCharacter, respawnFrom, worthinessCharacter = nil, nil, nil
     running, rolls, stoppedOn = false, 0, nil
     activeMode = "stand"
@@ -1853,7 +1856,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R11-SHARED-SERVERHOP-ACTIVE-RETRY; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R12-SERVERHOP-FAILURE-RESTART-RACE; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -1961,6 +1964,7 @@ function StandFarm:Start(resumeRecord)
 
     runToken = runToken + 1
     local token = runToken
+    hopFailureRestartPending = false
     running, stoppedOn = true, nil
     activeMode = "stand"
     activeTargets, activeSkins = copyNames(targets), copyNames(skins)
@@ -2214,6 +2218,7 @@ end
 function StandFarm:Stop()
     runToken = runToken + 1
     running = false
+    hopFailureRestartPending = false
     freezeMetrics()
     clearTransfer()
     claimedResume=nil
