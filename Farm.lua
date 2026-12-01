@@ -1,7 +1,7 @@
 -- =====================
 -- Farm.lua
 -- Main farm controller.
--- PICKUP-TUNE-20261201-R4-STAND-CONSUMABLE-SNAPSHOT-SWEEP
+-- PICKUP-TUNE-20261201-R5-MIH-MONEY-FARM
 -- =====================
 
 local Players           = game:GetService("Players")
@@ -65,7 +65,7 @@ end
 -- DEV-ONLY diagnostics: observe sale frame times without changing Inventory.lua.
 -- This is intentionally read-only. One Heartbeat connection exists only during SellAll.
 local sellPerfSerial = 0
-local function SellAllWithDiagnostics(source, manualRequest)
+local function SellAllWithDiagnostics(source, manualRequest, onlyNames)
     if sellBusy then return false, 0, 0, "Another Merchant sale is already running" end
     sellBusy = true
 
@@ -100,7 +100,7 @@ local function SellAllWithDiagnostics(source, manualRequest)
     moduleLog("INFO", ("[Farm][SellPerf] BEGIN id=%d source=%s"):format(id, tostring(source)))
     local startedAt = tick()
     local ok, sold, types, failed, reason = pcall(function()
-        return _inventory:SellAll(manualRequest == true)
+        return _inventory:SellAll(manualRequest == true, onlyNames)
     end)
     local elapsedSeconds = math.max(0, tick() - startedAt)
 
@@ -1242,6 +1242,217 @@ function Farm:Stop()
     stopRequested = true
     _movement:SetNoclip(false)
     moduleLog("INFO", "[Farm] Stop requested.")
+end
+
+
+-- Stand Farm's MIH prerequisite phase: reuse Item_Spawns + CollectItem and the
+-- proven Merchant sale driver, but never enable the normal Farm or server-hop.
+local STAND_MONEY_SAFE_ITEMS = {
+    ["Gold Coin"]=true, ["Diamond"]=true, ["Mysterious Arrow"]=true,
+    ["Rokakaka"]=true, ["Pure Rokakaka"]=true, ["Ancient Scroll"]=true,
+    ["Caesar's Headband"]=true, ["Stone Mask"]=true, ["Quinton's Glove"]=true,
+    ["Clackers"]=true, ["Steel Ball"]=true, ["Zeppeli's Hat"]=true,
+}
+function Farm:FarmMoney(ownerActive, targetMoney)
+    if type(ownerActive)~="function" then return false,"Invalid money-farm owner guard" end
+    targetMoney=math.floor(tonumber(targetMoney) or 0)
+    if targetMoney<=0 then return true,"Money target already satisfied" end
+    if not _config or not _inventory then return false,"Farm modules are not initialized" end
+    if _inventory:GetMoney()>=targetMoney then return true,"Money target already satisfied" end
+    if _config:Get("FarmEnabled") or eventModeEnabled()
+        or not _config:Get("StandFarmEnabled") or _config:Get("AutoPrestige")
+        or _config:Get("QuestFarmEnabled") or _config:Get("NPCFarmEnabled") then
+        return false,"Money Farm requires Stand Farm to own movement; disable other farm modes"
+    end
+    if restockBusy or cycleBusy or startupBusy or collectBusy or manualSellBusy
+        or sellBusy or prestigeSaleBusy or halloweenTradeBusy or stopRequested then
+        return false,"Item Farm is busy; money collection was not started"
+    end
+
+    local sellSettings=_config:GetSellItems()
+    local sellNames={}
+    for name,enabled in pairs(sellSettings) do
+        if enabled==true and STAND_MONEY_SAFE_ITEMS[name] then
+            sellNames[name]=true
+        end
+    end
+    if next(sellNames)==nil then
+        return false,"No safe money-farm items are enabled in Sell Items"
+    end
+
+    if not ItemSpawnFolder then
+        local spawns=Workspace:FindFirstChild("Item_Spawns")
+        ItemSpawnFolder=spawns and spawns:FindFirstChild("Items") or nil
+    end
+    local folderDeadline=tick()+12
+    while not ItemSpawnFolder and tick()<folderDeadline do
+        if stopRequested then return false,"Item Farm was stopped" end
+        local spawns=Workspace:FindFirstChild("Item_Spawns")
+        ItemSpawnFolder=spawns and spawns:FindFirstChild("Items") or nil
+        task.wait(0.25)
+    end
+    if not ItemSpawnFolder then return false,"Item_Spawns/Items folder is unavailable" end
+
+    local character=Player.Character
+    local function permitted()
+        if Player.Character~=character or stopRequested
+            or _config:Get("FarmEnabled") or eventModeEnabled()
+            or not _config:Get("StandFarmEnabled") or _config:Get("AutoPrestige")
+            or _config:Get("QuestFarmEnabled") or _config:Get("NPCFarmEnabled") then
+            return false
+        end
+        local humanoid=character and character:FindFirstChildWhichIsA("Humanoid")
+        if not humanoid or humanoid.Health<=0 then return false end
+        local ok,owner=pcall(ownerActive)
+        return ok and owner==true
+    end
+    if not permitted() then return false,"Money Farm owner guard is inactive" end
+
+    restockBusy=true
+    local runOk,runResult,runReason=pcall(function()
+        local startedAt=tick()
+        local lastScanAt=0
+        local nextSaleAt=tick()
+        local nextStatusAt=tick()+30
+        local retryAfter={}
+        local pickups=0
+        local function sellableCount()
+            local total=0
+            for name in pairs(sellNames) do
+                total=total+_inventory:CountSellable(name)
+            end
+            return total
+        end
+        local function sellBatch()
+            if not permitted() then return false,"Money Farm owner changed before Merchant sale" end
+            local count=sellableCount()
+            if count<=0 then
+                nextSaleAt=tick()+8
+                return false,"No selected safe sellables in inventory"
+            end
+            local before=_inventory:GetMoney()
+            local ok,sold,soldTypes,failedTypes,reason=pcall(
+                SellAllWithDiagnostics,"standfarm-money",true,sellNames)
+            local after=_inventory:GetMoney()
+            nextSaleAt=tick()+10
+            if not permitted() then return false,"Money Farm owner changed during Merchant sale" end
+            if ok and after>before then
+                moduleLog("INFO",("[Farm][MIHMoney] Merchant confirmed +$%d; balance=$%d; sold types=%d")
+                    :format(after-before,after,tonumber(soldTypes) or 0))
+                return true
+            end
+            moduleLog("WARN","[Farm][MIHMoney] Merchant sale made no confirmed cash progress: "
+                ..tostring(ok and reason or sold))
+            return false,tostring(reason or sold or "No sale confirmed")
+        end
+
+        moduleLog("INFO",("[Farm][MIHMoney] Started: cash=$%d / target=$%d; collecting configured safe sellables only")
+            :format(_inventory:GetMoney(),targetMoney))
+        while permitted() do
+            local money=_inventory:GetMoney()
+            if money>=targetMoney then
+                if sellableCount()>0 then sellBatch() end
+                money=_inventory:GetMoney()
+                if money>=targetMoney then
+                    return true,("Money target reached: $%d / $%d"):format(money,targetMoney)
+                end
+            end
+
+            if sellableCount()>=6 or tick()>=nextSaleAt then
+                sellBatch()
+            end
+            if not permitted() then break end
+
+            local now=tick()
+            if now-lastScanAt>=0.9 then
+                lastScanAt=now
+                for _,model in ipairs(ItemSpawnFolder:GetChildren()) do
+                    local info=GetItemInfo(model)
+                    if info and sellNames[info.Name]
+                        and (_inventory:GetMax(info.Name)<=0
+                            or _inventory:Count(info.Name)<_inventory:GetMax(info.Name)) then
+                        SpawnedItems[model]=info
+                    end
+                end
+            end
+
+            local candidate,index
+            for model,info in pairs(SpawnedItems) do
+                if info and sellNames[info.Name] and model and model.Parent==ItemSpawnFolder
+                    and (retryAfter[model] or 0)<=now then
+                    local refreshed=GetItemInfo(model)
+                    if refreshed and sellNames[refreshed.Name] then
+                        local cap=_inventory:GetMax(refreshed.Name)
+                        if cap<=0 or _inventory:Count(refreshed.Name)<cap then
+                            candidate,index=refreshed,model
+                            SpawnedItems[model]=refreshed
+                            break
+                        end
+                    else
+                        SpawnedItems[model]=nil
+                        retryAfter[model]=nil
+                    end
+                elseif info and model and model.Parent~=ItemSpawnFolder then
+                    SpawnedItems[model]=nil
+                    retryAfter[model]=nil
+                end
+            end
+
+            if candidate then
+                local before=_inventory:Count(candidate.Name)
+                collectBusy=true
+                local pickupOk,picked=pcall(CollectItem,candidate,index,permitted)
+                collectBusy=false
+                local after=_inventory:Count(candidate.Name)
+                if not permitted() then break end
+                if after>before then
+                    pickups=pickups+1
+                    retryAfter[index]=nil
+                else
+                    retryAfter[index]=tick()+3
+                    if not pickupOk then
+                        moduleLog("WARN","[Farm][MIHMoney] Pickup retry scheduled for "
+                            ..tostring(candidate.Name)..": "..tostring(picked))
+                    end
+                end
+            else
+                task.wait(0.2)
+            end
+
+            if tick()>=nextStatusAt then
+                nextStatusAt=tick()+30
+                moduleLog("INFO",("[Farm][MIHMoney] Waiting: cash=$%d / target=$%d; safe sellables=%d; pickups=%d; elapsed=%.0fs")
+                    :format(_inventory:GetMoney(),targetMoney,sellableCount(),pickups,tick()-startedAt))
+            end
+        end
+
+        collectBusy=false
+        local finalMoney=_inventory:GetMoney()
+        if finalMoney>=targetMoney then
+            if sellableCount()>0 then sellBatch() end
+            finalMoney=_inventory:GetMoney()
+        end
+        return false,("Money Farm stopped before target: $%d / $%d; owner/character changed")
+            :format(finalMoney,targetMoney)
+    end)
+
+    collectBusy=false
+    if restockFreeze then
+        pcall(function() _movement:Unfreeze(restockFreeze) end)
+        restockFreeze=nil
+    end
+    pcall(function() _movement:SetNoclip(false) end)
+    restockBusy=false
+    if not runOk then
+        moduleLog("WARN","[Farm][MIHMoney] Worker failed safely: "..tostring(runResult))
+        return false,"Money Farm worker failed; inspect Console"
+    end
+    if runResult==true then
+        moduleLog("INFO","[Farm][MIHMoney] "..tostring(runReason))
+        return true,runReason
+    end
+    moduleLog("WARN","[Farm][MIHMoney] "..tostring(runReason or runResult))
+    return false,runReason or runResult
 end
 
 -- Manual sale from the Items tab. Never hops, buys, or permanently changes
