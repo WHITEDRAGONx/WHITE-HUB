@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R16-EARLY-RESTOCK-HOP-IGNORE-LUCKY
+-- STAND-FARM-20261201-R17-RESTOCK-TRANSFER-SOURCE-SEPARATION
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1468,12 +1468,19 @@ local function restockHop(token, name)
         for i,job in ipairs(baseVisited) do visited[i]=job end
         visited[#visited+1]=tostring(game.JobId)
         local issuedAt=os.time()
+        -- The resume source must be one of the selected roll consumables.
+        -- The item being collected can instead be Rokakaka, which is not a
+        -- dropdown source; keep it in a separate field for destination recovery.
+        local resumeSource = table.find(activeConsumables,name) and name
+            or (table.find(activeConsumables,activeConsumable) and activeConsumable)
+            or activeConsumables[1]
         issuedRecord={
             id=game:GetService("HttpService"):GenerateGUID(false),
             created=issuedAt,expires=issuedAt+900,
             place=game.PlaceId,origin=tostring(game.JobId),destination=id,
             hops=baseHops+1,maxHops=maxHops,visited=visited,
-            mode="stand",source=name,consumables=copyNames(activeConsumables),
+            mode="stand",source=resumeSource,restockItem=name,
+            consumables=copyNames(activeConsumables),
             targets=copyNames(activeTargets),skins=copyNames(activeSkins),
             pityLimit=tonumber(config:Get("StandFarmPityLimit")) or 0,
             stand=standValue,pity=readPity(),metrics=metricSnapshot()
@@ -1909,7 +1916,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R16-EARLY-RESTOCK-HOP-IGNORE-LUCKY; roll stock requires one regular source + Rokakaka for replacement")
+    log("INFO","Build STAND-FARM-20261201-R17-RESTOCK-TRANSFER-SOURCE-SEPARATION; early hop excludes Lucky Arrow and resumes Roka restocks")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -2344,7 +2351,8 @@ function StandFarm:Destroy()
             and record.destination~=tostring(game.JobId)
             and type(record.expires)=="number"
             and record.expires>os.time()
-            and type(record.source)=="string" then
+            and type(record.source)=="string"
+            and type(record.restockItem or record.source)=="string" then
             ownedRecord=record
         end
     end
@@ -2353,7 +2361,7 @@ function StandFarm:Destroy()
         awaitingTransfer=true
         if config then
             config:Set("StandFarmEnabled",false)
-            config:Set("StandFarmRestockPendingItem",ownedRecord.source)
+            config:Set("StandFarmRestockPendingItem",ownedRecord.restockItem or ownedRecord.source)
         end
         log("INFO","[CleanHop] Preserving verified StandTransfer for destination "..tostring(ownedRecord.destination))
     else
