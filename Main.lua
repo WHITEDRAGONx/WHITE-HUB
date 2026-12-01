@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R58-STAND-AUTORESTOCK-EARLY-HOP")
+LOG("BOOT", "Main loader build MAIN-20261201-R59-CORE-PIN-404-FIX")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1180,8 +1180,8 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "c02f58f97909782f5bb3adcbbbb10bb435e35b28e",
-        expectedMarker = "CORE-SERVICES-20261201-R6-CLEANHOP-MANDATORY-GLOBAL-LOCATIONS",
+        revision = "401072f3f6cfa4e65b0ca988869f2b2b34a2ae21",
+        expectedMarker = "CORE-SERVICES-20261201-R7-CLEANHOP-MANDATORY-VALID-PIN",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
