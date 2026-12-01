@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R17-MIH-AUTO-START
+-- SILVER-V5-PUBLIC-20261201-UX-R18-MIH-RETRY-STATUS
 local Bundle = {}
 
 do
@@ -864,7 +864,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R16-AUTO-MIH-LIVE-TOGGLE"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R18-MIH-RETRY-STATUS"
 UI.Build = UI_BUILD
 
 local THEME = {
