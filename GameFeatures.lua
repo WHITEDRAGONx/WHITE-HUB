@@ -1605,32 +1605,55 @@ local teleportPresets={
 local function findWorldPart(inst)
     if not inst or not inst:IsDescendantOf(workspace) then return nil end
     if inst:IsA("BasePart") then return inst end
+    -- Prefer the NPC's actual character root over model pivots/roof markers.
+    local humanoidRoot=inst:FindFirstChild("HumanoidRootPart",true)
+    if humanoidRoot and humanoidRoot:IsA("BasePart") then return humanoidRoot end
     if inst:IsA("Model") and inst.PrimaryPart then return inst.PrimaryPart end
     return inst:FindFirstChildWhichIsA("BasePart",true)
 end
 -- Resolve interaction landmarks from live NPCs first. No unverified Merchant
 -- or seasonal Jack coordinates are embedded in the script.
+local function normalizeNPCName(value)
+    local normalized=tostring(value or ""):lower()
+    normalized=normalized:gsub("%s*%[lvl%.?%s*%d+%+?%]%s*","")
+    return normalized:gsub("[^%w]","")
+end
+
 local function landmarkMatches(name, landmark)
-    local n=tostring(name or ""):lower()
+    local n=normalizeNPCName(name)
     if landmark=="jack" then
-        return n=="jack, the cauldron specter" or n=="halloween event"
+        return n=="jackthecauldronspecter" or n=="halloweenevent"
             or (n:find("jack",1,true) and n:find("cauldron",1,true))
     elseif landmark=="merchant" then
-        return n=="merchant" or n=="item merchant" or n=="item seller"
-            or n=="merchant npc"
+        return n=="merchant" or n=="itemmerchant" or n=="itemseller"
+            or n=="merchantnpc" or n=="shiftplox"
+            or n:find("shiftplox",1,true)~=nil
+            or n:find("travelingmerchant",1,true)~=nil
+            or n:find("travellingmerchant",1,true)~=nil
     elseif landmark=="arcade" then
-        return n=="arcade" or n=="item machine" or n=="the arcade"
+        -- Narancia is physically inside the Arcade. Never use the roof pivot.
+        return n=="naranciaghirga" or n=="thearcade" or n=="arcade" or n=="itemmachine"
     end
     return false
 end
+
 local function liveLandmarkPosition(landmark)
-    local roots={
-        workspace:FindFirstChild("Dialogues"),
-        workspace:FindFirstChild("Living"),
-        workspace:FindFirstChild("Locations"),
-        workspace:FindFirstChild("NPCs"),
-        workspace:FindFirstChild("Map"),
-    }
+    local roots
+    if landmark=="arcade" then
+        roots={
+            workspace:FindFirstChild("Dialogues"),
+            workspace:FindFirstChild("Living"),
+            workspace:FindFirstChild("NPCs"),
+        }
+    else
+        roots={
+            workspace:FindFirstChild("Dialogues"),
+            workspace:FindFirstChild("Living"),
+            workspace:FindFirstChild("NPCs"),
+            workspace:FindFirstChild("Locations"),
+            workspace:FindFirstChild("Map"),
+        }
+    end
     for _,root in ipairs(roots) do
         if root then
             local nodes={root}
@@ -1638,15 +1661,11 @@ local function liveLandmarkPosition(landmark)
             for _,desc in ipairs(root:GetDescendants()) do
                 total=total+1
                 if total>2200 then break end
-                if landmarkMatches(desc.Name,landmark) then
-                    nodes[#nodes+1]=desc
-                end
+                if landmarkMatches(desc.Name,landmark) then nodes[#nodes+1]=desc end
             end
             for _,node in ipairs(nodes) do
                 if landmarkMatches(node.Name,landmark) then
                     local part=findWorldPart(node)
-                    -- ProximityPrompt / dialogue values often have their
-                    -- physical interaction part as an ancestor.
                     if not part and node:IsA("ProximityPrompt") then
                         part=findWorldPart(node.Parent)
                     end
@@ -1657,122 +1676,27 @@ local function liveLandmarkPosition(landmark)
     end
     return nil
 end
--- A calibrated destination is the player's root POSITION ON THE DESIRED FLOOR,
--- not a building's PrimaryPart/pivot. It must not be offset by +4 studs.
-local function savedFloorPosition(key)
-    local v=config and config:Get(key)
-    if type(v)~="table" or type(v.x)~="number" or type(v.y)~="number" or type(v.z)~="number" then return nil end
-    if v.x~=v.x or v.y~=v.y or v.z~=v.z
-        or math.max(math.abs(v.x),math.abs(v.y),math.abs(v.z))>100000 then return nil end
-    return Vector3.new(v.x,v.y,v.z)
-end
-local function saveFloorPosition(key,pos,placeName)
-    if not config or typeof(pos)~="Vector3" then return false end
-    config:Set(key,{x=pos.X,y=pos.Y,z=pos.Z})
-    log("INFO","[Teleport] Saved "..placeName.." floor position ("..
-        math.floor(pos.X+0.5)..","..math.floor(pos.Y+0.5)..","..math.floor(pos.Z+0.5)..")")
-    return true
-end
-local function canCalibrateHere()
-    if game.PlaceId~=2809202155 then return false,"Only supported in YBA main map" end
-    local working,worker=activeWorkers()
-    if working then
-        return false,"Turn off farming before saving a teleport ("..tostring(worker or "worker busy")..")"
-    end
-    if pilot or Community._pilotStarting then return false,"Stop Stand Pilot before calibrating" end
-    local char,h,root=charParts()
-    if not root or not h or h.Health<=0 then return false,"Character unavailable" end
-    local params=RaycastParams.new()
-    params.FilterType=Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances={char}
-    params.IgnoreWater=false
-    params.RespectCanCollide=true -- Decorative noncollidable models are not standing floors.
-    -- Never cast from above the ceiling: only validate the current standing floor.
-    local hit=workspace:Raycast(root.Position+Vector3.new(0,0.5,0),Vector3.new(0,-10,0),params)
-    if not hit then return false,"No solid ground detected below character; move onto the Arcade entrance floor" end
-    local delta=root.Position.Y-hit.Position.Y
-    if hit.Normal.Y<0.65 or hit.Material==Enum.Material.Water or delta<0.8 or delta>7 then
-        return false,("Invalid standing floor (delta %.2f, normalY %.2f, material %s); stand still on Arcade ground."):
-            format(delta,hit.Normal.Y,tostring(hit.Material))
-    end
-    return true,root.Position
-end
-function Community:SaveMerchantTeleportHere()
-    local ok,position=canCalibrateHere()
-    if not ok then return false,position end
-    local npc,path=liveLandmarkPosition("merchant")
-    if npc and (npc-position).Magnitude>35 then
-        return false,"Approach the Merchant before saving"
-    end
-    saveFloorPosition("MerchantTeleportPosition",position,"Merchant")
-    return true,"Merchant floor saved. Teleport now uses this exact standing position."
-end
-function Community:SaveArcadeTeleportHere()
-    log("INFO","[Teleport][ArcadeSave] Button requested")
-    local ok,position=canCalibrateHere()
-    if not ok then
-        log("WARN","[Teleport][ArcadeSave] Refused: "..tostring(position))
-        return false,position
-    end
-    local landmark,path=liveLandmarkPosition("arcade")
-    -- A roof-level model is suitable as a horizontal landmark, not a height.
-    local anchor=landmark or Vector3.new(255,5,-239) -- legacy Arcade X/Z map position
-    local gap=(Vector3.new(anchor.X,0,anchor.Z)-Vector3.new(position.X,0,position.Z)).Magnitude
-    if gap>125 then
-        local why=("Not near the Arcade (%.0f studs from %s); stand at its entrance, then SAVE."):
-            format(gap,landmark and "live landmark" or "map preset")
-        log("WARN","[Teleport][ArcadeSave] Refused: "..why)
-        return false,why
-    end
-    -- SetMany stores the session value and reports whether it was written to disk.
-    local savedToDisk=config:SetMany({ArcadeTeleportPosition={
-        x=position.X,y=position.Y,z=position.Z
-    }})
-    local confirmed=savedFloorPosition("ArcadeTeleportPosition")
-    if not confirmed or (confirmed-position).Magnitude>0.1 then
-        log("WARN","[Teleport][ArcadeSave] Failed to store position in config")
-        return false,"Arcade position could not be saved"
-    end
-    local info=("Arcade floor saved (X=%d Y=%d Z=%d, distance %.0f; %s)"):
-        format(math.floor(position.X+0.5),math.floor(position.Y+0.5),
-            math.floor(position.Z+0.5),gap,
-            savedToDisk and "persistent" or "session-only")
-    log(savedToDisk and "INFO" or "WARN","[Teleport][ArcadeSave] "..info)
-    return true,info
-end
+
 function Community:TeleportToLandmark(landmark,allowEventTrade)
-    if landmark=="merchant" then
-        local saved=savedFloorPosition("MerchantTeleportPosition")
-        if saved then
-            log("INFO","[Teleport] Using calibrated Merchant floor; no +4 offset.")
-            return self:TeleportTo(saved,"Merchant",false,"floor")
-        end
-        local live,path=liveLandmarkPosition("merchant")
-        if not live then
-            log("WARN","[Teleport] No saved Merchant floor; StreamingEnabled may hide the NPC.")
-            return false,"Merchant floor position is not configured on this device."
-        end
-        -- Live NPC center is not a verified standing position on a multi-storey map.
-        return false,"Merchant NPC detected ("..tostring(path).."), but no calibrated floor position is configured."
-    end
-    if landmark=="arcade" then
-        local saved=savedFloorPosition("ArcadeTeleportPosition")
-        if saved then
-            log("INFO","[Teleport] Using calibrated Arcade entrance/floor, not the roof landmark.")
-            return self:TeleportTo(saved,"Arcade",false,"floor")
-        end
-        -- The observed Workspace.Locations.The Arcade marker is at roof height.
-        -- Old preset could also land within the roof; fail closed until ground is saved.
-        log("WARN","[Teleport] Arcade landmark is roof-level; a floor calibration is required.")
-        return false,"Arcade floor position is not configured on this device."
-    end
-    local label=landmark=="jack" and "Jack, The Cauldron Specter" or tostring(landmark)
+    local label=landmark=="jack" and "Jack, The Cauldron Specter"
+        or (landmark=="merchant" and "ShiftPlox / Merchant's Keep"
+        or (landmark=="arcade" and "Arcade / Narancia" or tostring(landmark)))
     local live,path=liveLandmarkPosition(landmark)
     if not live then
-        log("WARN","[Teleport] "..label.." has no streamed position.")
-        return false,"Jack not streamed; approach its area and retry"
+        log("WARN","[Teleport] No streamed live NPC anchor for "..label.."; no guessed coordinate was used.")
+        if landmark=="merchant" then
+            return false,"ShiftPlox is not currently streamed. Approach Merchant's Keep, then retry."
+        elseif landmark=="arcade" then
+            return false,"Narancia's Arcade position is not currently streamed. Approach the Arcade, then retry."
+        end
+        return false,label.." is not currently streamed."
     end
-    log("INFO","[Teleport] Live NPC for "..label..": "..tostring(path))
+    log("INFO","[Teleport] Global live anchor for "..label..": "..tostring(path))
+    if landmark=="merchant" or landmark=="arcade" then
+        -- NPC HumanoidRootPart is at character-root height; TeleportTo raycasts
+        -- and validates the floor directly below it (never the roof/model pivot).
+        return self:TeleportTo(live,label,false,"floor")
+    end
     return self:TeleportTo(live+Vector3.new(4,0,0),label,landmark=="jack" and allowEventTrade)
 end
 -- StreamingEnabled can leave only 2-3 physical quest NPCs in Workspace.
@@ -1830,16 +1754,47 @@ local function liveNPCNames()
     table.sort(results)
     return results
 end
-local function getNearbyNPCPosition(name, quest)
-    local folder=quest and workspace:FindFirstChild("Dialogues") or workspace:FindFirstChild("Living")
-    local inst=folder and folder:FindFirstChild(name)
-    local part=findWorldPart(inst)
-    if not part and quest then
-        -- A quest entry may be a logical Dialogue node rather than a physical NPC.
-        local living=workspace:FindFirstChild("Living")
-        local fallback=living and living:FindFirstChild(name)
-        part=findWorldPart(fallback)
+local NPC_TELEPORT_ALIASES={
+    jotarotallestpeak={"Jotaro Kujo (6)","Jotaro (6)","Jotaro"},
+    pucci={"Enrico Pucci"},
+    williamzeppeli={"Zeppeli"},
+}
+local function findNamedNPC(folder, requestedName)
+    if not folder then return nil end
+    local wanted=normalizeNPCName(requestedName)
+    local candidates={requestedName}
+    for _,alias in ipairs(NPC_TELEPORT_ALIASES[wanted] or {}) do
+        candidates[#candidates+1]=alias
     end
+    for _,candidate in ipairs(candidates) do
+        local direct=folder:FindFirstChild(candidate)
+        if direct then return direct end
+    end
+    local wantedSet={[wanted]=true}
+    for _,candidate in ipairs(candidates) do
+        wantedSet[normalizeNPCName(candidate)]=true
+    end
+    for _,inst in ipairs(folder:GetChildren()) do
+        if wantedSet[normalizeNPCName(inst.Name)] then return inst end
+    end
+    local scanned=0
+    for _,inst in ipairs(folder:GetDescendants()) do
+        scanned=scanned+1
+        if scanned>1800 then break end
+        if wantedSet[normalizeNPCName(inst.Name)] then
+            local model=inst:IsA("Model") and inst or inst:FindFirstAncestorOfClass("Model")
+            if model then return model end
+        end
+    end
+    return nil
+end
+local function getNearbyNPCPosition(name, quest)
+    local dialogueFolder=workspace:FindFirstChild("Dialogues")
+    local livingFolder=workspace:FindFirstChild("Living")
+    local firstFolder=quest and dialogueFolder or livingFolder
+    local secondFolder=quest and livingFolder or dialogueFolder
+    local inst=findNamedNPC(firstFolder,name) or findNamedNPC(secondFolder,name)
+    local part=findWorldPart(inst)
     if not part then return nil end
     return part.Position
 end
@@ -1930,7 +1885,7 @@ function Community:ReturnFromTeleport()
 end
 function Community:BuildTeleports(page,UI,section,style,track,dropdown)
     section(page,"QUICK TRAVEL")
-    UI:AddLabel(page,"Merchant and Arcade use existing saved floor locations. Jack uses the streamed NPC. Saved positions are preserved.").TextWrapped=true
+    UI:AddLabel(page,"Merchant and Arcade resolve from live NPC anchors; Quest/NPC teleports use live map models. No per-device coordinates are saved.").TextWrapped=true
     button(page,"TELEPORT TO MERCHANT",function()
         return self:TeleportToLandmark("merchant")
     end,UI,style,track)
@@ -1954,7 +1909,7 @@ function Community:BuildTeleports(page,UI,section,style,track,dropdown)
     local quests=liveQuestNames()
     local selectedQuest=quests[1]
     local _,updateQuests=dropdown(page,"Quest NPC",quests,function(name) selectedQuest=name end)
-    UI:AddLabel(page, "Scroll dropdown for all quests; remote NPCs may not be streamed in.").TextWrapped=true
+    UI:AddLabel(page, "Quest labels are matched to live NPC names, including level suffixes. Remote NPCs must be streamed in.").TextWrapped=true
     button(page,"TELEPORT TO QUEST NPC",function()
         return self:TeleportToNPC(selectedQuest,true)
     end,UI,style,track)
