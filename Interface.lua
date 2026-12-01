@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R18-MIH-RETRY-STATUS
+-- SILVER-V5-PUBLIC-20261201-UX-R19-RIGHT-SIDE-SELECTORS
 local Bundle = {}
 
 do
@@ -101,14 +101,15 @@ end)()
 
 -- BEGIN Choice
 local Choice = (function()
--- Native compact searchable choices. Only selection/config callbacks run here.
+-- One shared right-side picker for every single- and multi-select control.
 local Choice={}
-local catalog,overlay,connections=nil,nil,{}
+local catalog,overlay,connections,activeButton=nil,nil,{},nil
 function Choice:Init(modules) catalog=modules.GameCatalog end
 function Choice:Close()
  for _,c in ipairs(connections) do pcall(function() c:Disconnect() end) end
- connections={}
- if overlay then overlay:Destroy(); overlay=nil end
+ table.clear(connections)
+ if overlay then pcall(function() overlay:Destroy() end); overlay=nil end
+ activeButton=nil
 end
 function Choice:Destroy() self:Close() end
 function Choice:Toggle(current,name,limit)
@@ -126,6 +127,196 @@ function Choice:Filter(options,query)
  end
  return result
 end
+function Choice:Show(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,single,useCatalog,renderSelection)
+ self:Close()
+ local player=game:GetService('Players').LocalPlayer
+ local playerGui=player and player:FindFirstChildOfClass('PlayerGui')
+ if not playerGui then return end
+ overlay=Instance.new('ScreenGui')
+ overlay.Name='WhiteHubChoices'; overlay.IgnoreGuiInset=true
+ overlay.ResetOnSpawn=false; overlay.DisplayOrder=120
+ overlay.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; overlay.Parent=playerGui
+ activeButton=button
+ local function listen(signal,callback)
+  connections[#connections+1]=signal:Connect(callback)
+ end
+ local outside=Instance.new('TextButton')
+ outside.Name='DismissPicker'; outside.Size=UDim2.new(1,0,1,0)
+ outside.Position=UDim2.new(0,0,0,0); outside.BackgroundTransparency=1
+ outside.BorderSizePixel=0; outside.Text=''; outside.AutoButtonColor=false
+ outside.Active=true; outside.ZIndex=1; outside.Parent=overlay
+ listen(outside.Activated,function() self:Close() end)
+ local panel=Instance.new('Frame')
+ panel.Name='RightSidePicker'; panel.Active=true; panel.ClipsDescendants=true
+ panel.BackgroundColor3=theme.PANEL2; panel.BorderSizePixel=0
+ panel.ZIndex=2; panel.Parent=overlay
+ Instance.new('UICorner',panel).CornerRadius=UDim.new(0,10)
+ local panelStroke=Instance.new('UIStroke',panel)
+ panelStroke.Color=theme.GOLD_EDGE; panelStroke.Thickness=1.2; panelStroke.Transparency=0.12
+ local camera=workspace.CurrentCamera
+ local view=camera and camera.ViewportSize or Vector2.new(800,600)
+ local width=math.min(276,math.max(190,view.X-20))
+ local height=math.min(360,math.max(190,view.Y-20))
+ panel.Size=UDim2.fromOffset(width,height)
+ local hub=button:FindFirstAncestor('MainFrame')
+ local x
+ if hub then
+  x=hub.AbsolutePosition.X+hub.AbsoluteSize.X+10
+ else
+  local buttonPosition,buttonSize=button.AbsolutePosition,button.AbsoluteSize
+  x=buttonPosition.X+buttonSize.X+10
+ end
+ if x+width>view.X-8 then
+  if hub then x=hub.AbsolutePosition.X-width-10 else x=view.X-width-8 end
+ end
+ x=math.clamp(x,8,math.max(8,view.X-width-8))
+ local buttonPosition,buttonSize=button.AbsolutePosition,button.AbsoluteSize
+ local y=math.clamp(buttonPosition.Y+buttonSize.Y/2-height/2,8,math.max(8,view.Y-height-8))
+ panel.Position=UDim2.fromOffset(x,y)
+ local title=Instance.new('TextLabel',panel)
+ title.BackgroundTransparency=1; title.Position=UDim2.fromOffset(12,7)
+ title.Size=UDim2.new(1,-62,0,20); title.Font=Enum.Font.GothamBold
+ title.Text=tostring(label or 'SELECT'); title.TextSize=13
+ title.TextColor3=theme.WHITE; title.TextXAlignment=Enum.TextXAlignment.Left
+ title.TextTruncate=Enum.TextTruncate.AtEnd; title.ZIndex=3
+ local mode=Instance.new('TextLabel',panel)
+ mode.BackgroundTransparency=1; mode.Position=UDim2.fromOffset(12,25)
+ mode.Size=UDim2.new(1,-60,0,15); mode.Font=Enum.Font.Gotham
+ mode.Text=single and 'SINGLE SELECTION' or 'MULTI SELECTION'
+ mode.TextSize=9; mode.TextColor3=theme.GOLD
+ mode.TextXAlignment=Enum.TextXAlignment.Left; mode.ZIndex=3
+ local close=Instance.new('TextButton',panel)
+ close.Size=UDim2.fromOffset(26,26); close.Position=UDim2.new(1,-34,0,7)
+ close.BackgroundColor3=theme.PANEL3; close.BorderSizePixel=0
+ close.Text='×'; close.TextColor3=theme.WHITE; close.TextSize=18
+ close.Font=Enum.Font.GothamBold; close.ZIndex=4
+ Instance.new('UICorner',close).CornerRadius=UDim.new(0,6)
+ listen(close.Activated,function() self:Close() end)
+ local search=Instance.new('TextBox',panel)
+ search.Name='SearchOptions'; search.Position=UDim2.fromOffset(8,47)
+ search.Size=UDim2.new(1,-16,0,30); search.BackgroundColor3=theme.PANEL
+ search.BorderSizePixel=0; search.TextColor3=theme.WHITE
+ search.PlaceholderColor3=theme.MUTED or theme.WHITE
+ search.PlaceholderText='Search options...'; search.Text=''
+ search.TextSize=11; search.Font=Enum.Font.Gotham
+ search.ClearTextOnFocus=false; search.ZIndex=4
+ Instance.new('UICorner',search).CornerRadius=UDim.new(0,6)
+ local list=Instance.new('ScrollingFrame',panel)
+ list.Name='Options'; list.Position=UDim2.fromOffset(8,84)
+ list.Size=UDim2.new(1,-16,1,-116); list.BackgroundTransparency=1
+ list.BorderSizePixel=0; list.Active=true; list.ScrollingEnabled=true
+ list.ScrollingDirection=Enum.ScrollingDirection.Y
+ list.ScrollBarThickness=4; list.ScrollBarImageColor3=theme.GOLD
+ list.CanvasSize=UDim2.new(0,0,0,0); list.ZIndex=3
+ local layout=Instance.new('UIListLayout',list)
+ layout.SortOrder=Enum.SortOrder.LayoutOrder; layout.Padding=UDim.new(0,3)
+ local status=Instance.new('TextLabel',panel)
+ status.BackgroundTransparency=1; status.Position=UDim2.new(0,10,1,-26)
+ status.Size=UDim2.new(1,-20,0,18); status.Font=Enum.Font.Gotham
+ status.TextSize=10; status.TextColor3=theme.MUTED or theme.WHITE
+ status.TextXAlignment=Enum.TextXAlignment.Left; status.ZIndex=3
+ local selectedNow=getSelected()
+ if type(selectedNow)~='table' then selectedNow={} end
+ local rawOptions=getOptions()
+ if type(rawOptions)~='table' then rawOptions={} end
+ local options,seen={},{}
+ if useCatalog and catalog then
+  options=catalog:Names(rawOptions,selectedNow)
+ else
+  for _,name in ipairs(rawOptions) do
+   if type(name)=='string' and not seen[name] then
+    seen[name]=true; options[#options+1]=name
+   end
+  end
+ end
+ local rows={}
+ local function readSelected()
+  local value=getSelected()
+  return type(value)=='table' and value or {}
+ end
+ local function updateDisplay(selected)
+  if renderSelection then
+   pcall(renderSelection,selected)
+  else
+   button.Text=#selected==0 and 'Select...' or (#selected==1 and selected[1] or tostring(#selected)..' selected')
+  end
+ end
+ local function redraw()
+  local selected=readSelected()
+  for _,entry in ipairs(rows) do
+   local chosen=table.find(selected,entry.name)~=nil
+   entry.button.Text=(chosen and '  ✓  ' or '      ')..entry.name
+   entry.button.BackgroundColor3=chosen and theme.PANEL or theme.PANEL3
+   entry.button.TextColor3=chosen and theme.GOLD or theme.WHITE
+  end
+  updateDisplay(selected)
+  status.Text=single and (#selected>0 and ('Selected: '..tostring(selected[1])) or 'Choose one option')
+   or (tostring(#selected)..' selected • tap to add or remove')
+ end
+ local function updateCanvas()
+  list.CanvasSize=UDim2.new(0,0,0,layout.AbsoluteContentSize.Y+8)
+ end
+ listen(layout:GetPropertyChangedSignal('AbsoluteContentSize'),updateCanvas)
+ for i,name in ipairs(options) do
+  local option=Instance.new('TextButton',list)
+  option.Name='Option_'..tostring(i); option.LayoutOrder=i
+  option.Size=UDim2.new(1,-6,0,32); option.BackgroundColor3=theme.PANEL3
+  option.BorderSizePixel=0; option.TextColor3=theme.WHITE
+  option.TextSize=11; option.Font=Enum.Font.Gotham
+  option.TextXAlignment=Enum.TextXAlignment.Left
+  option.TextTruncate=Enum.TextTruncate.AtEnd
+  option.AutoButtonColor=true; option.ZIndex=4
+  Instance.new('UICorner',option).CornerRadius=UDim.new(0,6)
+  rows[#rows+1]={button=option,name=name}
+  listen(option.Activated,function()
+   local value,reason
+   if single then value={name} else value,reason=self:Toggle(readSelected(),name,25) end
+   if not value then
+    if UI and UI.ShowPopup then UI:ShowPopup(reason,4) end
+    return
+   end
+   if beforeChange then pcall(beforeChange) end
+   local ok,result=pcall(setSelected,value)
+   if not ok then
+    if UI and UI.ShowPopup then UI:ShowPopup('Could not apply selection. Check the runtime log.',4) end
+    return
+   end
+   if result==false then return end
+   redraw()
+   if single then self:Close() end
+  end)
+ end
+ local function filter()
+  local matches={}
+  for _,name in ipairs(self:Filter(options,search.Text)) do matches[name]=true end
+  for _,entry in ipairs(rows) do entry.button.Visible=matches[entry.name]==true end
+  list.CanvasPosition=Vector2.new(0,0)
+  task.defer(updateCanvas)
+ end
+ listen(search:GetPropertyChangedSignal('Text'),filter)
+ if camera then
+  listen(camera:GetPropertyChangedSignal('ViewportSize'),function() self:Close() end)
+ end
+ redraw(); filter(); updateCanvas()
+end
+function Choice:Bind(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single,renderSelection,useCatalog)
+ local function refresh()
+  if activeButton==button then self:Close() end
+  local selected=getSelected()
+  if type(selected)~='table' then selected={} end
+  if renderSelection then
+   pcall(renderSelection,selected)
+  else
+   button.Text=#selected==0 and 'Select...' or (#selected==1 and selected[1] or tostring(#selected)..' selected')
+  end
+ end
+ local connection=button.Activated:Connect(function()
+  if activeButton==button then self:Close()
+  else self:Show(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,single,useCatalog,renderSelection) end
+ end)
+ if track then track(connection) end
+ return refresh
+end
 function Choice:Build(parent,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single)
  local row=Instance.new('Frame',parent); row.Name='DropdownRow'; row.Size=UDim2.new(1,-4,0,36)
  row.BackgroundColor3=theme.PANEL; row.BorderSizePixel=0
@@ -133,73 +324,17 @@ function Choice:Build(parent,label,getOptions,getSelected,setSelected,beforeChan
  local title=Instance.new('TextLabel',row); title.BackgroundTransparency=1
  title.Position=UDim2.new(0,10,0,0); title.Size=UDim2.new(0.42,-10,1,0)
  title.Text=label; title.TextSize=12; title.Font=Enum.Font.Gotham; title.TextColor3=theme.WHITE
- title.TextXAlignment=Enum.TextXAlignment.Left
+ title.TextXAlignment=Enum.TextXAlignment.Left; title.TextTruncate=Enum.TextTruncate.AtEnd
  local button=Instance.new('TextButton',row); button.Position=UDim2.new(0.42,0,0,4)
  button.Size=UDim2.new(0.58,-8,1,-8); button.BackgroundColor3=theme.PANEL2
  button.TextColor3=theme.WHITE; button.TextSize=12; button.Font=Enum.Font.Gotham
  button.TextTruncate=Enum.TextTruncate.AtEnd; button.BorderSizePixel=0
  Instance.new('UICorner',button).CornerRadius=UDim.new(0,6)
- local function refresh()
-  local selected=getSelected()
+ local function render(selected)
   button.Text=#selected==0 and 'Select...' or (#selected==1 and selected[1] or tostring(#selected)..' selected')
  end
+ local refresh=self:Bind(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single,render,true)
  refresh()
- track(button.MouseButton1Click:Connect(function()
-  self:Close()
-  overlay=Instance.new('ScreenGui',game:GetService('Players').LocalPlayer:WaitForChild('PlayerGui'))
-  overlay.Name='WhiteHubChoices'; overlay.IgnoreGuiInset=true; overlay.ResetOnSpawn=false; overlay.DisplayOrder=100
-  local outside=Instance.new('TextButton',overlay); outside.BackgroundTransparency=1; outside.Text=''
-  outside.Size=UDim2.new(1,0,1,0)
-  connections[#connections+1]=outside.MouseButton1Click:Connect(function() self:Close() end)
-  local panel=Instance.new('Frame',overlay); panel.Active=true; panel.ZIndex=2
-  panel.BackgroundColor3=theme.PANEL2; panel.BorderSizePixel=0
-  local view=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(640,360)
-  local width,height=math.min(280,view.X-16),math.min(224,view.Y-16)
-  local p=button.AbsolutePosition; local size=button.AbsoluteSize
-  panel.Size=UDim2.new(0,width,0,height)
-  panel.Position=UDim2.new(0,math.max(8,math.min(p.X,view.X-width-8)),0,math.max(8,math.min(p.Y+size.Y,view.Y-height-8)))
-  Instance.new('UICorner',panel).CornerRadius=UDim.new(0,8)
-  if workspace.CurrentCamera then
-   connections[#connections+1]=workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Connect(function() self:Close() end)
-  end
-  local search=Instance.new('TextBox',panel); search.ZIndex=3; search.Size=UDim2.new(1,-12,0,28)
-  search.Position=UDim2.new(0,6,0,6); search.BackgroundColor3=theme.PANEL; search.TextColor3=theme.WHITE
-  search.PlaceholderText='Search...'; search.Text=''; search.TextSize=12; search.Font=Enum.Font.Gotham
-  search.ClearTextOnFocus=false; search.BorderSizePixel=0
-  local list=Instance.new('ScrollingFrame',panel); list.ZIndex=3; list.BackgroundTransparency=1; list.BorderSizePixel=0
-  list.Position=UDim2.new(0,6,0,38); list.Size=UDim2.new(1,-12,1,-44); list.ScrollBarThickness=3
-  local layout=Instance.new('UIListLayout',list); layout.Padding=UDim.new(0,2); layout.SortOrder=Enum.SortOrder.LayoutOrder
-  local options=catalog:Names(getOptions(),getSelected()); local rows={}
-  local function mark()
-   local selected=getSelected()
-   for _,entry in ipairs(rows) do entry.button.Text=(table.find(selected,entry.name) and '[x] ' or '[ ] ')..entry.name end
-   refresh()
-  end
-  for i,name in ipairs(options) do
-   local option=Instance.new('TextButton',list); option.ZIndex=4; option.LayoutOrder=i
-   option.Size=UDim2.new(1,-5,0,26); option.BackgroundColor3=theme.PANEL3; option.BorderSizePixel=0
-   option.TextColor3=theme.WHITE; option.TextSize=11; option.Font=Enum.Font.Gotham
-   option.TextXAlignment=Enum.TextXAlignment.Left; option.TextTruncate=Enum.TextTruncate.AtEnd
-   rows[#rows+1]={button=option,name=name}
-   connections[#connections+1]=option.MouseButton1Click:Connect(function()
-    local value,reason
-    if single then value={name} else value,reason=self:Toggle(getSelected(),name,25) end
-    if not value then UI:ShowPopup(reason,4); return end
-    if beforeChange then beforeChange() end
-    if setSelected(value)==false then return end
-    mark(); if single then self:Close() end
-   end)
-  end
-  local function filter()
-   local matches={}; for _,name in ipairs(self:Filter(options,search.Text)) do matches[name]=true end
-   local count=0
-   for _,entry in ipairs(rows) do entry.button.Visible=matches[entry.name]==true; if entry.button.Visible then count=count+1 end end
-   list.CanvasSize=UDim2.new(0,0,0,count*28); list.CanvasPosition=Vector2.new(0,0)
-  end
-  connections[#connections+1]=search:GetPropertyChangedSignal('Text'):Connect(filter)
-  connections[#connections+1]=row.AncestryChanged:Connect(function() self:Close() end)
-  mark(); filter()
- end))
  return button,refresh
 end
 return Choice
@@ -1250,7 +1385,7 @@ local function ensureDropdownContainer()
     return dropdownContainer
 end
 
--- Styled dropdown with auto-close on selection (versão corrigida)
+-- All compact dropdowns use the same right-side picker as multi-select controls.
 local function MakeStyledDropdown(parent, labelText, options, callback)
     local holder = Instance.new("Frame")
     holder.Name = "DropdownRow"
@@ -1281,7 +1416,7 @@ local function MakeStyledDropdown(parent, labelText, options, callback)
     dropdownBtn.Position = UDim2.new(0.46,0,0,0)
     dropdownBtn.BackgroundColor3 = THEME.PANEL3
     dropdownBtn.BorderSizePixel = 0
-    dropdownBtn.Text = options[1] or "None"
+    dropdownBtn.Text = (options and options[1]) or "None"
     dropdownBtn.TextColor3 = THEME.WHITE
     dropdownBtn.TextSize = 11
     dropdownBtn.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1292,101 +1427,29 @@ local function MakeStyledDropdown(parent, labelText, options, callback)
     btnStroke.Color = THEME.GOLD_DARK
     btnStroke.Thickness = 1.2
 
-    local currentOptions = options
-    local menu = nil
-    local outsideConnection = nil
-
-    local function hideMenu()
-        if outsideConnection then
-            outsideConnection:Disconnect()
-            outsideConnection = nil
-        end
-        if menu then
-            menu:Destroy()
-            menu = nil
-        end
+    local currentOptions = options or {}
+    local function getSelected()
+        local selected = dropdownBtn.Text
+        return table.find(currentOptions, selected) and {selected} or {}
     end
-
-    local function showMenu()
-        hideMenu()
-        local container = ensureDropdownContainer()
-        menu = Instance.new("ScrollingFrame")
-        menu.BackgroundColor3 = THEME.PANEL2
-        menu.BorderSizePixel = 0
-        menu.ScrollBarThickness = 7
-        menu.Active = true
-        menu.ScrollingEnabled = true
-        menu.ScrollingDirection = Enum.ScrollingDirection.Y
-        menu.ScrollBarImageColor3 = THEME.GOLD
-        menu.ZIndex = 20
-        menu.Parent = container
-        Instance.new("UICorner", menu).CornerRadius = UDim.new(0,7)
-        local menuStroke = Instance.new("UIStroke", menu)
-        menuStroke.Color = THEME.GOLD
-        menuStroke.Thickness = 1.2
-
-        local menuLayout = Instance.new("UIListLayout", menu)
-        menuLayout.Padding = UDim.new(0,2)
-
-        for _, opt in ipairs(currentOptions) do
-            local btn = Instance.new("TextButton")
-            btn.Size = UDim2.new(1,-5,0,30)
-            btn.BackgroundColor3 = THEME.PANEL3
-            btn.Text = opt
-            btn.TextColor3 = THEME.WHITE
-            btn.TextSize = 14
-            btn.Font = Enum.Font.Gotham
-            btn.ZIndex = 21
-            btn.Parent = menu
-            Instance.new("UICorner", btn).CornerRadius = UDim.new(0,4)
-            btn.MouseButton1Click:Connect(function()
-                dropdownBtn.Text = opt
-                callback(opt)
-                hideMenu()
-            end)
-        end
-
-        local count = #currentOptions
-        local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
-            or Vector2.new(720, 520)
-        local height = math.min(math.max(count, 1)*32, math.max(100, viewport.Y*0.48), 280)
-        local width = math.min(280, math.max(120, viewport.X-16))
-        menu.Size = UDim2.fromOffset(width, height)
-        menu.CanvasSize = UDim2.fromOffset(0, count*32)
-        local btnAbsPos = dropdownBtn.AbsolutePosition
-        local btnSize = dropdownBtn.AbsoluteSize
-        -- Keep the full scrolling popup inside the display on mobile.
-        local x = math.clamp(btnAbsPos.X, 8, math.max(8, viewport.X-width-8))
-        local below = btnAbsPos.Y + btnSize.Y + 4
-        local above = btnAbsPos.Y-height-4
-        local y = below + height <= viewport.Y-8 and below
-            or (above >= 8 and above or math.clamp(below,8,math.max(8,viewport.Y-height-8)))
-        menu.Position = UDim2.fromOffset(x,y)
-
-        outsideConnection = UserInputService.InputBegan:Connect(function(input)
-            if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-            task.wait()
-            if not menu then return end
-            local mousePos = UserInputService:GetMouseLocation()
-            local p, s = menu.AbsolutePosition, menu.AbsoluteSize
-            if mousePos.X < p.X or mousePos.X > p.X + s.X or mousePos.Y < p.Y or mousePos.Y > p.Y + s.Y then
-                hideMenu()
-            end
-        end)
+    local function setSelected(values)
+        local selected = values and values[1]
+        dropdownBtn.Text = selected or "None"
+        if selected and callback then callback(selected) end
     end
-
-    dropdownBtn.MouseButton1Click:Connect(function()
-        if menu then hideMenu() else showMenu() end
-    end)
+    local function render(selected)
+        dropdownBtn.Text = selected[1] or "None"
+    end
+    local refresh = _choices:Bind(dropdownBtn,labelText,
+        function() return currentOptions end,getSelected,setSelected,
+        nil,UI,THEME,trackConnection,true,render,false)
 
     return dropdownBtn, function(newOptions)
-        hideMenu()
         currentOptions = newOptions or {}
-        if #currentOptions == 0 then
-            dropdownBtn.Text = "None"
-        elseif not table.find(currentOptions, dropdownBtn.Text) then
-            dropdownBtn.Text = currentOptions[1]
+        if not table.find(currentOptions, dropdownBtn.Text) then
+            dropdownBtn.Text = currentOptions[1] or "None"
         end
+        refresh()
     end
 end
 
