@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R10-PUCCI-ISABELLE-LIVE-ALIASES
+-- GAMEFEATURES-20261201-R11-PUCCI-BRANCH-SPECIFIC-TELEPORTS
 -- CATALOG-FALLBACK-20261201-V183-R1: 21 skins from YBA v1.81-v1.83 added; online Trello names refresh remains enabled.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 local Bundle = {}
@@ -1756,8 +1756,10 @@ local function liveNPCNames()
 end
 local NPC_TELEPORT_ALIASES={
     jotarotallestpeak={"Jotaro Kujo (6)","Jotaro (6)","Jotaro"},
-    pucci={"Enrico Pucci","Enrico Pucci (Diver Down)","Enrico Pucci (Heaven's Plan)"},
-    enricopucci={"Enrico Pucci (Diver Down)","Enrico Pucci (Heaven's Plan)"},
+    pucci={"Enrico Pucci"},
+    enricopucci={"Enrico Pucci"},
+    enricopuccidiverdown={"Enrico Pucci (Diver Down)","Enrico Pucci"},
+    enricopucciheavensplan={"Enrico Pucci (Heaven's Plan)","Enrico Pucci"},
     williamzeppeli={"Zeppeli"},
     isabelle={"Isabelle","Prestige Master Isabelle"},
 }
@@ -1805,6 +1807,13 @@ local function standFarmTeleportAuthorized(owner)
     if not config or config:Get("StandFarmEnabled")~=true then return false end
     if owner=="StandFarmAutoRequiem" and config:Get("StandFarmAutoRequiem")~=true then return false end
     if owner=="StandFarmAutoMIH" and config:Get("StandFarmAutoMIH")~=true then return false end
+    if config:Get("FarmEnabled")==true
+        or config:Get("EventItemsFarmEnabled")==true
+        or config:Get("QuestFarmEnabled")==true
+        or config:Get("NPCFarmEnabled")==true
+        or config:Get("AutoPrestige")==true then
+        return false
+    end
 
     local standFarm=modules and modules.StandFarm
     if not standFarm or type(standFarm.IsRunning)~="function" then return false end
