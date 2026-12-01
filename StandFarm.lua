@@ -473,7 +473,7 @@ local function notifyStorageWebhook(kind, checkpoint, slotLabel)
         elapsed = counters.elapsed,
         reason = verified
             and ("Manual transfer verified in " .. tostring(slotLabel))
-            or "Non-target skin detected; manual storage is required before another roll",
+            or "Valuable or unclassified skin detected; manual storage is required before another roll",
         manual_storage_required = not verified,
         manual_storage_verified = verified,
         manual_storage_slot = slotLabel,
@@ -1197,7 +1197,7 @@ local function ensureSelectedConsumable(token)
         return false, "Select at least one Stand Farm consumable"
     end
 
-    local currentIndex = table.find(activeConsumables, activeConsumable) or 0
+    local currentIndex = table.find(activeConsumables, activeConsumable) or 1
     -- Keep using the current source while it has stock. Only rotate when it runs out.
     for offset = 0, #activeConsumables - 1 do
         local index = ((currentIndex + offset - 1) % #activeConsumables) + 1
@@ -1214,7 +1214,7 @@ local function ensureSelectedConsumable(token)
     -- No selected source is currently owned. Try each selected source in order;
     -- Auto Restock/Server Hop stays on the existing shared path.
     local failures = {}
-    for offset = 1, #activeConsumables do
+    for offset = 0, #activeConsumables - 1 do
         local index = ((currentIndex + offset - 1) % #activeConsumables) + 1
         local name = activeConsumables[index]
         local ok, reason, changed = ensureItem(token, name)
@@ -1726,8 +1726,6 @@ function StandFarm:HasPendingWork()
 end
 
 function StandFarm:GetStatus()
-    local targets = {}
-    for index, name in ipairs(activeTargets) do targets[index] = name end
     local counters=metricSnapshot()
     counters.hops=chain.hops
     counters.pity_delta=readPity() and counters.startPity and readPity()-counters.startPity or nil
@@ -1740,7 +1738,8 @@ function StandFarm:GetStatus()
         hopping = hopInFlight > 0,
         metrics=counters,recovering=recovering,awaiting_transfer=awaitingTransfer,
         consumables = copyNames(activeConsumables),
-        targets = {}, pending_item = pending and pending.name or nil,
+        keep_valuable_skin = config and config:Get("StandFarmKeepValuableSkin") == true,
+        pending_item = pending and pending.name or nil,
         manual_storage_required = manualStorageCheckpoint ~= nil,
         manual_storage_stand = manualStorageCheckpoint and manualStorageCheckpoint.stand or nil,
         manual_storage_skin = manualStorageCheckpoint and manualStorageCheckpoint.skin or nil,
