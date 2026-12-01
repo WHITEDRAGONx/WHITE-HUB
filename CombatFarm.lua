@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R17-MIH-DIALOGUE-STATE-GUARDS
+-- COMBAT-STANDFARM-20261201-R18-NORMALIZED-PUCCI-NPC-TARGETS
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R17-MIH-DIALOGUE-STATE-GUARDS
+-- COMBAT-STANDFARM-20261201-R18-NORMALIZED-PUCCI-NPC-TARGETS
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R17-MIH-DIALOGUE-STATE-GUARDS; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R18-NORMALIZED-PUCCI-NPC-TARGETS; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2640,7 +2640,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
                         failure=("Unknown Pucci objective progress %d/%d; no NPC target was guessed"):format(p,m)
                         break
                     end
-                    local target=getClosestNPC(targetName)
+                    local target=getClosestNPCByAliases({targetName})
                     local spawnDeadline=tick()+90
                     local nextLog=tick()+20
                     while isTokenActive(token,"StandFarm") and not target and tick()<spawnDeadline do
@@ -2649,7 +2649,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
                             moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Waiting for exact NPC spawn: "..targetName)
                         end
                         task.wait(0.25)
-                        target=getClosestNPC(targetName)
+                        target=getClosestNPCByAliases({targetName})
                     end
                     if not isTokenActive(token,"StandFarm") then break end
                     if not target then
