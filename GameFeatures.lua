@@ -1408,7 +1408,7 @@ function Community:StartPilot()
     return true,"Stand Pilot ON: native StandAttach keeps the Stand 35 studs above the character. Character gravity/collisions stay unchanged."
 end
 
-function Community:SetAntiAFK(on)function Community:SetAntiAFK(on)
+function Community:SetAntiAFK(on)
     if config then config:Set("CommunityAntiAFK", on==true) end
     disconnect(afkConnection);afkConnection=nil
     if on then
