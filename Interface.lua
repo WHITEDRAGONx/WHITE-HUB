@@ -2000,7 +2000,6 @@ function UI:Create()
 
     do
     local FarmPage = StandPage
-    local FarmPage = StandPage
     MakeSection(FarmPage, "STAND FARM")
 
     local function stopStandFarmForSettingsChange()
