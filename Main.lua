@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R70-AUTO-REQUiem-TARGET-FILTER")
+LOG("BOOT", "Main loader build MAIN-20261201-R71-CLEANHOP-TRANSFER-VALIDATION")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1302,7 +1302,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        expectedMarker = "CORE-SERVICES-20261201-R7-CLEANHOP-MANDATORY-VALID-PIN",
+        expectedMarker = "CORE-SERVICES-20261201-R8-CLEANHOP-TRANSFER-VALIDATION",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
@@ -1326,7 +1326,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R23-AUTO-REQUiem-TARGET-FILTER",
+        expectedMarker = "STAND-FARM-20261201-R24-CLEANHOP-TRANSFER-REASONS",
     },
     {
         key = "GameFeatures",
