@@ -1,3 +1,12 @@
+## Main R89 / GameFeatures R16 — official tier catalog row validation — 2026-12-01
+
+- GameFeatures now uses one normalization function for both tier-catalog indexing and all public skin lookups. The symbol-only official skin name receives a stable `raw:` key instead of being dropped or becoming unreachable.
+- The v1.81 parser counts non-empty source rows, parsed records, malformed rows, duplicate keys, empty keys, indexed entries, and unreachable entries. Boot fails with those diagnostics if any row is dropped or cannot be retrieved.
+- The catalog is checked against the expected 255 processed rows only after indexing and lookup consistency checks pass.
+- Main R89 pins the GameFeatures R16 marker. The original public loader URL, runtime cache-buster, module order, exports, and initialization order are preserved.
+- Static parser checks only. Volt/Roblox boot validation is still required.
+- Scope note: the GameFeatures R16 source supplied for this release still contains the previous Stand Pilot implementation that disables native StandAttach constraints and creates `WhiteHubPilotBodyFollow`. The separate attachment-preserving Pilot change is not included in this R16 file and is not claimed by this release entry.
+
 ## Stand Pilot attachment safety + scoped reports — 2026-12-01
 
 - Stand Pilot no longer disables YBA's native StandAttach constraints. It offsets the character-side alignment target by 35 studs, preserving the native physical link and refusing unsupported constraint layouts without detaching the Stand.
