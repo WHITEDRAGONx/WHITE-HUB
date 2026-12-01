@@ -1375,7 +1375,7 @@ local function autoStoryStep()
             local function collectAndSell(toolName, amount)
                 if countItems(toolName) <= amount then
                     if LocalPlayer.PlayerStats.Money.Value>=5000 then return true end
-                    farmItem(toolName, 1)
+                    farmItem(toolName, 1, true)
                     endDialogue("Merchant", "Dialogue5", "Option2")
                     return true
                 end
