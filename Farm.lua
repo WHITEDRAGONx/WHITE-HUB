@@ -576,7 +576,7 @@ end
 
 -- Synchronous handoff from StandFarm. It never enables the normal phases,
 -- sells/buys, changes persistent item filters, or hops with a result in flight.
-function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
+function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
     local allowedNames = { ["Rokakaka"]=true, ["Mysterious Arrow"]=true,
         ["Rib Cage of The Saint's Corpse"]=true }
     if ownerKind=="stand" then allowedNames["Lucky Arrow"]=true end
@@ -584,6 +584,13 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
         return false,"Invalid Stand Farm dry-server callback"
     end
     local prestige=ownerKind=="prestige"
+    local sellableOnly = prestige and countMode == "sellable"
+    local function itemCount()
+        if sellableOnly and type(_inventory.CountSellable) == "function" then
+            return _inventory:CountSellable(name)
+        end
+        return _inventory:Count(name)
+    end
     if prestige then allowedNames[name]=(_inventory:GetMax(name) or 0)>0 and name~="Lucky Arrow" and name~="Lucky Stone Mask" end
     required=prestige and math.min(tonumber(required) or 1,_inventory:GetMax(name) or 1) or 1
     if required<1 or required>50 or required%1~=0 then return false,"Invalid restock amount" end
@@ -618,7 +625,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
         local nextHopAttemptAt=startedAt+WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER
 
         while permitted() do
-            local currentCount=_inventory:Count(name)
+            local currentCount=itemCount()
             if currentCount>=required then
                 moduleLog("INFO",("[Farm][%s] Stock confirmed: %s %d/%d after %d attempt(s), %.1fs")
                     :format(restockLogTag,tostring(name),currentCount,required,attempts,tick()-startedAt))
@@ -669,9 +676,9 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
                 if candidate then
                     attempts=attempts+1
                     movementUsed=true
-                    local beforeCount=_inventory:Count(name)
+                    local beforeCount=itemCount()
                     local callOk,collectResult=pcall(CollectItem,candidate,index,permitted)
-                    local afterCount=_inventory:Count(name)
+                    local afterCount=itemCount()
                     if afterCount>=required then
                         moduleLog("INFO",("[Farm][%s] %s confirmed after pickup %d/%d")
                             :format(restockLogTag,tostring(name),afterCount,required))
@@ -695,7 +702,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
             end
 
             if ownerKind=="stand" and now-lastProgressAt>=NO_ITEM_TIMEOUT then
-                local finalCount=_inventory:Count(name)
+                local finalCount=itemCount()
                 if finalCount>=required then
                     moduleLog("INFO",("[Farm][StandRestock] Stock confirmed during dry-server check: %s %d/%d")
                         :format(tostring(name),finalCount,required))
@@ -718,7 +725,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
             if prestige and now-lastMatchingSpawnAt>=WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER
                 and now>=nextHopAttemptAt then
                 nextHopAttemptAt=now+WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER
-                local currentCount=_inventory:Count(name)
+                local currentCount=itemCount()
                 local runtime=_modules and _modules.AutoPrestigeRuntime
                 moduleLog("WARN",("[Farm][PrestigeRestock] No valid %s spawn for %.0fs; requesting a different server (%d/%d stock).")
                     :format(tostring(name),now-lastMatchingSpawnAt,currentCount,required))
@@ -738,7 +745,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
                 nextStatusAt=tick()+30
                 local noSpawnFor=math.max(0,tick()-lastMatchingSpawnAt)
                 moduleLog("INFO",("[Farm][PrestigeRestock] Still waiting for %s: %d/%d stock, %d attempt(s), %.0fs elapsed; no valid spawn %.0fs; server hop at %.0fs without a spawn.")
-                    :format(tostring(name),_inventory:Count(name),required,attempts,tick()-startedAt,
+                    :format(tostring(name),itemCount(),required,attempts,tick()-startedAt,
                         noSpawnFor,math.max(0,WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER-noSpawnFor)))
             end
             task.wait(0.25)
