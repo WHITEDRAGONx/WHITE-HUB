@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R81-AUTO-MIH-RESUME-RECOVERY")
+LOG("BOOT", "Main loader build MAIN-20261201-R82-MIH-SHOP-JOTARO-RESUME")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1323,17 +1323,17 @@ local moduleFiles = {
     {
         key = "Inventory",
         file = "Inventory.lua",
-        expectedMarker = "SALE-20261201-R2-ZERO-DELAY-UNPACED",
+        expectedMarker = "SALE-20261201-R3-MIH-SAFE-SELL-FILTER",
     },
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R29-STALE-TASK-RESUME-SUMMON-STATE",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R30-MIH-PATH-TO-HEAVEN-RESUME",
     },
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R28-MIH-RETRY-PRESERVE-STAND",
+        expectedMarker = "STAND-FARM-20261201-R29-MIH-SHOP-PURCHASE-MONEY-FARM",
     },
     {
         key = "GameFeatures",
@@ -1347,7 +1347,7 @@ local moduleFiles = {
     {
         key = "Farm",
         file = "Farm.lua",
-        expectedMarker = "PICKUP-TUNE-20261201-R4-STAND-CONSUMABLE-SNAPSHOT-SWEEP",
+        expectedMarker = "PICKUP-TUNE-20261201-R5-MIH-MONEY-FARM",
     },
 }
 
