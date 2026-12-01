@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R2-OPT-IN-SPY-LAZY-SCAN
+-- CORE-SERVICES-20261201-R3-STANDFARM-MULTI-CONSUMABLES
 local Bundle = {}
 
 do
@@ -45,13 +45,11 @@ local Defaults = {
     CommunityAntiAFK = false, -- Explicit opt-in; no kick/ban immunity claimed.
     -- Stand Farm starts OFF; an explicitly saved ON choice resumes through guarded startup.
     StandFarmEnabled = false,
-    StandFarmTarget = "",
-    StandFarmTargets = {},
-    StandFarmConsumable = "Mysterious Arrow",
-    StandFarmUseLuckyArrow = false, -- Explicit opt-in; never consume or restock Lucky Arrow otherwise.
+    StandFarmConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"},
+    StandFarmUseLuckyArrow = false, -- Explicit opt-in; selected Lucky Arrows cannot be consumed without authorization.
+    StandFarmKeepValuableSkin = true, -- Preserve A-tier+ community value skins; unknown names fail safe.
     StandFarmAutoRestock = false, -- Uses Item Farm collection and the shared ServerHop pipeline.
     StandFarmMaxHops = 3, -- Internal safety ceiling for one-use Stand Farm transfers.
-    StandFarmSkinTargets = {}, -- Exact Stand + skin wishlist; non-target skins remain protected.
     StandFarmRestockPendingItem = "", -- Non-secret restart notice, never a resume command.
     StandFarmPityLimit = 20,
 
@@ -92,6 +90,8 @@ end
 
 local function ApplyDefaults(data)
     data = type(data) == "table" and data or {}
+    local hadConsumableList = type(data.StandFarmConsumables) == "table"
+    local legacyConsumable = data.StandFarmConsumable
 
     for key, default in pairs(Defaults) do
         if key ~= "SellItems" then
@@ -140,6 +140,43 @@ local function ApplyDefaults(data)
     if type(data.AutoSkills) ~= "table" then data.AutoSkills = {} end
     if type(data.SellItems) ~= "table" then data.SellItems = {} end
     if type(data.StandFarmUseLuckyArrow) ~= "boolean" then data.StandFarmUseLuckyArrow = false end
+    if type(data.StandFarmKeepValuableSkin) ~= "boolean" then data.StandFarmKeepValuableSkin = true end
+
+    local allowedStandConsumables = {
+        ["Mysterious Arrow"] = true,
+        ["Rib Cage of The Saint's Corpse"] = true,
+        ["Lucky Arrow"] = true,
+    }
+    if not hadConsumableList then
+        if allowedStandConsumables[legacyConsumable] then
+            data.StandFarmConsumables = {legacyConsumable}
+        else
+            data.StandFarmConsumables = cloneTable(Defaults.StandFarmConsumables)
+        end
+    end
+    local cleanConsumables, seenConsumables = {}, {}
+    local rawConsumables = type(data.StandFarmConsumables) == "table" and data.StandFarmConsumables or {}
+    local validConsumableList = #rawConsumables <= 3
+    for index, value in pairs(rawConsumables) do
+        if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #rawConsumables
+            or not allowedStandConsumables[value] or seenConsumables[value] then
+            validConsumableList = false
+            break
+        end
+        if value ~= "Lucky Arrow" or data.StandFarmUseLuckyArrow then
+            cleanConsumables[#cleanConsumables + 1] = value
+        end
+        seenConsumables[value] = true
+    end
+    if not validConsumableList then
+        cleanConsumables = cloneTable(Defaults.StandFarmConsumables)
+    end
+    data.StandFarmConsumables = cleanConsumables
+    data.StandFarmConsumable = nil
+    data.StandFarmTarget = nil
+    data.StandFarmTargets = nil
+    data.StandFarmSkinTargets = nil
+
     local standPityLimit=tonumber(data.StandFarmPityLimit)
     if not standPityLimit or standPityLimit~=standPityLimit or standPityLimit%1~=0
         or standPityLimit<0 or standPityLimit>10000 then
@@ -148,7 +185,7 @@ local function ApplyDefaults(data)
         data.StandFarmPityLimit=standPityLimit
     end
 
-    -- Retire the former split Stand/Shiny and manual restock-hop controls.
+    -- Retire old single-target and single-consumable Stand Farm controls.
     data.StandFarmMode = nil
     data.StandFarmRestockHop = nil
     data.StandFarmResumeAfterHop = nil
@@ -176,6 +213,11 @@ function Config:Load()
         local migrateStandFarm = result.StandFarmMode ~= nil
             or result.StandFarmRestockHop ~= nil
             or result.StandFarmResumeAfterHop ~= nil
+            or result.StandFarmConsumable ~= nil
+            or result.StandFarmConsumables == nil
+            or result.StandFarmTarget ~= nil or result.StandFarmTargets ~= nil
+            or result.StandFarmSkinTargets ~= nil
+            or result.StandFarmKeepValuableSkin == nil
         _data = ApplyDefaults(result)
         if migrateStandFarm then self:Save() end
         print("[Config] Loaded from file.")
@@ -1806,7 +1848,7 @@ local Transfer = {}
 local FILE = "WHITE_STAND_TRANSFER.json"
 local MARKER = "WHITE_HUB_STAND_TRANSFER_V1"
 local FIELDS = {id=true,created=true,expires=true,place=true,origin=true,destination=true,
-    hops=true,maxHops=true,visited=true,mode=true,source=true,targets=true,skins=true,
+    hops=true,maxHops=true,visited=true,mode=true,source=true,consumables=true,targets=true,skins=true,
     pityLimit=true,stand=true,pity=true,metrics=true}
 local METRICS = {attempts=true,arrows=true,luckyArrows=true,ribs=true,rokas=true,rolls=true,restocks=true,
     elapsed=true,startPity=true,lastStand=true,lastSkin=true}
@@ -1857,7 +1899,14 @@ function Transfer:Validate(value)
     if value.mode~="stand" and value.mode~="shiny" then return false end
     if value.source~="Mysterious Arrow" and value.source~="Rib Cage of The Saint's Corpse"
         and value.source~="Lucky Arrow" then return false end
-    if not list(value.targets,25) or not list(value.skins,25) or (value.mode=="stand" and #value.targets==0)
+    local consumables = value.consumables or {value.source}
+    if not list(consumables,3) or #consumables==0 or not table.find(consumables,value.source) then return false end
+    for _,item in ipairs(consumables) do
+        if item~="Mysterious Arrow" and item~="Rib Cage of The Saint's Corpse" and item~="Lucky Arrow" then
+            return false
+        end
+    end
+    if not list(value.targets,25) or not list(value.skins,25)
         or not integer(value.pityLimit,0,10000) or not name(value.stand,100)
         or not integer(value.pity,0,10000) or type(value.metrics)~="table" then return false end
     for k,v in pairs(value.metrics) do
