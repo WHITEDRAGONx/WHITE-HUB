@@ -1632,7 +1632,7 @@ local function landmarkMatches(name, landmark)
             or n:find("travellingmerchant",1,true)~=nil
     elseif landmark=="arcade" then
         -- Narancia is physically inside the Arcade. Never use the roof pivot.
-        return n=="naranciaghirga" or n=="thearcade" or n=="arcade" or n=="itemmachine"
+        return n=="naranciaghirga" or n=="narancia" or n=="thearcade" or n=="arcade" or n=="itemmachine"
     end
     return false
 end
