@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R16-AUTO-MIH-LIVE-TOGGLE
+-- SILVER-V5-PUBLIC-20261201-UX-R17-MIH-AUTO-START
 local Bundle = {}
 
 do
@@ -2096,19 +2096,6 @@ function UI:Create()
     end)
 
     MakeSection(FarmPage, "EVOLUTIONS")
-    local function hasSelectedEvolutionTarget(name)
-        local selectedStands = selectedStandTargets()
-        if table.find(selectedStands, name) then return true end
-        local selectedSkins = _config and _config:Get("StandFarmSkinTargets")
-        if type(selectedSkins) ~= "table" then return false end
-        if table.find(selectedSkins, name) then return true end
-        if not _catalog or type(_catalog.GetStandForSkin)~="function" then return false end
-        for _,skinName in ipairs(selectedSkins) do
-            local ok,mapped=pcall(function() return _catalog:GetStandForSkin(skinName) end)
-            if ok and mapped==name then return true end
-        end
-        return false
-    end
     local requiemInfo = UI:AddLabel(FarmPage,
         "Auto Requiem detects your equipped Stand automatically and uses the Requiem Arrow for supported base Stands. No Stand or skin target selection is required. Complete Rin's SBR unlock manually; the race is not automated.")
     requiemInfo.TextWrapped = true
@@ -2121,22 +2108,14 @@ function UI:Create()
         end)
 
     local mihInfo = UI:AddLabel(FarmPage,
-        "Auto MIH preserves Whitesnake/C-Moon and runs Pucci's quest plus the Heaven's Plan boss sequence. Keep C-Moon equipped for the final Pucci dialogue. Missing Corpse Parts are reported before the Heaven Dimension step.")
+        "Auto MIH does not require selecting Made in Heaven or a skin. When enabled, a Whitesnake roll is preserved and automatically starts Pucci's Green Baby quests; C-Moon then continues Heaven's Plan. Keep C-Moon equipped for the final Pucci dialogue.")
     mihInfo.TextWrapped = true
     mihInfo.Size = UDim2.new(1, -4, 0, 42)
     mihInfo.TextYAlignment = Enum.TextYAlignment.Top
     MakeToggle(FarmPage, "Auto MIH",
         _config and _config:Get("StandFarmAutoMIH") == true, function(enabled)
-            -- Validate before changing any running feature. A rejected Auto MIH
-            -- toggle must not stop an otherwise healthy Stand Farm worker.
-            if enabled and not hasSelectedEvolutionTarget("Made in Heaven") then
-                if _config then _config:Set("StandFarmAutoMIH", false) end
-                UI:SetToggleValue("Auto MIH", false)
-                UI:ShowPopup("Select Made in Heaven as a Stand target or select a skin whose catalog category maps to Made in Heaven. Stand Farm was left running.", 6)
-                return
-            end
-            -- The Stand Farm loop reads this progression flag live between rolls;
-            -- no worker restart is needed when Auto MIH is switched on/off.
+            -- The progression is automatic: no Made in Heaven target/skin selection
+            -- is required, and the running Stand Farm reads this flag live.
             if _config then _config:Set("StandFarmAutoMIH", enabled) end
         end)
     local requiemExceptionInfo = UI:AddLabel(FarmPage,
