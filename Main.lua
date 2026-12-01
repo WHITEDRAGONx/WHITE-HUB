@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R87-MIH-PUCCI-OBJECTIVE-WAIT")
+LOG("BOOT", "Main loader build MAIN-20261201-R88-GAMEFEATURES-TIER-CATALOG-FIX")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1338,7 +1338,7 @@ local moduleFiles = {
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R14-OFFICIAL-TIERLIST-V1-81",
+        expectedMarker = "GAMEFEATURES-20261201-R15-OFFICIAL-TIERLIST-UNICODE-KEY-FALLBACK",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
