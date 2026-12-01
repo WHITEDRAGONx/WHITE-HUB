@@ -131,14 +131,14 @@ local function matchesInventoryAlias(actualName, canonicalName)
 end
 
 local function inventoryTools()
-    local out = {}
+    local out, containers = {}, {}
     local backpack = Player and Player:FindFirstChildOfClass("Backpack")
     local character = Player and Player.Character
-    for _, container in ipairs({backpack, character}) do
-        if container then
-            for _, object in ipairs(container:GetChildren()) do
-                if object:IsA("Tool") then out[#out + 1] = object end
-            end
+    if backpack then containers[#containers + 1] = backpack end
+    if character then containers[#containers + 1] = character end
+    for _, container in ipairs(containers) do
+        for _, object in ipairs(container:GetChildren()) do
+            if object:IsA("Tool") then out[#out + 1] = object end
         end
     end
     return out
