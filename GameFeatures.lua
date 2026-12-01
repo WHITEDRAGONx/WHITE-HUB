@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R14-OFFICIAL-TIERLIST-V1-81
+-- GAMEFEATURES-20261201-R15-OFFICIAL-TIERLIST-UNICODE-KEY-FALLBACK
 -- OFFICIAL-TIERLIST-20261201-V1.81: all 255 PDF skin rows indexed by original Stand, rarity, points and tier.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 local Bundle = {}
@@ -1026,6 +1026,9 @@ for line in SKIN_TIER_DATA:gmatch("[^\r\n]+") do
         }
         info.tier=tierForPoints(info.totalPoints)
         local key=normalizeTierSkin(info.name)
+        -- Symbol-only official skin names normalize to an empty ASCII key; preserve
+        -- their lowercase raw name (without spaces) so they remain in the catalog.
+        if key=="" then key=string.lower(info.name):gsub("%s+","") end
         if key~="" and not skinTierByName[key] then
             skinTierEntries[#skinTierEntries+1]=info
             skinTierByName[key]=info
