@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R7-CLEANHOP-MANDATORY-VALID-PIN
+-- CORE-SERVICES-20261201-R8-CLEANHOP-TRANSFER-VALIDATION
 local Bundle = {}
 
 do
@@ -1473,6 +1473,17 @@ local function saveIds()
     end)
 end
 
+-- A server id is recorded before the destination callback runs. If the callback or a
+-- guard then refuses the transfer, the server was never visited: forget it again so
+-- repeated failed attempts do not exhaust the hourly NotSameServers cache.
+local function forgetServer(id)
+    local changed=false
+    for i=#AllIDs,2,-1 do
+        if tostring(AllIDs[i])==id then table.remove(AllIDs,i); changed=true end
+    end
+    if changed then saveIds() end
+end
+
 local function resetHourlyCacheIfNeeded()
     actualHour = os.date("!*t").hour
     if tonumber(AllIDs[1]) ~= tonumber(actualHour) then
@@ -1547,14 +1558,20 @@ local function TPReturner(canContinue, onDestination)
                 saveIds()
                 if canContinue and not canContinue() then
                     lastHopFailureReason = "Owner/feature guard changed after destination selection"
+                    forgetServer(id)
                     return false
                 end
+                lastHopFailureReason = nil
                 if onDestination and not onDestination(id) then
-                    lastHopFailureReason = "Destination callback rejected the server (transfer queue/guard not ready)"
+                    -- Keep the specific reason set by the destination callback, if any.
+                    lastHopFailureReason = lastHopFailureReason
+                        or "Destination callback rejected the server (transfer queue/guard not ready)"
+                    forgetServer(id)
                     return false
                 end
                 if canContinue and not canContinue() then
                     lastHopFailureReason = "Owner/feature guard changed before teleport submission"
+                    forgetServer(id)
                     return false
                 end
                 TeleportService:TeleportToPlaceInstance(PlaceID, id, Player)
@@ -1787,6 +1804,7 @@ function ServerHop:CleanHop(canContinue, onDestination)
             and (not canContinue or canContinue())
     end
 
+    local callbackRejected=false
     local function selected(id)
         if not permitted() or tostring(id)==originJob then
             lastHopFailureReason="ServerHop owner guard rejected the selected destination"
@@ -1796,8 +1814,11 @@ function ServerHop:CleanHop(canContinue, onDestination)
         if onDestination then
             local callbackOk,callbackAccepted,callbackReason=pcall(onDestination,id)
             if not callbackOk or callbackAccepted==false then
-                lastHopFailureReason="Destination callback rejected transfer: "
-                    ..tostring(callbackOk and callbackReason or callbackAccepted)
+                local detail
+                if not callbackOk then detail="callback error: "..tostring(callbackAccepted)
+                else detail=tostring(callbackReason or "no reason given") end
+                lastHopFailureReason="Destination callback rejected transfer: "..detail
+                callbackRejected=true
                 moduleLog("WARN","[CleanHop] "..lastHopFailureReason)
                 return false
             end
@@ -1815,6 +1836,9 @@ function ServerHop:CleanHop(canContinue, onDestination)
     local ok,requested=pcall(function()
         if TPReturner(permitted,selected) then return true end
         if not permitted() then return false end
+        -- A rejected callback is a state problem, not a server problem; another
+        -- server-list page cannot fix it, so do not spend another API request.
+        if callbackRejected then return false end
         if foundAnything~="" then
             if TPReturner(permitted,selected) then return true end
         end
@@ -1885,9 +1909,11 @@ local FILE = "WHITE_STAND_TRANSFER.json"
 local MARKER = "WHITE_HUB_STAND_TRANSFER_V1"
 local FIELDS = {id=true,created=true,expires=true,place=true,origin=true,destination=true,
     hops=true,maxHops=true,visited=true,mode=true,source=true,consumables=true,targets=true,skins=true,
-    pityLimit=true,stand=true,pity=true,metrics=true}
+    pityLimit=true,stand=true,pity=true,metrics=true,restockItem=true}
+-- requiems/greenBabies are counters created by StandFarm.newMetrics(); keep this
+-- whitelist in sync with that table or every restock transfer is rejected.
 local METRICS = {attempts=true,arrows=true,luckyArrows=true,ribs=true,rokas=true,rolls=true,restocks=true,
-    elapsed=true,startPity=true,lastStand=true,lastSkin=true}
+    elapsed=true,startPity=true,lastStand=true,lastSkin=true,requiems=true,greenBabies=true}
 
 local function integer(n, low, high)
     return type(n)=="number" and n==n and n>=low and n<=high and n%1==0
@@ -1920,43 +1946,64 @@ function Transfer:Available()
     return type(readfile)=="function" and type(writefile)=="function" and type(queueFunction())=="function"
         and service~=nil and type(service.GetTeleportSetting)=="function" and type(service.SetTeleportSetting)=="function"
 end
-function Transfer:Validate(value)
-    if type(value)~="table" then return false end
-    for k in pairs(value) do if not FIELDS[k] then return false end end
+local function check(value)
+    if type(value)~="table" then return false,"record is not a table" end
+    for k in pairs(value) do
+        if not FIELDS[k] then return false,"unknown field '"..tostring(k).."'" end
+    end
     local now=os.time()
-    if not name(value.id,36) or #value.id~=36 or not value.id:match("^[%x%-]+$")
-        or not integer(value.created,0,now+30) or not integer(value.expires,now+1,now+900)
-        or value.expires-value.created>900 or not integer(value.place,1,1e15)
-        or not name(value.origin,100) or not name(value.destination,100) or value.origin==value.destination
-        or not integer(value.maxHops,1,5) or not integer(value.hops,1,value.maxHops)
-        or not list(value.visited,5) or #value.visited~=value.hops
-        or value.visited[#value.visited]~=value.origin then return false end
-    for _,job in ipairs(value.visited) do if job==value.destination then return false end end
-    if value.mode~="stand" and value.mode~="shiny" then return false end
+    if not name(value.id,36) or #value.id~=36 or not value.id:match("^[%x%-]+$") then
+        return false,"invalid id"
+    end
+    if not integer(value.created,0,now+30) or not integer(value.expires,now+1,now+900)
+        or value.expires-value.created>900 then return false,"invalid created/expires" end
+    if not integer(value.place,1,1e15) then return false,"invalid place" end
+    if not name(value.origin,100) or not name(value.destination,100) or value.origin==value.destination then
+        return false,"invalid origin/destination"
+    end
+    if not integer(value.maxHops,1,5) or not integer(value.hops,1,value.maxHops) then
+        return false,"invalid hops/maxHops"
+    end
+    if not list(value.visited,5) or #value.visited~=value.hops
+        or value.visited[#value.visited]~=value.origin then return false,"invalid visited list" end
+    for _,job in ipairs(value.visited) do
+        if job==value.destination then return false,"destination already visited" end
+    end
+    if value.mode~="stand" and value.mode~="shiny" then return false,"invalid mode" end
     if value.source~="Mysterious Arrow" and value.source~="Rib Cage of The Saint's Corpse"
-        and value.source~="Lucky Arrow" then return false end
+        and value.source~="Lucky Arrow" then return false,"invalid source" end
+    -- Item being restocked (can be Rokakaka, which is not a roll source). Plain name only.
+    if value.restockItem~=nil and not name(value.restockItem,100) then return false,"invalid restockItem" end
     local consumables = value.consumables or {value.source}
-    if not list(consumables,3) or #consumables==0 or not table.find(consumables,value.source) then return false end
+    if not list(consumables,3) or #consumables==0 or not table.find(consumables,value.source) then
+        return false,"invalid consumables"
+    end
     for _,item in ipairs(consumables) do
         if item~="Mysterious Arrow" and item~="Rib Cage of The Saint's Corpse" and item~="Lucky Arrow" then
-            return false
+            return false,"invalid consumable '"..tostring(item).."'"
         end
     end
-    if not list(value.targets,25) or not list(value.skins,25)
-        or not integer(value.pityLimit,0,10000) or not name(value.stand,100)
-        or not integer(value.pity,0,10000) or type(value.metrics)~="table" then return false end
+    if not list(value.targets,25) or not list(value.skins,25) then return false,"invalid targets/skins" end
+    if not integer(value.pityLimit,0,10000) or not name(value.stand,100)
+        or not integer(value.pity,0,10000) or type(value.metrics)~="table" then
+        return false,"invalid pityLimit/stand/pity/metrics"
+    end
     for k,v in pairs(value.metrics) do
-        if not METRICS[k] then return false end
+        if not METRICS[k] then return false,"unknown metric '"..tostring(k).."'" end
         if k=="lastStand" or k=="lastSkin" then
-            if type(v)~="string" or #v>100 or v:find("%c") then return false end
+            if type(v)~="string" or #v>100 or v:find("%c") then return false,"invalid metric '"..k.."'" end
         elseif k=="elapsed" then
-            if type(v)~="number" or v~=v or v<0 or v>1e9 then return false end
-        elseif not integer(v,0,1e9) then return false end
+            if type(v)~="number" or v~=v or v<0 or v>1e9 then return false,"invalid metric 'elapsed'" end
+        elseif not integer(v,0,1e9) then return false,"invalid metric '"..tostring(k).."'" end
     end
     for _,k in ipairs({"attempts","arrows","ribs","rokas","rolls","restocks","elapsed"}) do
-        if type(value.metrics[k])~="number" then return false end
+        if type(value.metrics[k])~="number" then return false,"missing metric '"..k.."'" end
     end
     return true
+end
+function Transfer:Validate(value)
+    local ok,reason=check(value)
+    return ok==true,reason
 end
 function Transfer:Invalidate()
     local markerOk,value=marker("")
@@ -1973,14 +2020,22 @@ function Transfer:Read()
     return decoded and self:Validate(value) and value or nil
 end
 function Transfer:Issue(record)
-    if not self:Available() or not self:Validate(record) then return false end
+    if not self:Available() then
+        return false,"readfile/writefile/queue_on_teleport/TeleportSetting API unavailable"
+    end
+    local valid,why=check(record)
+    if not valid then return false,"record rejected: "..tostring(why) end
     local ok,raw=pcall(HttpService.JSONEncode,HttpService,record)
-    if not ok or #raw>10000 then return false end
-    if not pcall(writefile,FILE,raw) then return false end
+    if not ok or #raw>10000 then return false,"record could not be encoded or exceeds 10000 bytes" end
+    if not pcall(writefile,FILE,raw) then return false,"writefile failed for the transfer record" end
     local persisted=self:Read()
-    if not persisted or persisted.id~=record.id then self:Invalidate(); return false end
+    if not persisted or persisted.id~=record.id then
+        self:Invalidate(); return false,"transfer record could not be read back after writefile"
+    end
     local markerOk,value=marker(record.id)
-    if not markerOk or value~=record.id then self:Invalidate(); return false end
+    if not markerOk or value~=record.id then
+        self:Invalidate(); return false,"TeleportService setting marker could not be set/read"
+    end
     -- Only our public loader is queued. User strings/skin names are never code.
     local script=([[
 local ok,s=pcall(readfile,%q); if not ok then return end
@@ -1996,8 +2051,8 @@ loadstring(source)()
 ]]):format(FILE,record.id,FILE,record.id)
     local queued,result=pcall(queueFunction(),script)
     queued=queued and result~=false
-    if not queued then self:Invalidate() end
-    return queued
+    if not queued then self:Invalidate(); return false,"queue_on_teleport rejected the resume script" end
+    return true
 end
 function Transfer:Claim(place,job)
     local record=self:Read()
