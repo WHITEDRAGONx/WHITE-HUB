@@ -173,7 +173,7 @@ function Farm:Init(Modules)
     _webhook   = Modules.Webhook
     _halloween = Modules.HalloweenExchange
     _ui = Modules.UI
-    moduleLog("INFO", "[Farm] Build PICKUP-TUNE-20261201-R2-SHARED-ALL-COLLECTORS; Fast Pickup setting applies to Item/Event/Prestige/Stand restocks")
+    moduleLog("INFO", "[Farm] Build PICKUP-TUNE-20261201-R3-STAND-EARLY-HOP; shared Fast Pickup and 7s Stand Restock server search")
 end
 
 -- Config change detection
@@ -344,6 +344,28 @@ local function InitItemDetection()
         task.spawn(function() pcall(detect, model, true) end)
     end)
     table.insert(runtimeConnections, connection)
+end
+
+function Farm:HasSpawn(name)
+    if type(name)~="string" or name=="" or not ItemSpawnFolder then return false end
+    -- Use the same live spawn + prompt validation as the real collector.
+    for _,model in ipairs(ItemSpawnFolder:GetChildren()) do
+        local info=GetItemInfo(model)
+        if info and info.Name==name then
+            SpawnedItems[model]=info
+            return true
+        end
+    end
+    for model,info in pairs(SpawnedItems) do
+        if info and info.Name==name and model and model.Parent==ItemSpawnFolder then
+            local refreshed=GetItemInfo(model)
+            if refreshed and refreshed.Name==name then
+                SpawnedItems[model]=refreshed
+                return true
+            end
+        end
+    end
+    return false
 end
 
 local SAFE_SPOT = CFrame.new(978, -42, -49)
