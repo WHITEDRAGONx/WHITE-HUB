@@ -1,4 +1,5 @@
 -- BEGIN Dialogue
+-- AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES
 local Dialogue = (function()
 -- Scoped reuse of WHITE HUB's verified Stand dialogue primitives; Merchant untouched.
 local Driver={}
