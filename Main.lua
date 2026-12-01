@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R35-UNDERGROUND-STAND-PHYSICS")
+LOG("BOOT", "Main loader build MAIN-20261201-R36-SUSPENDED-PLAYER-STAND-GROUND-PHYSICS")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1196,7 +1196,7 @@ local moduleFiles = {
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS",
+        expectedMarker = "GAMEFEATURES-20261201-R8-SUSPENDED-PLAYER-STAND-GROUND-PHYSICS",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     {
