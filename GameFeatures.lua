@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
+-- GAMEFEATURES-20261201-R8-SUSPENDED-PLAYER-STAND-GROUND-PHYSICS
 local Bundle = {}
 
 do
@@ -1005,13 +1005,21 @@ function Community:StopPilot()
         disconnect(state[key])
     end
 
+    -- Remove the suspension force before moving the player back to a safe spot.
+    if state.bodyFollow and state.bodyFollow.Parent then
+        pcall(function() state.bodyFollow:Destroy() end)
+    end
+    if state.bodyAttachment and state.bodyAttachment.Parent then
+        pcall(function() state.bodyAttachment:Destroy() end)
+    end
+
     local currentCharacter=Player.Character==state.char
     local characterAlive=currentCharacter and state.hum and state.hum.Parent and state.hum.Health>0
     if state.hrp and state.hrp.Parent then
         pcall(function()
             if currentCharacter then
                 local destination=state.originalBodyCFrame
-                local standFrame=characterAlive and state.bodyPositionChanged and state.lastSafeStandCFrame or nil
+                local standFrame=characterAlive and state.lastSafeStandCFrame or nil
                 if standFrame then
                     local candidate=standFrame+Vector3.new(0,3,0)
                     local distance=(candidate.Position-state.originalBodyCFrame.Position).Magnitude
@@ -1027,11 +1035,22 @@ function Community:StopPilot()
         end)
     end
 
-    -- Restore the player's original collision map only after moving the body out
-    -- of the floor, then restore the native StandAttach constraints.
-    for part,previous in pairs(state.collisions or {}) do
+    -- Restore player collision/touch and Stand contact/anchoring exactly as captured.
+    for part,previous in pairs(state.playerParts or {}) do
         if part and part.Parent then
-            pcall(function() part.CanCollide=previous end)
+            pcall(function()
+                part.CanCollide=previous.CanCollide
+                part.CanTouch=previous.CanTouch
+                part.CanQuery=previous.CanQuery
+            end)
+        end
+    end
+    for part,previous in pairs(state.standParts or {}) do
+        if part and part.Parent then
+            pcall(function()
+                part.CanCollide=previous.CanCollide
+                part.Anchored=previous.Anchored
+            end)
         end
     end
     for object,previous in pairs(state.constraints or {}) do
@@ -1046,6 +1065,8 @@ function Community:StopPilot()
             standHumanoid.WalkSpeed=state.standWalkSpeed
             standHumanoid.JumpPower=state.standJumpPower
             standHumanoid.JumpHeight=state.standJumpHeight
+            standHumanoid.AutoRotate=state.standAutoRotate
+            standHumanoid.PlatformStand=state.standPlatformStand
         end)
     end
 
@@ -1075,8 +1096,8 @@ function Community:StopPilot()
     if self._pilotUI and self._pilotUI.SetToggleValue then
         pcall(function() self._pilotUI:SetToggleValue("Stand Pilot",false) end)
     end
-    log("INFO","[Pilot] Stopped; player restored above ground, collisions and native StandAttach constraints restored.")
-    return true,"Stand Pilot OFF. Player body and native Stand attachment restored."
+    log("INFO","[Pilot] Stopped; suspension tether removed and original player/Stand physics restored.")
+    return true,"Stand Pilot OFF. Player and Stand physics restored."
 end
 
 function Community:IsPiloting()
@@ -1157,22 +1178,21 @@ function Community:StartPilot()
         end
     end
     if #alignPositions~=1 or #alignOrientations==0 then
-        return abort("Expected one StandAttach AlignPosition and at least one AlignOrientation; Pilot remains OFF.")
+        return abort("Expected native StandAttach AlignPosition and AlignOrientation; Pilot remains OFF.")
     end
 
     local camera=workspace.CurrentCamera
     if not camera then return abort("Camera not ready.") end
 
-    local bodyHideOffset=35
+    local bodyOffset=35
     local safeFloorY=workspace.FallenPartsDestroyHeight+80
-    if root.Position.Y-bodyHideOffset<=safeFloorY then
-        return abort("Not enough safe vertical space below the Stand; Pilot was not started.")
+    if root.Position.Y-bodyOffset<=safeFloorY then
+        return abort("Not enough safe vertical space for the 35-stud player tether; Pilot was not started.")
     end
 
-    -- Never inherit stale objects from an interrupted previous Pilot session.
     for _,name in ipairs({"WhiteHubPilotBodyAttachment","WhiteHubPilotBodyFollow"}) do
         if c:FindFirstChild(name,true) then
-            return abort("A previous Pilot physics object remains ("..name.."); reload before retrying.")
+            return abort("A previous Pilot suspension object remains ("..name.."); reload before retrying.")
         end
     end
 
@@ -1197,15 +1217,17 @@ function Community:StartPilot()
     local state={
         char=c,stand=stand,root=root,controller=controller,hrp=hrp,hum=h,
         focus=focus,createdFocus=createdFocus,oldFocus=previousFocus,
-        constraints=constraints,collisions={},
+        constraints=constraints,playerParts={},standParts={},
         camera=camera,originalCameraType=camera.CameraType,
         originalSubject=camera.CameraSubject,
         originalBodyCFrame=hrp.CFrame,originalBodyAnchored=hrp.Anchored,
         standWalkSpeed=controller.WalkSpeed,
         standJumpPower=controller.JumpPower,
         standJumpHeight=controller.JumpHeight,
-        bodyHideOffset=bodyHideOffset,safeFloorY=safeFloorY,
-        bodyPositionChanged=false,lastSafeStandCFrame=root.CFrame,
+        standAutoRotate=controller.AutoRotate,
+        standPlatformStand=controller.PlatformStand,
+        bodyOffset=bodyOffset,safeFloorY=safeFloorY,
+        lastSafeStandCFrame=root.CFrame,
         animator=animator,animateDriver=animateDriver,animationCount=animationCount,
         lastJumpAt=0,walkReported=false,
     }
@@ -1214,26 +1236,88 @@ function Community:StartPilot()
     self._pilotStartCancelled=false
 
     local setupOk,setupError=pcall(function()
-        -- Detach the Stand from the player. The Stand Humanoid becomes the only
-        -- physical locomotion controller; the player body is a hidden anchored follower.
+        -- Detach the Stand spatially from the underground player. Keep the
+        -- constraints' original states in state and restore them on every exit.
         for object in pairs(constraints) do object.Enabled=false end
 
-        -- Keep the player rig inside the floor and non-collidable while piloting.
-        -- Save every original value so Stop/respawn/error can restore it.
+        -- The player is suspended below the Stand by a strong physics constraint.
+        -- It is not anchored or moved by CFrame while Pilot is active.
         for _,part in ipairs(c:GetDescendants()) do
             if part:IsA("BasePart") and not part:IsDescendantOf(stand) then
-                state.collisions[part]=part.CanCollide
+                state.playerParts[part]={
+                    CanCollide=part.CanCollide,
+                    CanTouch=part.CanTouch,
+                    CanQuery=part.CanQuery,
+                }
+                part.CanCollide=false
+                part.CanTouch=false
+                part.CanQuery=false
+            end
+        end
+
+        -- Make the Stand rig independently physical. Only its lower visible rig
+        -- parts become floor-contact parts; root/effects/accessories are excluded.
+        local boxCFrame,boxSize=stand:GetBoundingBox()
+        local bottomY=boxCFrame.Position.Y-boxSize.Y/2
+        local contactLimit=bottomY+math.max(1,boxSize.Y*0.38)
+        local contactParts={}
+        local lowestPart=nil
+        local lowestBottom=math.huge
+
+        local function insideAccessory(part)
+            local node=part.Parent
+            while node and node~=stand do
+                if node:IsA("Accessory") then return true end
+                node=node.Parent
+            end
+            return false
+        end
+
+        for _,part in ipairs(stand:GetDescendants()) do
+            if part:IsA("BasePart") and not insideAccessory(part) then
+                state.standParts[part]={
+                    CanCollide=part.CanCollide,
+                    Anchored=part.Anchored,
+                }
+                part.Anchored=false
+
+                if part~=root and part.Transparency<0.95 and part.Size.Magnitude>0.6 then
+                    local partBottom=part.Position.Y-part.Size.Y/2
+                    if partBottom<lowestBottom then
+                        lowestBottom=partBottom
+                        lowestPart=part
+                    end
+                    if partBottom<=contactLimit then
+                        contactParts[#contactParts+1]=part
+                    end
+                end
+            end
+        end
+
+        if #contactParts==0 and lowestPart then
+            contactParts[1]=lowestPart
+        end
+        if #contactParts==0 then
+            error("No visible lower Stand body part was found for ground contact; Pilot refused to fake physical contact.")
+        end
+
+        local contactNames={}
+        for _,part in ipairs(contactParts) do
+            part.CanCollide=true
+            contactNames[#contactNames+1]=part.Name.."@"..tostring(part.CollisionGroup)
+        end
+        for part in pairs(state.standParts) do
+            if part~=root and not table.find(contactParts,part) then
+                part.CanCollide=false
+            elseif part==root then
                 part.CanCollide=false
             end
         end
 
-        hrp.Anchored=true
-        hrp.AssemblyLinearVelocity=Vector3.zero
-        hrp.AssemblyAngularVelocity=Vector3.zero
-        hrp.CFrame=root.CFrame-Vector3.new(0,bodyHideOffset,0)
-        state.bodyPositionChanged=true
-        root.AssemblyLinearVelocity=Vector3.zero
-
+        -- Do not let the player Humanoid fight Stand movement. Its movement input
+        -- is still read below and forwarded to the Stand Humanoid.
+        controller.PlatformStand=false
+        controller.AutoRotate=true
         if controller.WalkSpeed<=0 then
             controller.WalkSpeed=math.max(16,h.WalkSpeed or 16)
         end
@@ -1243,7 +1327,29 @@ function Community:StartPilot()
             controller.JumpHeight=7.2
         end
 
+        local bodyAttachment=Instance.new("Attachment")
+        bodyAttachment.Name="WhiteHubPilotBodyAttachment"
+        bodyAttachment.Position=Vector3.zero
+        bodyAttachment.Parent=hrp
+        state.bodyAttachment=bodyAttachment
+
+        local follow=Instance.new("AlignPosition")
+        follow.Name="WhiteHubPilotBodyFollow"
+        follow.Mode=Enum.PositionAlignmentMode.OneAttachment
+        follow.Attachment0=bodyAttachment
+        follow.ApplyAtCenterOfMass=true
+        follow.ReactionForceEnabled=false
+        follow.RigidityEnabled=false
+        follow.MaxForce=10000000
+        follow.MaxVelocity=500
+        follow.Responsiveness=100
+        pcall(function() follow.ForceLimitMode=Enum.ForceLimitMode.Magnitude end)
+        follow.Position=root.Position-Vector3.new(0,bodyOffset,0)
+        follow.Parent=hrp
+        state.bodyFollow=follow
+
         focus.Value=controller
+        pcall(function() controller:ChangeState(Enum.HumanoidStateType.Running) end)
 
         local function jumpStand()
             if pilot~=state or not controller.Parent then return end
@@ -1301,7 +1407,8 @@ function Community:StartPilot()
             if Player.Character~=c or not root:IsDescendantOf(c)
                 or not controller:IsDescendantOf(stand)
                 or h.Health<=0 or not hrp.Parent
-                or not hrp.Anchored
+                or not follow.Parent or not follow.Enabled
+                or root.Anchored
                 or (summoned and summoned:IsA("BoolValue") and not summoned.Value) then
                 self:StopPilot()
                 return
@@ -1314,8 +1421,9 @@ function Community:StartPilot()
                 return
             end
 
-            if root.Position.Y-bodyHideOffset<=safeFloorY then
-                log("WARN","[Pilot] Stand reached the unsafe void boundary; restoring player.")
+            local targetPosition=root.Position-Vector3.new(0,bodyOffset,0)
+            if targetPosition.Y<=safeFloorY then
+                log("WARN","[Pilot] Underground follower reached the safe height limit; stopping before void destruction.")
                 self:StopPilot()
                 return
             end
@@ -1343,48 +1451,39 @@ function Community:StartPilot()
 
                 local cameraRelative=currentCamera.CFrame:VectorToObjectSpace(direction)
                 controller:Move(cameraRelative,true)
-
-                if root.Position.Y-bodyHideOffset<=safeFloorY then
-                    log("WARN","[Pilot] Stand reached the unsafe void boundary; restoring player.")
-                    self:StopPilot()
-                    return
-                end
-
+                follow.Position=targetPosition
                 state.lastSafeStandCFrame=root.CFrame
-                -- One positional writer: the Stand moves via its Humanoid physics;
-                -- the anchored player simply follows 35 studs underneath it.
-                if not hrp.Anchored then hrp.Anchored=true end
-                hrp.AssemblyLinearVelocity=Vector3.zero
-                hrp.AssemblyAngularVelocity=Vector3.zero
-                hrp.CFrame=root.CFrame-Vector3.new(0,bodyHideOffset,0)
             end)
             if not moved and pilot==state then
-                log("WARN","[Pilot] Stand movement/body follow failed; restoring safely: "..tostring(moveError))
+                log("WARN","[Pilot] Stand movement/suspension update failed; restoring safely: "..tostring(moveError))
                 self:StopPilot()
             end
         end)
+
+        state.lastStandContactNames=contactNames
     end)
 
     if not setupOk then
         if pilot==state then self:StopPilot() end
         self._pilotStarting=false
-        return false,"Pilot setup failed; player position, collisions and Stand constraints were restored: "..tostring(setupError)
+        return false,"Pilot setup failed; player tether, Stand contacts and original physics were restored: "..tostring(setupError)
     end
 
-    local playerParts,disabledCollisions=0,0
-    for part,previous in pairs(state.collisions) do
-        playerParts=playerParts+1
-        if previous then disabledCollisions=disabledCollisions+1 end
+    local collidableStandParts=0
+    for part in pairs(state.standParts) do
+        if part.CanCollide then collidableStandParts=collidableStandParts+1 end
     end
-    log("INFO",("[Pilot] Stand-owned physics active | playerOffset=%d below Stand | playerRoot=anchored-follow | bodyCollisionPartsDisabled=%d/%d | StandAnimator=%s | StandAnimate=%s | animationObjects=%d"):format(
-        bodyHideOffset,disabledCollisions,playerParts,tostring(animator~=nil),
-        tostring(animateDriver~=nil),animationCount))
+    log("INFO",("[Pilot] Stand ground physics active | floorContactParts=%d | contact=%s | StandRootAnchored=%s | playerSuspension=AlignPosition | playerOffset=%d below Stand | MaxForce=10000000"):format(
+        #state.lastStandContactNames,table.concat(state.lastStandContactNames,","),
+        tostring(root.Anchored),bodyOffset))
+    log("INFO",("[Pilot] Player body floating via AlignPosition | CanCollide/CanTouch/CanQuery disabled on %d parts; Stand movement uses its Humanoid."):format(
+        (function() local n=0;for _ in pairs(state.playerParts) do n=n+1 end;return n end)()))
     if not animator then
         log("WARN","[Pilot] Stand has no Animator; native walk/jump animations may not play.")
     elseif not animateDriver and animationCount==0 then
         log("WARN","[Pilot] No Stand Animate driver or Animation objects were found; custom locomotion animation cannot be inferred safely.")
     end
-    return true,"Stand Pilot ON: Stand handles walking and jumping; player body stays anchored 35 studs below and is restored when stopped."
+    return true,"Stand Pilot ON: Stand has physical lower-body ground contact; player floats 35 studs below on a strong physics tether."
 end
 
 function Community:SetAntiAFK(on)
@@ -1433,7 +1532,7 @@ end
 function Community:Build(standPage, questPage, eventsPage, settingsPage, UI, section, style, track)
     self._pilotUI=UI
     section(questPage, "STAND PILOT - BETA")
-    self._pilotToggle=UI:AddLabel(questPage, "Stand moves with its own Humanoid physics. Player body stays anchored 35 studs below the Stand while piloting; Stop/unsummon restores it.")
+    self._pilotToggle=UI:AddLabel(questPage, "Stand uses physical lower-body ground contact. Player floats 35 studs below on an AlignPosition tether; Stop/unsummon restores original physics.")
     self._pilotToggle.TextWrapped=true
     UI._buildCommunityPilotToggle(questPage, "Stand Pilot", function(on)
         if on then
