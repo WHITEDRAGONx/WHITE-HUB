@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R19-PUCCI-BRANCH-SPECIFIC-NPC-ROUTING
+-- COMBAT-STANDFARM-20261201-R20-MIH-FINAL-STATE-CONFIRMATION
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R19-PUCCI-BRANCH-SPECIFIC-NPC-ROUTING
+-- COMBAT-STANDFARM-20261201-R20-MIH-FINAL-STATE-CONFIRMATION
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R19-PUCCI-BRANCH-SPECIFIC-NPC-ROUTING; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R20-MIH-FINAL-STATE-CONFIRMATION; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2732,7 +2732,7 @@ function CombatFarm:ExchangeRequiemArrow()
     local stats=Player:FindFirstChild("PlayerStats")
     local prestige=stats and stats:FindFirstChild("Prestige")
     local prestigeValue=prestige and tonumber(prestige.Value) or 0
-    if prestigeValue<1 then return false,"Requiem Arrow requires Prestige I or higher" end
+    if prestigeValue<2 then return false,"Need Prestige II to enter Steel Ball Run and complete Rin's Requiem Arrow purchase-unlock quest" end
     if _inventory:Count("Requiem Arrow")>0 then return true,"Requiem Arrow already available" end
     if _inventory:Count("Mysterious Arrow")<1 then return false,"Need one Mysterious Arrow for Isabelle's exchange" end
     if _inventory:GetMoney()<7500 then return false,"Need $7,500 for Isabelle's Requiem Arrow exchange" end
@@ -2777,41 +2777,6 @@ function CombatFarm:ExchangeRequiemArrow()
         return true
     end
     return false,"Isabelle did not award a Requiem Arrow. Complete Rin's current SBR unlock objective manually, then return with $7,500 + Mysterious Arrow. Dialogue="..tostring(info)
-end
-
-function CombatFarm:SummonStandForStandFarm()
-    if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
-        return false,"Auto MIH is disabled"
-    end
-    local playerStats=Player:FindFirstChild("PlayerStats")
-    local standValue=playerStats and playerStats:FindFirstChild("Stand")
-    if not standValue or tostring(standValue.Value)~="C-Moon" then
-        return false,"C-Moon must be equipped at Tallest Peak before summoning"
-    end
-    local token,reason=startStandFarmCombat("Summon C-Moon for final Made in Heaven evolution")
-    if not token then return false,reason end
-    local character=_movement:GetCharacter()
-    local ready=false
-    local deadline=tick()+8
-    while isTokenActive(token,"StandFarm") and tick()<deadline do
-        if character and Player.Character==character then
-            local summoned,requested=ensureStandSummoned(character)
-            if summoned then ready=true; break end
-        end
-        task.wait(0.1)
-    end
-    if token==runId then finishStandFarmCombat(token,ready and "C-Moon summon confirmed" or "C-Moon summon not confirmed") end
-    if not ready then return false,"C-Moon summon could not be confirmed; no duplicate ToggleStand request was sent" end
-    local verifyDeadline=tick()+20
-    repeat
-        local latest=playerStats and playerStats:FindFirstChild("Stand")
-        if latest and tostring(latest.Value)=="Made in Heaven" then
-            moduleLog("INFO","[CombatFarm][StandFarm][MIH] PlayerStats.Stand confirmed Made in Heaven")
-            return true
-        end
-        task.wait(0.1)
-    until tick()>=verifyDeadline
-    return false,"C-Moon was summoned, but PlayerStats.Stand did not change to Made in Heaven"
 end
 
 function CombatFarm:RunMIHFinal()
@@ -3010,44 +2975,7 @@ function CombatFarm:RunMIHFinal()
     end
 
     if not failure and not success and isTokenActive(token,"StandFarm") then
-        local latest=statsFolder and statsFolder:FindFirstChild("Stand")
-        if not latest or tostring(latest.Value)~="C-Moon" then
-            failure="PlayerStats.Stand changed unexpectedly before the Tallest Peak step"
-        else
-            local teleported,teleportInfo=community:TeleportToPreset(
-                "Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
-            if not teleported then
-                failure="Tallest Peak teleport failed: "..tostring(teleportInfo)
-            else
-                moduleLog("INFO","[CombatFarm][StandFarm][MIH] At Tallest Peak; summoning C-Moon with both quest items")
-                local character=_movement:GetCharacter()
-                local summoned=false
-                local summonDeadline=tick()+8
-                while isTokenActive(token,"StandFarm") and tick()<summonDeadline do
-                    if character and Player.Character==character then
-                        local okSummon=ensureStandSummoned(character)
-                        if okSummon then summoned=true; break end
-                    end
-                    task.wait(0.1)
-                end
-                if not summoned then
-                    failure="C-Moon summon was not confirmed at Tallest Peak"
-                else
-                    local verifyDeadline=tick()+25
-                    repeat
-                        local current=statsFolder and statsFolder:FindFirstChild("Stand")
-                        if current and tostring(current.Value)=="Made in Heaven" then
-                            success=true
-                            break
-                        end
-                        task.wait(0.1)
-                    until tick()>=verifyDeadline or not isTokenActive(token,"StandFarm")
-                    if not success then
-                        failure="C-Moon was summoned, but the server did not confirm Made in Heaven"
-                    end
-                end
-            end
-        end
+        failure="Pucci dialogue completed, but the server did not confirm Made in Heaven in PlayerStats.Stand; stopping without a summon-only retry"
     end
 
     if success then
@@ -3118,7 +3046,6 @@ assert(type(CombatFarm.DefeatStandFarmTarget) == "function", "CombatFarm export 
 assert(type(CombatFarm.RunStandFarmDialogue) == "function", "CombatFarm export missing RunStandFarmDialogue")
 assert(type(CombatFarm.ExchangeRequiemArrow) == "function", "CombatFarm export missing ExchangeRequiemArrow")
 assert(type(CombatFarm.RunMIHFinal) == "function", "CombatFarm export missing RunMIHFinal")
-assert(type(CombatFarm.SummonStandForStandFarm) == "function", "CombatFarm export missing SummonStandForStandFarm")
 assert(type(CombatFarm.Stop) == "function", "CombatFarm export missing Stop")
 assert(type(CombatFarm.IsRunning) == "function", "CombatFarm export missing IsRunning")
 
