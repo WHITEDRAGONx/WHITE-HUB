@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R9-XENON-AFK-RESILIENT-WAITS
+-- STAND-FARM-20261201-R10-XENON-AFK-RESILIENT-WAITS
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1092,10 +1092,11 @@ local function awaitStand(token, wanted, timeout)
             end
         end
         local current = readStand()
-        if current == wanted then return true end
+        local matched = type(wanted) == "function" and wanted(current) or current == wanted
+        if matched then return true end
         if os.clock() >= nextStatusAt then
             nextStatusAt = os.clock() + 30
-            log("INFO", "Waiting for authoritative Stand state '" .. tostring(wanted) .. "'; no consumable will be repeated")
+            log("INFO", "Waiting for authoritative Stand state; no consumable will be repeated")
         end
         task.wait(0.25)
     end
@@ -1218,37 +1219,77 @@ prepareCharacter = function(token)
 end
 
 local function prepareWorthiness(token)
-    local char = getCharacter()
-    if not char or char ~= preparedCharacter then return false, "Character changed before Worthiness" end
-    if worthinessCharacter == char then return true end
-    local remote = char:FindFirstChild("RemoteFunction")
-    if not remote then return false, "Worthiness RemoteFunction unavailable" end
-    if not active(token) then return false, "Stopped" end
-    local finished, ok, result = false, false, nil
-    skillInFlight = skillInFlight + 1
-    log("INFO", "Unlocking Worthiness prerequisite for selected consumable (LearnSkill)")
-    task.spawn(function()
-        if active(token) and player.Character == char then
-            ok, result = pcall(function()
-                return remote:InvokeServer("LearnSkill", {Skill = "Worthiness", SkillTreeType = "Character"})
-            end)
+    local nextStatusAt = os.clock() + 30
+    while active(token) do
+        local char = getCharacter()
+        if not char or char ~= preparedCharacter then
+            local oldCharacter = preparedCharacter or player.Character
+            if oldCharacter then respawnFrom = oldCharacter end
+            preparedCharacter, worthinessCharacter = nil, nil
+            local ready, reason = prepareCharacter(token)
+            if not active(token) then return false, "Stopped" end
+            if not ready then
+                if os.clock() >= nextStatusAt then
+                    nextStatusAt = os.clock() + 30
+                    log("INFO", "Worthiness waits for Character recovery: " .. tostring(reason))
+                end
+                task.wait(0.5)
+            end
+            continue
         end
-        finished = true
-        skillInFlight = skillInFlight - 1
-    end)
-    local started = os.clock()
-    while active(token) and not finished and os.clock() - started < 5 do task.wait(0.1) end
-    if not active(token) then return false, "Stopped" end
-    if not finished or not ok then return false, "Worthiness request failed/timed out; consumable not activated" end
-    if result == false then return false, "Worthiness was rejected by the game; consumable not activated" end
-    if player.Character ~= char or getCharacter() ~= char then
-        return false, "Character changed during Worthiness; Arrow not activated"
+        if worthinessCharacter == char then return true end
+        local remote = char:FindFirstChild("RemoteFunction")
+        if not remote or skillInFlight > 0 then
+            if os.clock() >= nextStatusAt then
+                nextStatusAt = os.clock() + 30
+                log("INFO", "Worthiness RemoteFunction/request is not ready; waiting without using a consumable")
+            end
+            task.wait(0.5)
+            continue
+        end
+        if not active(token) then return false, "Stopped" end
+        local finished, ok, result = false, false, nil
+        skillInFlight = skillInFlight + 1
+        log("INFO", "Unlocking Worthiness prerequisite for selected consumable (LearnSkill)")
+        task.spawn(function()
+            if active(token) and player.Character == char then
+                ok, result = pcall(function()
+                    return remote:InvokeServer("LearnSkill", {Skill = "Worthiness", SkillTreeType = "Character"})
+                end)
+            end
+            finished = true
+            skillInFlight = math.max(0, skillInFlight - 1)
+        end)
+        while active(token) and not finished do task.wait(0.1) end
+        if not active(token) then return false, "Stopped" end
+        if not finished or not ok then
+            if os.clock() >= nextStatusAt then
+                nextStatusAt = os.clock() + 30
+                log("WARN", "Worthiness request failed; retrying prerequisite check without consuming an Arrow")
+            end
+            task.wait(1)
+            continue
+        end
+        if result == false then
+            return false, "Worthiness was rejected by the game; consumable not activated"
+        end
+        if player.Character ~= char or getCharacter() ~= char then
+            respawnFrom = char
+            preparedCharacter, worthinessCharacter = nil, nil
+            local ready, reason = prepareCharacter(token)
+            if not active(token) then return false, "Stopped" end
+            if not ready then
+                log("INFO", "Character changed during Worthiness; waiting for recovery: " .. tostring(reason))
+            end
+            continue
+        end
+        -- The game's return schema is not verified. The actual Arrow result is
+        -- still required before a roll is counted.
+        worthinessCharacter = char
+        log("INFO", "Worthiness request returned (" .. type(result) .. "); selected consumable result still requires confirmation")
+        return true
     end
-    -- The game's return schema is not verified. Do not claim skill allocation
-    -- succeeded from a nil/bool reply; the actual Arrow result remains required.
-    worthinessCharacter = char
-    log("INFO", "Worthiness request returned (" .. type(result) .. "); selected consumable result still requires confirmation")
-    return true
+    return false, "Stopped"
 end
 
 local function waitPendingResolution(token, sourceReason)
@@ -1656,7 +1697,7 @@ local function loop(token, mode)
             end
             local obtained = readStand()
             if not obtained or obtained == "None" then
-                if not awaitStand(token, "Stand", 15) then
+                if not awaitStand(token, function(value) return value ~= nil and value ~= "None" end, 15) then
                     if not active(token) then break end
                     continue
                 end
@@ -1705,7 +1746,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R9-XENON-AFK-RESILIENT-WAITS; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R10-XENON-AFK-RESILIENT-WAITS; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
