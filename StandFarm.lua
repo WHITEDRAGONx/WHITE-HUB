@@ -874,8 +874,10 @@ local function loop(token, selected, mode, consumable)
         .." | skins: "..table.concat(activeSkins,", ")
         .."; any non-target skin is preserved conservatively")
     log("INFO", "Consumable: " .. consumable .. "; auto-restock=" .. tostring(config:Get("StandFarmAutoRestock") == true))
-    if consumable ~= "Mysterious Arrow" then
-        log("INFO", "Rib beta uses existing Worthiness; configure required skills manually before starting")
+    if consumable=="Rib Cage of The Saint's Corpse" then
+        log("INFO","Rib Cage selection uses its current Stand Farm flow; configure required skills manually before starting")
+    elseif consumable=="Lucky Arrow" then
+        log("INFO","Lucky Arrow explicitly enabled; Worthiness preparation is skipped")
     end
     local unavailableSince, outcome
     while active(token) do

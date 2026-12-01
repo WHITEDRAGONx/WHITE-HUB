@@ -610,6 +610,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
         -- is confirmed, or the owner/character/mode is explicitly cancelled.
         local startedAt=tick()
         local lastProgressAt=startedAt
+        local restockLogTag=prestige and "PrestigeRestock" or (ownerKind=="stand" and "StandRestock" or "Restock")
         local attempts,nextScan,nextStatusAt=0,0,startedAt+30
         local retryAfter={}
         local lastFailureLogAt=0
@@ -619,8 +620,8 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
         while permitted() do
             local currentCount=_inventory:Count(name)
             if currentCount>=required then
-                moduleLog("INFO",("[Farm][PrestigeRestock] Stock confirmed: %s %d/%d after %d attempt(s), %.1fs")
-                    :format(tostring(name),currentCount,required,attempts,tick()-startedAt))
+                moduleLog("INFO",("[Farm][%s] Stock confirmed: %s %d/%d after %d attempt(s), %.1fs")
+                    :format(restockLogTag,tostring(name),currentCount,required,attempts,tick()-startedAt))
                 return true,"Stock confirmed"
             end
 
@@ -672,8 +673,8 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
                     local callOk,collectResult=pcall(CollectItem,candidate,index,permitted)
                     local afterCount=_inventory:Count(name)
                     if afterCount>=required then
-                        moduleLog("INFO",("[Farm][PrestigeRestock] %s confirmed after pickup %d/%d")
-                            :format(tostring(name),afterCount,required))
+                        moduleLog("INFO",("[Farm][%s] %s confirmed after pickup %d/%d")
+                            :format(restockLogTag,tostring(name),afterCount,required))
                         return true,"Stock confirmed"
                     elseif afterCount>beforeCount then
                         lastProgressAt=tick()
@@ -687,7 +688,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
                         retryAfter[index]=tick()+3
                         if not callOk and tick()-lastFailureLogAt>=15 then
                             lastFailureLogAt=tick()
-                            moduleLog("WARN","[Farm][PrestigeRestock] Pickup attempt failed; will retry after cooldown: "..tostring(collectResult))
+                            moduleLog("WARN","[Farm]["..restockLogTag.."] Pickup attempt failed; will retry after cooldown: "..tostring(collectResult))
                         end
                     end
                 end
