@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R8-XENON-AFK-PENDING-RECONCILIATION
+-- STAND-FARM-20261201-R9-XENON-AFK-RESILIENT-WAITS
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1077,10 +1077,26 @@ local function interact(token, name)
 end
 
 local function awaitStand(token, wanted, timeout)
-    local started = os.clock()
-    while active(token) and os.clock() - started < timeout do
+    local nextStatusAt = os.clock() + 30
+    while active(token) do
+        local char = getCharacter()
+        if not char or char ~= preparedCharacter then
+            local oldCharacter = preparedCharacter
+            if oldCharacter then respawnFrom = oldCharacter end
+            preparedCharacter, worthinessCharacter = nil, nil
+            local ready, recoveryReason = prepareCharacter(token)
+            if not active(token) then return false end
+            if not ready then
+                log("WARN", "Stand result wait is holding while Character recovery continues: " .. tostring(recoveryReason))
+                task.wait(0.5)
+            end
+        end
         local current = readStand()
         if current == wanted then return true end
+        if os.clock() >= nextStatusAt then
+            nextStatusAt = os.clock() + 30
+            log("INFO", "Waiting for authoritative Stand state '" .. tostring(wanted) .. "'; no consumable will be repeated")
+        end
         task.wait(0.25)
     end
     return false
@@ -1233,6 +1249,34 @@ local function prepareWorthiness(token)
     worthinessCharacter = char
     log("INFO", "Worthiness request returned (" .. type(result) .. "); selected consumable result still requires confirmation")
     return true
+end
+
+local function waitPendingResolution(token, sourceReason)
+    local nextStatusAt = os.clock() + 30
+    while active(token) and pending do
+        clearConfirmedPending()
+        if not pending then return true end
+
+        local char = getCharacter()
+        if not char or char ~= preparedCharacter then
+            local oldCharacter = pending.character or preparedCharacter
+            if oldCharacter then respawnFrom = oldCharacter end
+            preparedCharacter, worthinessCharacter = nil, nil
+            local ready, recoveryReason = prepareCharacter(token)
+            if not active(token) then return false end
+            if not ready then
+                log("WARN", "Pending item remains locked while Character recovery continues: " .. tostring(recoveryReason))
+                task.wait(0.5)
+            end
+        end
+
+        if os.clock() >= nextStatusAt then
+            nextStatusAt = os.clock() + 30
+            log("INFO", tostring(pending.name) .. " result remains unresolved; no second activation will be sent. " .. tostring(sourceReason or ""))
+        end
+        task.wait(0.25)
+    end
+    return active(token)
 end
 
 local function restockHop(token, name)
@@ -1501,30 +1545,27 @@ local function loop(token, mode)
         .. "; Keep Any Shiny=" .. tostring(config:Get("StandFarmKeepAnyShiny")))
     log("INFO", "Auto-restock=" .. tostring(config:Get("StandFarmAutoRestock"))
         .. "; pity limit=" .. tostring(config:Get("StandFarmPityLimit")))
-    local unavailableSince, outcome
+    local nextStateStatusAt = os.clock() + 30
+    local outcome
     while active(token) do
         local ready, readyReason = prepareCharacter(token)
         if not active(token) then break end
         if not ready then
-            stoppedOn = readyReason
-            log("WARN", readyReason)
-            break
+            task.wait(0.5)
+            continue
         end
         local char = getCharacter()
         local stand = readStand()
         local pity = readPity()
         if not char or not stand or pity == nil then
-            unavailableSince = unavailableSince or os.clock()
-            if os.clock() - unavailableSince >= 15 then
-                stoppedOn = "Character/Stand/pity unavailable for 15s"
-                log("WARN", stoppedOn)
-                break
+            if os.clock() >= nextStateStatusAt then
+                nextStateStatusAt = os.clock() + 30
+                log("INFO", "Stand Farm remains active while Character/Stand/pity state replicates")
             end
-            if not waitActive(token, 1.0) then break end
+            task.wait(0.5)
             continue
         end
 
-        unavailableSince = nil
         local limit = tonumber(config:Get("StandFarmPityLimit")) or 0
         if limit > 0 and pity >= limit then
             stoppedOn = "Pity limit"
@@ -1556,18 +1597,27 @@ local function loop(token, mode)
             local ok, err = interact(token, "Rokakaka")
             if not active(token) then break end
             if not ok then
-                stoppedOn = err
-                log("WARN", err)
-                break
+                if pending then
+                    log("WARN", "Rokakaka action is still pending; waiting for authoritative result without duplicate use")
+                    if not waitPendingResolution(token, err) then break end
+                else
+                    log("WARN", "Rokakaka preflight interrupted (" .. tostring(err) .. "); rechecking Stand/skin before retry")
+                    task.wait(1)
+                end
+                if not active(token) then break end
+                continue
             end
             if not awaitStand(token, "None", 12) then
                 if not active(token) then break end
-                stoppedOn = "Rokakaka not confirmed"
-                log("WARN", "Rokakaka did not clear the Stand; stopped to avoid duplicate use")
-                break
+                continue
             end
-            respawnFrom, preparedCharacter, worthinessCharacter = char, nil, nil
-            log("INFO", "Rokakaka result confirmed; suspending consumption until respawn recovery")
+            if player.Character == char then
+                respawnFrom, preparedCharacter = char, nil
+            else
+                respawnFrom = nil -- interact/awaitStand already recovered the new Character.
+            end
+            worthinessCharacter = nil
+            log("INFO", "Rokakaka result confirmed; waiting for respawn recovery if not already completed")
         else
             local beforeStand = readStand()
             if beforeStand ~= "None" then
@@ -1594,22 +1644,27 @@ local function loop(token, mode)
             local ok, err = interact(token, consumable)
             if not active(token) then break end
             if not ok then
-                stoppedOn = err
-                log("WARN", err)
-                break
+                if pending then
+                    log("WARN", consumable .. " action is still pending; waiting for server confirmation without duplicate use")
+                    if not waitPendingResolution(token, err) then break end
+                else
+                    log("WARN", consumable .. " preflight interrupted (" .. tostring(err) .. "); rechecking state before retry")
+                    task.wait(1)
+                end
+                if not active(token) then break end
+                continue
             end
-            local started = os.clock()
-            local obtained
-            while active(token) and os.clock() - started < 15 do
-                obtained = readStand()
-                if obtained and obtained ~= "None" then break end
-                task.wait(0.25)
-            end
-            if not active(token) then break end
+            local obtained = readStand()
             if not obtained or obtained == "None" then
-                stoppedOn = consumable .. " result unconfirmed"
-                log("WARN", "Stand not obtained after " .. consumable .. "; stopped safely")
-                break
+                if not awaitStand(token, "Stand", 15) then
+                    if not active(token) then break end
+                    continue
+                end
+                obtained = readStand()
+            end
+            if not obtained or obtained == "None" then
+                task.wait(0.5)
+                continue
             end
             rolls = rolls + 1
             metrics.rolls = (metrics.rolls or 0) + 1
@@ -1650,7 +1705,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R8-XENON-AFK-PENDING-RECONCILIATION; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R9-XENON-AFK-RESILIENT-WAITS; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
