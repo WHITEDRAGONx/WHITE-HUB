@@ -863,7 +863,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R10-STANDFARM-OPTIONAL-TARGETS-CLEAN"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R11-GLOBAL-TELEPORTS-MANDATORY-CLEANHOP"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -1860,10 +1860,10 @@ function UI:Create()
         end
     end)
     
-    MakeToggle(FarmPage, "Fast Pickup (BETA)",_config and _config:Get("FastPickupEnabled")==true,function(v)
+    MakeToggle(FarmPage, "Fast Pickup (All Item Farms)",_config and _config:Get("FastPickupEnabled")==true,function(v)
         if _config then _config:Set("FastPickupEnabled",v==true) end
-        runtimeLog("INFO","[PickupTune] "..(v and "Optional faster pickup enabled: original safeguards retained"
-            or "Fast pickup disabled: original delays restored"))
+        runtimeLog("INFO","[PickupTune] "..(v and "Shared fast pickup enabled for Item/Event/Auto Prestige/Stand restocks"
+            or "Shared fast pickup disabled for all item collectors"))
     end)
 
     MakeToggle(FarmPage, "Auto Sell", _config and _config:Get("AutoSell"), function(v)
@@ -1878,15 +1878,6 @@ function UI:Create()
         print("[UI] Stay in Private Server set to " .. tostring(v))
         runtimeLog("INFO", "Stay in Private Server = " .. tostring(v))
     end)
-    MakeToggle(FarmPage, "Clean Hop (BETA)",
-        _config and _config:Get("CleanHopBeta")==true, function(v)
-        if _config then _config:Set("CleanHopBeta",v==true) end
-        runtimeLog("INFO",("[CleanHop] Different-server transfer with safe cleanup %s"):format(v and "ON" or "OFF"))
-        UI:ShowPopup(v and
-            "Clean Hop enabled: selects a different public server and cleans the old runtime during transfer. Does NOT restart Roblox/Delta." or
-            "Clean Hop disabled: original server-instance hop restored.",7)
-    end)
-
     -- Manual Server Hop uses the existing ServerHop.lua logic. No automatic
     -- hop timers or Merchant code are changed.
     local manualHopBusy = false
@@ -2197,13 +2188,6 @@ function UI:Create()
     -- ITEMS PAGE
     -- =====================
     MakeSection(ItemsPage, "SELL ITEMS")
-
-    MakeToggle(ItemsPage, "Merchant Callback Pacing (BETA)",
-        _config and _config:Get("MerchantPacingBeta")==true, function(v)
-            if _config then _config:Set("MerchantPacingBeta",v==true) end
-            runtimeLog("INFO","[MerchantPacing] "..(v and
-                "Opt-in 75ms dialogue callback pacing enabled" or "Proven FINAL signal cadence restored"))
-        end)
 
     -- Manual one-shot Merchant sale: independent of the Auto Sell toggle and
     -- the Server Hop timer. The same saved item selection is respected.
