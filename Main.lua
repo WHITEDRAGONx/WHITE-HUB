@@ -28,10 +28,19 @@ local function clockText()
 end
 
 local RuntimeLog = {
-    _entries = {},
+    -- Two bounded rings share the same entry tables:
+    --   _all: every entry (routine chatter included) for COPY FULL REPORT and the ALL view.
+    --   _key: only entries that matter on screen; routine chatter can never evict them.
+    _all = {cap = 4000, items = {}, first = 1, count = 0},
+    _key = {cap = 600, items = {}, first = 1, count = 0},
     _listeners = {},
     _nextListenerId = 0,
-    _maxEntries = 500,
+    _seq = 0,
+    _lost = 0,
+    _chatter = {},
+    _chatterKeys = 0,
+    _counts = {INFO = 0, WARN = 0, ERROR = 0, Total = 0, Routine = 0,
+        ["AUTO PRESTIGE"] = 0, SALES = 0, ["WHITE SPY"] = 0},
     RuntimeId = "pending",
 }
 
@@ -41,6 +50,42 @@ local function joinArgs(...)
         out[#out + 1] = tostring(select(i, ...))
     end
     return table.concat(out, " ")
+end
+
+-- Ring helpers (O(1) append; items stay in chronological order from `first`).
+local function ringPush(ring, entry)
+    local evicted = nil
+    if ring.count < ring.cap then
+        ring.count = ring.count + 1
+        ring.items[(ring.first + ring.count - 2) % ring.cap + 1] = entry
+    else
+        evicted = ring.items[ring.first]
+        ring.items[ring.first] = entry
+        ring.first = ring.first % ring.cap + 1
+    end
+    return evicted
+end
+
+local function ringList(ring, limit)
+    local out = {}
+    local total = ring.count
+    local startAt = 1
+    if limit and limit < total then startAt = total - limit + 1 end
+    for index = startAt, total do
+        out[#out + 1] = ring.items[(ring.first + index - 2) % ring.cap + 1]
+    end
+    return out
+end
+
+local function ringLast(ring)
+    if ring.count == 0 then return nil end
+    return ring.items[(ring.first + ring.count - 2) % ring.cap + 1]
+end
+
+local function ringClear(ring)
+    ring.items = {}
+    ring.first = 1
+    ring.count = 0
 end
 
 local function classifyRuntimeEntry(level, moduleName, message)
@@ -85,17 +130,84 @@ local function entryHasTag(entry, tag)
     return false
 end
 
+-- Low-value, high-frequency lines. They are still stored (ALL view and COPY FULL REPORT);
+-- they are only kept out of the default KEY console view.
+local ROUTINE_PATTERNS = {
+    "item detected:", "collected:", "[pickupperf]", "[pickupdiag]", "[sellperf]", "[hopdiag]",
+    "[latency]", "[pacing]", "[dialoguetiming]", "[localdialogue]", "[inventory][dialogue] step",
+    "fast-clicking", "clicking:", "[skill] casting", "still fighting",
+    "item_spawns/items folder found", "position:", "waiting 5 seconds",
+    "skipping startup movement", "teleporting to safe spot", "character loaded",
+    "[xenonlock] locked", "[xenonchain] handoff", "[movementlock]", "[safespot]",
+    "confirmed after pickup", "[white spy] call", "[white spy] stage", "[remoteaudit]",
+}
+
+-- Never demoted by the repeat detector even when a template repeats quickly.
+local KEEP_KEYWORDS = {
+    "confirmed", "credited", "prestige", "completed", "accepted", "failed", "blocked",
+    "hop", "transfer", "restock", "stopped", "started", "error", "cancel",
+}
+
+function RuntimeLog:_isChatter(moduleName, messageLower)
+    if self._chatterKeys > 600 then
+        self._chatter = {}
+        self._chatterKeys = 0
+    end
+    for _, keyword in ipairs(KEEP_KEYWORDS) do
+        if messageLower:find(keyword, 1, true) then return false end
+    end
+    local template = tostring(moduleName) .. "|" .. (messageLower:sub(1, 120):gsub("%d+", "#"))
+    local now = os.clock()
+    local record = self._chatter[template]
+    if not record or now - record.at > 30 then
+        if not record then self._chatterKeys = self._chatterKeys + 1 end
+        record = {at = now, n = 0}
+        self._chatter[template] = record
+    end
+    record.n = record.n + 1
+    return record.n > 4
+end
+
+function RuntimeLog:_isImportant(level, moduleName, message)
+    if level == "WARN" or level == "ERROR" then return true end
+    local messageLower = tostring(message or ""):lower()
+    for _, pattern in ipairs(ROUTINE_PATTERNS) do
+        if messageLower:find(pattern, 1, true) then return false end
+    end
+    if self:_isChatter(moduleName, messageLower) then return false end
+    return true
+end
+
+local function findKeyGroup(self, groupSeq)
+    if not groupSeq then return nil end
+    local key = self._key
+    for index = 1, key.count do
+        local entry = key.items[(key.first + index - 2) % key.cap + 1]
+        if entry and entry.Seq == groupSeq then return entry end
+    end
+    return nil
+end
+
+local function missingGroupEntries(entry)
+    local total = tonumber(entry and entry.Repeat) or 1
+    local inAll = tonumber(entry and entry.InAll) or 0
+    return math.max(0, total - inAll)
+end
+
 function RuntimeLog:Write(level, moduleName, ...)
     level = tostring(level or "INFO"):upper()
     moduleName = tostring(moduleName or "General")
     local message = joinArgs(...)
+    self._seq = self._seq + 1
     local entry = {
+        Seq = self._seq,
         Time = clockText(),
         Level = level,
         Module = moduleName,
         Message = message,
         Categories = classifyRuntimeEntry(level, moduleName, message),
     }
+    entry.Important = self:_isImportant(level, moduleName, message)
 
     if level == "WARN" or level == "ERROR" then
         local traceOk, trace = pcall(function()
@@ -109,9 +221,54 @@ function RuntimeLog:Write(level, moduleName, ...)
         end
     end
 
-    table.insert(self._entries, entry)
-    while #self._entries > self._maxEntries do
-        table.remove(self._entries, 1)
+    local counts = self._counts
+    counts.Total = counts.Total + 1
+    if counts[level] ~= nil then counts[level] = counts[level] + 1 end
+    for _, category in ipairs(entry.Categories) do
+        if category ~= level and counts[category] ~= nil then counts[category] = counts[category] + 1 end
+    end
+    if not entry.Important then counts.Routine = counts.Routine + 1 end
+
+    -- The KEY ring stores one summary per run of identical important messages.
+    -- GroupSeq links each individual ALL-ring occurrence back to that summary.
+    local groupedSummary = nil
+    if entry.Important then
+        local last = ringLast(self._key)
+        if last and last.Level == level and last.Module == moduleName and last.Message == message then
+            groupedSummary = last
+            entry.GroupSeq = last.Seq
+            last.Repeat = (last.Repeat or 1) + 1
+            last.RepeatTime = entry.Time
+        else
+            entry.GroupSeq = entry.Seq
+            entry.Repeat = 1
+        end
+    end
+
+    local evictedAll = ringPush(self._all, entry)
+    if evictedAll then
+        local groupSeq = evictedAll.GroupSeq
+        local summary = groupSeq and findKeyGroup(self, groupSeq) or nil
+        if summary then
+            summary.InAll = math.max(0, (tonumber(summary.InAll) or 0) - 1)
+        else
+            -- The entry has now left every retained buffer.
+            self._lost = self._lost + 1
+        end
+    end
+
+    if entry.Important then
+        if groupedSummary then
+            groupedSummary.InAll = (tonumber(groupedSummary.InAll) or 0) + 1
+        else
+            entry.InAll = 1
+            local evictedKey = ringPush(self._key, entry)
+            if evictedKey then
+                -- Some occurrences may already have aged out of ALL while the summary
+                -- was protecting them in KEY. Count only those no longer in either ring.
+                self._lost = self._lost + missingGroupEntries(evictedKey)
+            end
+        end
     end
 
     for id, callback in pairs(self._listeners) do
@@ -126,20 +283,60 @@ function RuntimeLog:Info(moduleName, ...) self:Write("INFO", moduleName, ...) en
 function RuntimeLog:Warn(moduleName, ...) self:Write("WARN", moduleName, ...) end
 function RuntimeLog:Error(moduleName, ...) self:Write("ERROR", moduleName, ...) end
 
+-- Retained entries in sequence order. ALL keeps individual occurrences; KEY summaries
+-- contribute only the occurrences that have already aged out of ALL.
+function RuntimeLog:GetFullEntries()
+    local all = ringList(self._all)
+    local out = {}
+    for _, entry in ipairs(ringList(self._key)) do
+        local missing = missingGroupEntries(entry)
+        if missing > 0 then
+            local summary = {}
+            for key, value in pairs(entry) do summary[key] = value end
+            summary.Repeat = missing
+            summary.RepeatTime = nil -- the exact last missing occurrence is not retained
+            summary.InAll = 0
+            summary.Summary = true
+            out[#out + 1] = summary
+        end
+    end
+    for _, entry in ipairs(all) do out[#out + 1] = entry end
+    table.sort(out, function(a, b)
+        return (tonumber(a.Seq) or 0) < (tonumber(b.Seq) or 0)
+    end)
+    return out
+end
+
+-- view "KEY" -> default console view; anything else -> ALL. Optional limit = newest N entries.
+function RuntimeLog:GetEntryRefs(view, limit)
+    if tostring(view or "ALL"):upper() == "KEY" then
+        return ringList(self._key, limit)
+    end
+    return ringList(self._all, limit)
+end
+
+-- Legacy-compatible copies. Repeated occurrences that aged out of ALL are represented
+-- as summary rows carrying Repeat, rather than being silently discarded.
 function RuntimeLog:GetEntries()
     local copy = {}
-    for i, entry in ipairs(self._entries) do
+    for i, entry in ipairs(self:GetFullEntries()) do
         local categories = {}
         for index, category in ipairs(entry.Categories or {}) do
             categories[index] = category
         end
         copy[i] = {
+            Seq = entry.Seq,
+            GroupSeq = entry.GroupSeq,
             Time = entry.Time,
             Level = entry.Level,
             Module = entry.Module,
             Message = entry.Message,
             Categories = categories,
             Trace = entry.Trace,
+            Important = entry.Important,
+            Repeat = entry.Repeat,
+            RepeatTime = entry.RepeatTime,
+            Summary = entry.Summary,
         }
     end
     return copy
@@ -147,32 +344,135 @@ end
 
 function RuntimeLog:GetStats()
     local stats = {
-        INFO = 0, WARN = 0, ERROR = 0, Total = #self._entries,
-        ["AUTO PRESTIGE"] = 0, SALES = 0, ["WHITE SPY"] = 0,
+        INFO = 0, WARN = 0, ERROR = 0, Total = 0,
+        Stored = self._all.count,
+        Key = self._key.count,
+        Routine = 0,
+        Lost = self._lost,
+        Written = self._counts.Total, -- cumulative since the last full CLEAR
+        ["AUTO PRESTIGE"] = 0,
+        SALES = 0,
+        ["WHITE SPY"] = 0,
     }
-    for _, entry in ipairs(self._entries) do
+    local function addEntry(entry, occurrences)
+        occurrences = math.max(1, tonumber(occurrences) or 1)
+        stats.Total = stats.Total + occurrences
         if stats[entry.Level] ~= nil then
-            stats[entry.Level] = stats[entry.Level] + 1
+            stats[entry.Level] = stats[entry.Level] + occurrences
         end
+        if not entry.Important then stats.Routine = stats.Routine + occurrences end
         for _, category in ipairs(entry.Categories or {}) do
-            if stats[category] ~= nil then
-                stats[category] = stats[category] + 1
+            if category ~= entry.Level and stats[category] ~= nil then
+                stats[category] = stats[category] + occurrences
             end
+        end
+    end
+    -- ALL contains every occurrence still in the main ring. KEY contributes only
+    -- occurrences that have already aged out of ALL but remain protected by summaries.
+    local all = self._all
+    for index = 1, all.count do
+        local entry = all.items[(all.first + index - 2) % all.cap + 1]
+        if entry then addEntry(entry, 1) end
+    end
+    local key = self._key
+    for index = 1, key.count do
+        local entry = key.items[(key.first + index - 2) % key.cap + 1]
+        if entry then
+            local missing = missingGroupEntries(entry)
+            if missing > 0 then addEntry(entry, missing) end
         end
     end
     return stats
 end
 
 function RuntimeLog:GetLastError()
-    for i = #self._entries, 1, -1 do
-        local entry = self._entries[i]
-        if entry.Level == "ERROR" or entry.Level == "WARN" then
-            return entry
+    local best = nil
+    local all = self._all
+    for index = all.count, 1, -1 do
+        local entry = all.items[(all.first + index - 2) % all.cap + 1]
+        if entry and (entry.Level == "ERROR" or entry.Level == "WARN") then
+            best = entry
+            break
         end
     end
-    return nil
+    local key = self._key
+    for index = key.count, 1, -1 do
+        local entry = key.items[(key.first + index - 2) % key.cap + 1]
+        if entry and (entry.Level == "ERROR" or entry.Level == "WARN") then
+            if not best or entry.Seq > best.Seq then best = entry end
+            break
+        end
+    end
+    return best
 end
 
+function RuntimeLog:FormatEntry(entry, options)
+    options = options or {}
+    local prefix = ""
+    if options.marker and not entry.Important then prefix = "~ " end
+    local line = ("%s[%s] [%s] [%s] %s"):format(
+        prefix,
+        tostring(entry.Time or "?"),
+        tostring(entry.Level or "INFO"),
+        tostring(entry.Module or "General"),
+        tostring(entry.Message or "")
+    )
+    if options.showRepeat and (entry.Repeat or 1) > 1 then
+        if entry.Summary then
+            line = line .. ("  (x%d older occurrence(s) retained by KEY)"):format(entry.Repeat)
+        else
+            line = line .. ("  (x%d, last %s)"):format(entry.Repeat, tostring(entry.RepeatTime or "?"))
+        end
+    end
+    if entry.Trace and not options.noTrace then
+        line = line .. "\n    TRACE: " .. tostring(entry.Trace):gsub("\n", "\n    ")
+    end
+    return line
+end
+
+-- Complete log section for COPY FULL REPORT. Ignores every visual filter. Over maxChars, the oldest
+-- routine lines are dropped first and the omission is stated in the text (never silent).
+function RuntimeLog:GetLogSection(maxChars)
+    maxChars = tonumber(maxChars) or 700000
+    local entries = self:GetFullEntries()
+    local lines, routineFlags, occurrenceCounts, total = {}, {}, {}, 0
+    local retainedOccurrences = 0
+    for index, entry in ipairs(entries) do
+        local occurrences = math.max(1, tonumber(entry.Repeat) or 1)
+        local line = self:FormatEntry(entry, {marker = true, showRepeat = true})
+        lines[index] = line
+        routineFlags[index] = not entry.Important
+        occurrenceCounts[index] = occurrences
+        retainedOccurrences = retainedOccurrences + occurrences
+        total = total + #line + 1
+    end
+    local omitted = 0
+    if total > maxChars then
+        for index = 1, #lines do
+            if total <= maxChars then break end
+            if routineFlags[index] and lines[index] then
+                total = total - #lines[index] - 1
+                lines[index] = false
+                omitted = omitted + (occurrenceCounts[index] or 1)
+            end
+        end
+        for index = 1, #lines do
+            if total <= maxChars then break end
+            if lines[index] then
+                total = total - #lines[index] - 1
+                lines[index] = false
+                omitted = omitted + (occurrenceCounts[index] or 1)
+            end
+        end
+    end
+    local out = {}
+    for _, line in ipairs(lines) do
+        if line then out[#out + 1] = line end
+    end
+    return table.concat(out, "\n"), retainedOccurrences, omitted
+end
+
+-- Legacy text export, kept for compatibility. filter: ALL, KEY, WARN, ERROR or a category tag.
 function RuntimeLog:GetText(filter)
     local stats = self:GetStats()
     local normalized = tostring(filter or "ALL"):upper()
@@ -192,7 +492,9 @@ function RuntimeLog:GetText(filter)
         "JobId: " .. tostring(game.JobId),
         "Player: " .. tostring(Player and Player.Name or "unknown"),
         "Executor: " .. tostring(exec),
-        ("Entries: %d | INFO: %d | WARN: %d | ERROR: %d"):format(stats.Total, stats.INFO, stats.WARN, stats.ERROR),
+        ("Written: %d | Retained: %d | INFO: %d | WARN: %d | ERROR: %d"):format(stats.Written, stats.Total, stats.INFO, stats.WARN, stats.ERROR),
+        ("Stored: %d | Key: %d | Routine (hidden in KEY view): %d | Lost: %d"):format(
+            stats.Stored, stats.Key, stats.Routine, stats.Lost),
         ("Auto Prestige: %d | Sales: %d | WHITE SPY: %d"):format(
             stats["AUTO PRESTIGE"], stats.SALES, stats["WHITE SPY"]
         ),
@@ -202,37 +504,44 @@ function RuntimeLog:GetText(filter)
     }
 
     local count = 0
-    for _, entry in ipairs(self._entries) do
+    for _, entry in ipairs(self:GetFullEntries()) do
         local include = normalized == "ALL"
-        if normalized == "WARN" or normalized == "ERROR" then
+        if normalized == "KEY" then
+            include = entry.Important == true
+        elseif normalized == "WARN" or normalized == "ERROR" then
             include = entry.Level == normalized
         elseif normalized ~= "ALL" then
             include = entryHasTag(entry, normalized)
         end
-
         if include then
-            count = count + 1
-            lines[#lines + 1] = ("[%s] [%s] [%s] %s"):format(
-                tostring(entry.Time or "?"),
-                tostring(entry.Level or "INFO"),
-                tostring(entry.Module or "General"),
-                tostring(entry.Message or "")
-            )
-            if entry.Trace then
-                lines[#lines + 1] = "    TRACE: " .. tostring(entry.Trace):gsub("\n", "\n    ")
-            end
+            count = count + math.max(1, tonumber(entry.Repeat) or 1)
+            lines[#lines + 1] = self:FormatEntry(entry, {marker = true, showRepeat = true})
         end
     end
 
     if count == 0 then
         lines[#lines + 1] = "No entries recorded for " .. normalized .. "."
     end
-    table.insert(lines, 10, "Matching entries: " .. tostring(count))
+    table.insert(lines, 11, "Matching entries: " .. tostring(count))
     return table.concat(lines, "\n")
 end
 
+function RuntimeLog:ClearKey()
+    -- Remove KEY summaries only. Occurrences not still present in ALL become explicitly lost.
+    for _, entry in ipairs(ringList(self._key)) do
+        self._lost = self._lost + missingGroupEntries(entry)
+    end
+    ringClear(self._key)
+end
+
 function RuntimeLog:Clear()
-    table.clear(self._entries)
+    ringClear(self._all)
+    ringClear(self._key)
+    self._lost = 0
+    self._chatter = {}
+    self._chatterKeys = 0
+    self._counts = {INFO = 0, WARN = 0, ERROR = 0, Total = 0, Routine = 0,
+        ["AUTO PRESTIGE"] = 0, SALES = 0, ["WHITE SPY"] = 0}
     self:Write("INFO", "Console", "Runtime log cleared by user.")
 end
 
@@ -648,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261129-R28-AUTOPRESTIGE-R19-HAMON-R12")
+LOG("BOOT", "Main loader build MAIN-20261130-R29-CONSOLE-REPORT-R3")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -892,7 +1201,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261129-CONSOLE-TABS-WHITE-SPY-R2",
+        expectedMarker = "SILVER-V5-PUBLIC-20261130-CONSOLE-REPORT-R3",
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",

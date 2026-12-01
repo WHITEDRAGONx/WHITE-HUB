@@ -867,7 +867,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261129-CONSOLE-TABS-WHITE-SPY-R2"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261130-CONSOLE-REPORT-R3"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -1636,21 +1636,71 @@ function UI:Create()
     local CreditsPage = MakePage("CreditsPage")
     FarmPage.Visible = true
 
+    -- Sidebar groups: one entry per area, with an in-page switcher for related pages.
+    -- (Console = LOGS | WHITE SPY, Tools = TELEPORT | WEBHOOK, Settings = SETTINGS | ABOUT.)
+    local GROUP_BAR_H = 28
+    local SetActiveTab -- forward declaration; assigned below
+
     local tabDefs = {
-        { name="Farm",    page=FarmPage    },
-        { name="Events",  page=EventsPage  },
-        { name="Stand",   page=StandPage   },
-        { name="Items",   page=ItemsPage   },
-        { name="Combat", page=QuestPage },
-        { name="Teleport", page=TeleportPage },
-        { name="Webhook", page=WebhookPage },
-        { name="Console", page=ConsolePage },
-        { name="White Spy", page=WhiteSpyPage },
-        { name="Settings", page=SettingsPage },
-        { name="Credits", page=CreditsPage },
+        { name="Farm",     page=FarmPage    },
+        { name="Combat",   page=QuestPage   },
+        { name="Stand",    page=StandPage   },
+        { name="Items",    page=ItemsPage   },
+        { name="Events",   page=EventsPage  },
+        { name="Tools",    page=TeleportPage, group={
+            { page=TeleportPage, label="TELEPORT" },
+            { page=WebhookPage,  label="WEBHOOK"  },
+        } },
+        { name="Console",  page=ConsolePage, group={
+            { page=ConsolePage,  label="LOGS"       },
+            { page=WhiteSpyPage, label="WHITE SPY"  },
+        } },
+        { name="Settings", page=SettingsPage, group={
+            { page=SettingsPage, label="SETTINGS" },
+            { page=CreditsPage,  label="ABOUT"    },
+        } },
     }
     local tabButtons = {}
     local tabIndicators = {}
+    local groupBars = {}
+
+    for _, def in ipairs(tabDefs) do
+        if def.group then
+            local bar = Instance.new("Frame")
+            bar.Name = "GroupBar_" .. def.name
+            bar.BackgroundTransparency = 1
+            bar.BorderSizePixel = 0
+            bar.Position = UDim2.new(0,4,0,0)
+            bar.Size = UDim2.new(1,-8,0,GROUP_BAR_H - 4)
+            bar.Visible = false
+            bar.Parent = PagesFrame
+            local buttons = {}
+            for index, member in ipairs(def.group) do
+                member.page.Position = UDim2.new(0,0,0,GROUP_BAR_H)
+                member.page.Size = UDim2.new(1,0,1,-GROUP_BAR_H)
+                local button = Instance.new("TextButton")
+                button.Size = UDim2.new(1 / #def.group,-3,1,0)
+                button.Position = UDim2.new((index - 1) / #def.group,0,0,0)
+                button.BackgroundColor3 = THEME.PANEL3
+                button.BorderSizePixel = 0
+                button.Text = member.label
+                button.TextColor3 = THEME.MUTED
+                button.TextSize = 10
+                button.Font = Enum.Font.GothamBold
+                button.AutoButtonColor = false
+                button.Parent = bar
+                Instance.new("UICorner", button).CornerRadius = UDim.new(0,6)
+                local stroke = Instance.new("UIStroke", button)
+                stroke.Color = THEME.GOLD_EDGE
+                stroke.Transparency = 0.55
+                button.MouseButton1Click:Connect(function()
+                    SetActiveTab(member.page)
+                end)
+                buttons[member.page] = button
+            end
+            groupBars[def.name] = { frame = bar, buttons = buttons }
+        end
+    end
 
     local C_BG2      = THEME.PANEL
     local C_BG3      = THEME.PANEL2
@@ -1660,15 +1710,41 @@ function UI:Create()
 
     local refreshConsole
     local refreshWhiteSpy
-    local function SetActiveTab(activePage)
+    function SetActiveTab(activePage)
         if _choices then _choices:Close() end
         for _, def in ipairs(tabDefs) do
-            def.page.Visible = (def.page == activePage)
+            local isActive = (def.page == activePage)
+            if def.group then
+                isActive = false
+                for _, member in ipairs(def.group) do
+                    member.page.Visible = (member.page == activePage)
+                    if member.page == activePage then
+                        isActive = true
+                        def.lastPage = member.page
+                    end
+                end
+                local bar = groupBars[def.name]
+                if bar then
+                    bar.frame.Visible = isActive
+                    for page, button in pairs(bar.buttons) do
+                        local selected = page == activePage
+                        button.BackgroundColor3 = selected and THEME.GOLD_DARK or THEME.PANEL3
+                        button.TextColor3 = selected and THEME.WHITE or THEME.MUTED
+                        local stroke = button:FindFirstChildOfClass("UIStroke")
+                        if stroke then
+                            stroke.Color = selected and THEME.GOLD_BRIGHT or THEME.GOLD_EDGE
+                            stroke.Transparency = selected and 0.05 or 0.55
+                        end
+                    end
+                end
+            else
+                def.page.Visible = isActive
+            end
             local btn = tabButtons[def.name]
             if btn then
                 local s = btn:FindFirstChildOfClass("UIStroke")
                 local indicator = tabIndicators[def.name]
-                if def.page == activePage then
+                if isActive then
                     TweenService:Create(btn, TweenInfo.new(.15), {BackgroundColor3=C_BG3, TextColor3=THEME.WHITE}):Play()
                     if s then TweenService:Create(s, TweenInfo.new(.15), {Color=C_StrokeAct, Transparency=0.05}):Play() end
                     if indicator then indicator.Visible = true end
@@ -1712,7 +1788,7 @@ function UI:Create()
         tabButtons[def.name] = btn
         tabIndicators[def.name] = indicator
         btn.MouseButton1Click:Connect(function()
-            SetActiveTab(def.page)
+            SetActiveTab(def.lastPage or def.page)
         end)
     end
 
@@ -2661,6 +2737,10 @@ function UI:Create()
     -- =====================
     MakeSection(ConsolePage, "RUNTIME CONSOLE")
 
+    -- The screen shows a short window of KEY events. Everything else stays stored and is always
+    -- included in COPY FULL REPORT, which ignores every visual filter.
+    local CONSOLE_VISIBLE_ENTRIES = 300
+
     local consoleStatus = Instance.new("TextLabel")
     consoleStatus.Size = UDim2.new(1,-4,0,26)
     consoleStatus.BackgroundColor3 = THEME.PANEL
@@ -2673,30 +2753,20 @@ function UI:Create()
     consoleStatus.Parent = ConsolePage
     Instance.new("UICorner", consoleStatus).CornerRadius = UDim.new(0,6)
 
-    local consoleFilters = Instance.new("Frame")
-    consoleFilters.Size = UDim2.new(1,-4,0,52)
-    consoleFilters.BackgroundTransparency = 1
-    consoleFilters.Parent = ConsolePage
+    local consoleViewBar = Instance.new("Frame")
+    consoleViewBar.Size = UDim2.new(1,-4,0,26)
+    consoleViewBar.BackgroundTransparency = 1
+    consoleViewBar.Parent = ConsolePage
 
-    local activeConsoleFilter = "ALL"
-    local consoleFilterButtons = {}
-    local consoleFilterDefs = {
-        {label="ALL", key="ALL"},
-        {label="FARM", key="FARM"},
-        {label="ITEMS", key="ITEMS"},
-        {label="COMBAT", key="COMBAT"},
-        {label="STAND", key="STAND"},
-        {label="PRESTIGE", key="PRESTIGE"},
-        {label="SALES", key="SALES"},
-        {label="SPY", key="SPY"},
-        {label="WARN", key="WARN"},
-        {label="ERROR", key="ERROR"},
+    local activeConsoleView = "KEY"
+    local consoleViewButtons = {}
+    local consoleViewDefs = {
+        {key="KEY", label="KEY EVENTS"},
+        {key="ALL", label="ALL EVENTS"},
     }
-
-    local renderConsoleFilter
-    local function updateConsoleFilterVisuals()
-        for key, button in pairs(consoleFilterButtons) do
-            local selected = key == activeConsoleFilter
+    local function updateConsoleViewVisuals()
+        for key, button in pairs(consoleViewButtons) do
+            local selected = key == activeConsoleView
             button.BackgroundColor3 = selected and THEME.GOLD_DARK or THEME.PANEL3
             button.TextColor3 = selected and THEME.WHITE or THEME.MUTED
             local stroke = button:FindFirstChildOfClass("UIStroke")
@@ -2706,36 +2776,33 @@ function UI:Create()
             end
         end
     end
-
-    for index, definition in ipairs(consoleFilterDefs) do
-        local column = (index - 1) % 5
-        local row = math.floor((index - 1) / 5)
+    for index, definition in ipairs(consoleViewDefs) do
         local button = Instance.new("TextButton")
-        button.Size = UDim2.new(0.2,-3,0,24)
-        button.Position = UDim2.new(column * 0.2,0,0,row * 27)
+        button.Size = UDim2.new(0.5,-3,1,0)
+        button.Position = UDim2.new((index - 1) * 0.5,0,0,0)
         button.BackgroundColor3 = THEME.PANEL3
         button.BorderSizePixel = 0
         button.Text = definition.label
         button.TextColor3 = THEME.MUTED
-        button.TextSize = 9
+        button.TextSize = 10
         button.Font = Enum.Font.GothamBold
         button.AutoButtonColor = false
-        button.Parent = consoleFilters
+        button.Parent = consoleViewBar
         Instance.new("UICorner", button).CornerRadius = UDim.new(0,6)
         local stroke = Instance.new("UIStroke", button)
         stroke.Color = THEME.GOLD_EDGE
         stroke.Transparency = 0.55
-        consoleFilterButtons[definition.key] = button
+        consoleViewButtons[definition.key] = button
         button.MouseButton1Click:Connect(function()
-            activeConsoleFilter = definition.key
-            updateConsoleFilterVisuals()
+            activeConsoleView = definition.key
+            updateConsoleViewVisuals()
             if refreshConsole then refreshConsole() end
         end)
     end
-    updateConsoleFilterVisuals()
+    updateConsoleViewVisuals()
 
     local consoleHolder = Instance.new("Frame")
-    consoleHolder.Size = UDim2.new(1,-4,0,126)
+    consoleHolder.Size = UDim2.new(1,-4,0,190)
     consoleHolder.BackgroundColor3 = THEME.BG2
     consoleHolder.BorderSizePixel = 0
     consoleHolder.Parent = ConsolePage
@@ -2788,91 +2855,67 @@ function UI:Create()
         return button
     end
 
-    local copyViewBtn = makeConsoleButton(consoleButtons, "COPY VIEW", 0.00, 0.34, true)
-    local copyAllBtn = makeConsoleButton(consoleButtons, "COPY ALL", 0.34, 0.33, false)
-    local clearLogBtn = makeConsoleButton(consoleButtons, "CLEAR", 0.67, 0.33, false)
+    local copyFullBtn = makeConsoleButton(consoleButtons, "COPY FULL REPORT", 0.00, 0.50, true)
+    local followLogBtn = makeConsoleButton(consoleButtons, "Follow: ON", 0.50, 0.25, false)
+    local clearLogBtn = makeConsoleButton(consoleButtons, "CLEAR", 0.75, 0.25, false)
 
-    local consoleTools = Instance.new("Frame")
-    consoleTools.Size = UDim2.new(1,-4,0,30)
-    consoleTools.BackgroundTransparency = 1
-    consoleTools.Parent = ConsolePage
-
-    local followLogBtn = makeConsoleButton(consoleTools, "Follow: ON", 0.00, 0.34, false)
-    local copySaleBtn = makeConsoleButton(consoleTools, "COPY SALE", 0.34, 0.33, false)
-    local copySpyBtn = makeConsoleButton(consoleTools, "COPY SPY", 0.67, 0.33, false)
     local followConsole = not _config or _config:Get("ConsoleFollow") ~= false
     followLogBtn.Text = followConsole and "Follow: ON" or "Follow: OFF"
 
     local function executorName()
-        local exec = "Unknown"
+        local name = "Unknown"
         pcall(function()
             if type(identifyexecutor) == "function" then
                 local a, b = identifyexecutor()
-                exec = b ~= nil and (tostring(a) .. " " .. tostring(b)) or tostring(a)
+                name = b ~= nil and (tostring(a) .. " " .. tostring(b)) or tostring(a)
             end
         end)
-        return exec
+        return name
     end
 
-    local function entryHasCategory(entry, wanted)
-        for _, category in ipairs(entry.Categories or {}) do
-            if tostring(category):upper() == wanted then return true end
+    local function formatConsoleEntry(entry, showRepeat)
+        if _runtimeLog and type(_runtimeLog.FormatEntry) == "function" then
+            local ok, line = pcall(function()
+                return _runtimeLog:FormatEntry(entry, {showRepeat = showRepeat, noTrace = true})
+            end)
+            if ok and type(line) == "string" then return line end
         end
-        return false
+        return ("[%s] [%s] [%s] %s"):format(
+            tostring(entry.Time or "?"), tostring(entry.Level or "INFO"),
+            tostring(entry.Module or "General"), tostring(entry.Message or ""))
     end
 
-    local function consoleEntryMatches(entry, filter)
-        local level = tostring(entry.Level or "INFO"):upper()
-        local moduleName = tostring(entry.Module or "General"):lower()
-        if filter == "ALL" then return true end
-        if filter == "WARN" or filter == "ERROR" then return level == filter end
-        if filter == "FARM" then return moduleName == "farm" end
-        if filter == "ITEMS" then return moduleName == "inventory" end
-        if filter == "COMBAT" then return moduleName == "combatfarm" end
-        if filter == "STAND" then return moduleName == "standfarm" or moduleName == "standtransfer" end
-        if filter == "PRESTIGE" then
-            return entryHasCategory(entry, "AUTO PRESTIGE") or moduleName:find("prestige", 1, true) ~= nil
+    local function consoleEntries(view)
+        if not _runtimeLog then return {} end
+        if type(_runtimeLog.GetEntryRefs) == "function" then
+            local ok, result = pcall(function() return _runtimeLog:GetEntryRefs(view, CONSOLE_VISIBLE_ENTRIES) end)
+            if ok and type(result) == "table" then return result end
         end
-        if filter == "SALES" then return entryHasCategory(entry, "SALES") end
-        if filter == "SPY" then return entryHasCategory(entry, "WHITE SPY") end
-        return false
-    end
-
-    renderConsoleFilter = function(filter)
-        if not _runtimeLog then return "RuntimeLog was not provided by Main.lua." end
-        filter = tostring(filter or "ALL"):upper()
-        local entries = {}
+        -- Older Main.lua without the two-ring log: fall back to the legacy copy API.
         local ok, result = pcall(function() return _runtimeLog:GetEntries() end)
-        if ok and type(result) == "table" then entries = result end
-
-        local lines = {
-            "WHITE HUB V5 - RUNTIME CONSOLE / " .. filter,
-            "========================================",
-            "Runtime ID: " .. tostring(_runtimeLog.RuntimeId or "unknown"),
-            "PlaceId: " .. tostring(game.PlaceId),
-            "JobId: " .. tostring(game.JobId),
-            "Player: " .. tostring(Player and Player.Name or "unknown"),
-            "Executor: " .. executorName(),
-            "",
-        }
-        local count = 0
-        for _, entry in ipairs(entries) do
-            if consoleEntryMatches(entry, filter) then
-                count = count + 1
-                lines[#lines + 1] = ("[%s] [%s] [%s] %s"):format(
-                    tostring(entry.Time or "?"),
-                    tostring(entry.Level or "INFO"),
-                    tostring(entry.Module or "General"),
-                    tostring(entry.Message or "")
-                )
-                if entry.Trace then
-                    lines[#lines + 1] = "    TRACE: " .. tostring(entry.Trace):gsub("\n", "\n    ")
-                end
-            end
+        if ok and type(result) == "table" then
+            local start = math.max(1, #result - CONSOLE_VISIBLE_ENTRIES + 1)
+            local trimmed = {}
+            for index = start, #result do trimmed[#trimmed + 1] = result[index] end
+            return trimmed
         end
-        table.insert(lines, 8, "Matching entries: " .. tostring(count) .. " / " .. tostring(#entries))
-        if count == 0 then lines[#lines + 1] = "No entries recorded for " .. filter .. "." end
-        return table.concat(lines, "\n")
+        return {}
+    end
+
+    local function renderConsoleText(view)
+        local entries = consoleEntries(view)
+        local lines = {
+            view == "KEY" and "KEY EVENTS - routine chatter is hidden here but kept in COPY FULL REPORT"
+                or "ALL EVENTS - newest " .. tostring(CONSOLE_VISIBLE_ENTRIES) .. " (full history is in COPY FULL REPORT)",
+            "----------------------------------------",
+        }
+        for _, entry in ipairs(entries) do
+            lines[#lines + 1] = formatConsoleEntry(entry, view == "KEY")
+        end
+        if #entries == 0 then
+            lines[#lines + 1] = view == "KEY" and "No key events yet." or "No runtime entries yet."
+        end
+        return table.concat(lines, "\n"), #entries
     end
 
     local consoleCachedText = "No runtime entries yet."
@@ -2887,30 +2930,29 @@ function UI:Create()
 
         local stats = _runtimeLog:GetStats()
         local lastIssue = _runtimeLog:GetLastError()
-        local matchingText = renderConsoleFilter and renderConsoleFilter(activeConsoleFilter) or _runtimeLog:GetText()
-        consoleCachedText = matchingText
-        local matchingCount = matchingText:match("Matching entries:%s*(%d+)")
-        consoleStatus.Text = (" TOTAL %d   WARN %d   ERROR %d   FILTER %s %s"):format(
-            tonumber(stats.Total) or 0,
+        local text, shown = renderConsoleText(activeConsoleView)
+        consoleCachedText = text
+        consoleStatus.Text = (" KEY %d   WARN %d   ERROR %d   HIDDEN %d   STORED %d"):format(
+            tonumber(stats.Key) or tonumber(stats.Total) or 0,
             tonumber(stats.WARN) or 0,
             tonumber(stats.ERROR) or 0,
-            activeConsoleFilter,
-            matchingCount and ("(" .. matchingCount .. ")") or ""
+            tonumber(stats.Routine) or 0,
+            tonumber(stats.Stored) or tonumber(stats.Total) or 0
         )
         if lastIssue then
             consoleStatus.Text = consoleStatus.Text .. "   LAST: " .. tostring(lastIssue.Module)
         end
 
-        logLabel.Text = matchingText
+        logLabel.Text = text
         consoleRenderRevision = consoleRenderRevision + 1
         local revision = consoleRenderRevision
         task.defer(function()
             if revision ~= consoleRenderRevision or not logScroll.Parent then return end
             local width = math.max(120, logScroll.AbsoluteSize.X - 12)
             local ok, bounds = pcall(function()
-                return TextService:GetTextSize(matchingText, 11, Enum.Font.Code, Vector2.new(width, 100000))
+                return TextService:GetTextSize(text, 11, Enum.Font.Code, Vector2.new(width, 100000))
             end)
-            local height = ok and math.max(20, bounds.Y + 10) or math.max(20, (#matchingText / 45) * 14)
+            local height = ok and math.max(20, bounds.Y + 10) or math.max(20, (#text / 45) * 14)
             local retainedY = logScroll.CanvasPosition.Y
             logLabel.Size = UDim2.new(1,-8,0,height)
             logScroll.CanvasSize = UDim2.new(0,0,0,height + 6)
@@ -2921,16 +2963,9 @@ function UI:Create()
 
     local function buildSaleRuntimeLog()
         if not _runtimeLog or type(_runtimeLog.GetEntries) ~= "function" then
-            return "WHITE HUB V5 - Auto Sell diagnostics unavailable"
+            return "Auto Sell diagnostics unavailable"
         end
-        local lines = {
-            "WHITE HUB V5 - AUTO SELL DIAGNOSTICS",
-            "========================================",
-            "Runtime ID: " .. tostring(_runtimeLog.RuntimeId or "unknown"),
-            "",
-            "AUTO SELL EVENTS",
-            "----------------------------------------",
-        }
+        local lines = {}
         local count, completed = 0, 0
         local ok, entries = pcall(function() return _runtimeLog:GetEntries() end)
         if ok and type(entries) == "table" then
@@ -2943,21 +2978,21 @@ function UI:Create()
                         or message:find("Sold", 1, true) ~= nil
                         or message:find("Merchant", 1, true) ~= nil)
                 if isSellPerf or isInventory then
-                    count = count + 1
-                    if isSellPerf and message:find("END id=", 1, true) then completed = completed + 1 end
-                    lines[#lines + 1] = ("[%s] [%s] [%s] %s"):format(
-                        tostring(entry.Time or "?"),
-                        tostring(entry.Level or "INFO"),
-                        moduleName,
-                        message
-                    )
+                    local occurrences = math.max(1, tonumber(entry.Repeat) or 1)
+                    count = count + occurrences
+                    if isSellPerf and message:find("END id=", 1, true) then
+                        completed = completed + occurrences
+                    end
+                    local repeatText = occurrences > 1 and (" (x" .. tostring(occurrences) .. " retained occurrences)") or ""
+                    lines[#lines + 1] = ("[%s] [%s] [%s] %s%s"):format(
+                        tostring(entry.Time or "?"), tostring(entry.Level or "INFO"), moduleName, message, repeatText)
                 end
             end
         end
         if count == 0 then
             lines[#lines + 1] = "No Auto Sell events recorded in this runtime."
         elseif completed == 0 then
-            lines[#lines + 1] = "Sale has not finished yet: wait for [SellPerf] END before copying the final measurements."
+            lines[#lines + 1] = "Sale has not finished yet: no [SellPerf] END recorded."
         end
         if completed == 0 and type(readfile) == "function" then
             local savedOk, saved = pcall(readfile, "WhiteHubLastSellReport.txt")
@@ -2972,13 +3007,235 @@ function UI:Create()
         return table.concat(lines, "\n")
     end
 
-    local function copyConsoleReport(button, idleText, report, successMessage)
+    -- WHITE SPY report. Only what RemoteAudit actually recorded or discovered is listed.
+    local lastSpyScanAt = -1e9
+    local function ensureSpyMap(force)
+        if not _remoteAudit then return nil end
+        local stats = _remoteAudit._lastScanStats
+        if force or type(stats) ~= "table" or os.clock() - lastSpyScanAt > 120 then
+            local ok, result = pcall(function() return _remoteAudit:Scan() end)
+            if ok and type(result) == "table" then stats = result end
+            lastSpyScanAt = os.clock()
+        end
+        return stats
+    end
+
+    local function buildSpyReportText(forceScan, maxRecords)
+        if not _remoteAudit then
+            return "WHITE SPY module unavailable (RemoteAudit was not provided by CoreServices)."
+        end
+        local stats = ensureSpyMap(forceScan) or {Events = 0, Functions = 0, Total = 0, Scanned = 0}
+        local events, functions = {}, {}
+        local catalog = type(_remoteAudit._catalog) == "table" and _remoteAudit._catalog or {}
+        for _, entry in pairs(catalog) do
+            if entry.Class == "RemoteFunction" then
+                functions[#functions + 1] = tostring(entry.Path)
+            else
+                events[#events + 1] = tostring(entry.Path)
+            end
+        end
+        table.sort(events)
+        table.sort(functions)
+
+        local lines = {
+            "WHITE SPY REPORT",
+            "----------------------------------------",
+            "Build: " .. tostring(_remoteAudit.Build),
+            "Capture: " .. (_remoteAudit._enabled == true and "ON" or "OFF"),
+            "SCOPE: observes calls made by WHITE HUB modules, NPC proximity prompts, quest/dialogue UI",
+            "changes and matching inbound RemoteEvents. It is NOT a global hook: calls made only by the",
+            "game's own LocalScripts are not captured, so a missing call here does not prove it never happened.",
+            "LOCAL_CALL_OK only means FireServer returned locally; it is not server acceptance.",
+            ("Map: %d RemoteEvents | %d RemoteFunctions | scanned %d objects"):format(
+                #events, #functions, tonumber(stats.Scanned) or 0),
+            "",
+            "REMOTE EVENTS (" .. tostring(#events) .. ")",
+        }
+        for _, path in ipairs(events) do lines[#lines + 1] = "  " .. path end
+        if #events == 0 then lines[#lines + 1] = "  none discovered yet" end
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = "REMOTE FUNCTIONS (" .. tostring(#functions) .. ")"
+        for _, path in ipairs(functions) do lines[#lines + 1] = "  " .. path end
+        if #functions == 0 then lines[#lines + 1] = "  none discovered yet" end
+
+        local records = type(_remoteAudit.GetRecords) == "function" and _remoteAudit:GetRecords(maxRecords or 1000) or {}
+        local limit = tonumber(_remoteAudit._maxRecords) or 0
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = ("OBSERVED ACTIVITY (%d record(s) retained, oldest first; RemoteAudit keeps at most %d, "
+            .. "older ones were evicted and may still appear in the runtime log as [WHITE SPY] lines)"):format(#records, limit)
+        for _, record in ipairs(records) do
+            local repeatText = (tonumber(record.Count) or 1) > 1 and (" x" .. tostring(record.Count)) or ""
+            lines[#lines + 1] = ("[%s] [%s] [%s] [%s] %s%s"):format(
+                tostring(record.Time or "?"), tostring(record.Kind or "?"), tostring(record.Module or "?"),
+                tostring(record.Status or "?"), tostring(record.Detail or record.Remote or ""), repeatText)
+            if record.Method then lines[#lines + 1] = "    METHOD: " .. tostring(record.Method) end
+            if record.Remote then lines[#lines + 1] = "    REMOTE: " .. tostring(record.Remote) end
+            if record.Args and record.Args ~= "-" then lines[#lines + 1] = "    ARGS: " .. tostring(record.Args) end
+            if record.Return then lines[#lines + 1] = "    RETURN: " .. tostring(record.Return) end
+            if record.Error then lines[#lines + 1] = "    ERROR: " .. tostring(record.Error) end
+        end
+        if #records == 0 then
+            lines[#lines + 1] = "  No activity captured yet. Keep capture ON and trigger a WHITE HUB dialogue, quest or NPC prompt."
+        end
+        return table.concat(lines, "\n")
+    end
+
+    local function readPlayerStat(name)
+        local value = "n/a"
+        pcall(function()
+            local stats = Player:FindFirstChild("PlayerStats")
+            local object = stats and stats:FindFirstChild(name)
+            if object and object.Value ~= nil then value = tostring(object.Value) end
+        end)
+        return value
+    end
+
+    local function buildFullReport()
+        local parts = {}
+        local function add(text) parts[#parts + 1] = text end
+        local function heading(title)
+            add("")
+            add(title)
+            add(string.rep("=", 40))
+        end
+
+        local generated = "?"
+        pcall(function() generated = os.date("%Y-%m-%d %H:%M:%S") end)
+        add("WHITE HUB V5 - FULL REPORT")
+        add(string.rep("=", 40))
+        add("Generated: " .. generated)
+        add("UI build: " .. tostring(UI_BUILD))
+
+        heading("1. RUNTIME")
+        add("Runtime ID: " .. tostring(_runtimeLog and _runtimeLog.RuntimeId or "unknown"))
+        add("PlaceId: " .. tostring(game.PlaceId))
+        add("JobId: " .. tostring(game.JobId))
+        add("Player: " .. tostring(Player and Player.Name or "unknown"))
+        add("Executor: " .. executorName())
+
+        heading("2. STATE")
+        for _, name in ipairs({"Level", "Prestige", "Stand", "Spec"}) do
+            add(name .. ": " .. readPlayerStat(name))
+        end
+        local function probe(label, fn)
+            local ok, value = pcall(fn)
+            add(label .. ": " .. (ok and tostring(value) or ("unavailable (" .. tostring(value) .. ")")))
+        end
+        if _farm and type(_farm.IsRunning) == "function" then probe("Item Farm running", function() return _farm:IsRunning() end) end
+        if _farm and type(_farm.IsBusy) == "function" then probe("Item Farm busy", function() return _farm:IsBusy() end) end
+        if _combatFarm and type(_combatFarm.IsRunning) == "function" then probe("Combat farm running", function() return _combatFarm:IsRunning() end) end
+        if _standFarm and type(_standFarm.IsRunning) == "function" then probe("Stand Farm running", function() return _standFarm:IsRunning() end) end
+        if _prestigeRuntime and type(_prestigeRuntime.GetStatus) == "function" then
+            probe("Auto Prestige", function()
+                local status = _prestigeRuntime:GetStatus()
+                return ("running=%s busy=%s reason=%s pending=%s tasks=%s"):format(
+                    tostring(status.running), tostring(status.busy), tostring(status.reason),
+                    tostring(status.pending), tostring(status.tasks))
+            end)
+        end
+        if _config then
+            for _, key in ipairs({"FarmEnabled", "EventItemsFarmEnabled", "QuestFarmEnabled", "NPCFarmEnabled", "AutoPrestige"}) do
+                probe("Config " .. key, function() return _config:Get(key) end)
+            end
+        end
+
+        heading("3. LOG STATISTICS")
+        if _runtimeLog then
+            local stats = _runtimeLog:GetStats()
+            add(("Written: %d | Retained: %d | INFO: %d | WARN: %d | ERROR: %d"):format(
+                stats.Written or stats.Total or 0, stats.Total or 0,
+                stats.INFO or 0, stats.WARN or 0, stats.ERROR or 0))
+            add(("ALL ring: %s | KEY summaries: %s | Routine retained: %s"):format(
+                tostring(stats.Stored), tostring(stats.Key), tostring(stats.Routine)))
+            add(("Lines that aged out of every buffer: %s"):format(tostring(stats.Lost or 0)))
+            add(("Auto Prestige: %d | Sales: %d | WHITE SPY: %d"):format(
+                stats["AUTO PRESTIGE"] or 0, stats.SALES or 0, stats["WHITE SPY"] or 0))
+        else
+            add("RuntimeLog unavailable.")
+        end
+
+        heading("4. WARNINGS AND ERRORS (latest 40 retained rows/groups; full text is in section 7)")
+        local issueCount = 0
+        if _runtimeLog then
+            local ok, entries = pcall(function() return _runtimeLog:GetEntries() end)
+            if ok and type(entries) == "table" then
+                local issues = {}
+                for _, entry in ipairs(entries) do
+                    if entry.Level == "WARN" or entry.Level == "ERROR" then issues[#issues + 1] = entry end
+                end
+                for index = math.max(1, #issues - 39), #issues do
+                    local entry = issues[index]
+                    issueCount = issueCount + math.max(1, tonumber(entry.Repeat) or 1)
+                    if _runtimeLog and type(_runtimeLog.FormatEntry) == "function" then
+                        local formatted, line = pcall(function()
+                            return _runtimeLog:FormatEntry(entry, {showRepeat = true, noTrace = true})
+                        end)
+                        if formatted and type(line) == "string" then
+                            add(line)
+                        else
+                            add(("[%s] [%s] [%s] %s"):format(tostring(entry.Time or "?"),
+                                tostring(entry.Level), tostring(entry.Module), tostring(entry.Message)))
+                        end
+                    else
+                        add(("[%s] [%s] [%s] %s"):format(tostring(entry.Time or "?"),
+                            tostring(entry.Level), tostring(entry.Module), tostring(entry.Message)))
+                    end
+                end
+            end
+        end
+        if issueCount == 0 then add("None recorded.") end
+
+        heading("5. WHITE SPY")
+        add(buildSpyReportText(true, 1000))
+
+        heading("6. AUTO SELL DIAGNOSTICS")
+        add(buildSaleRuntimeLog())
+
+        heading("7. RUNTIME LOG - COMPLETE (lines starting with ~ are routine and hidden in the KEY view)")
+        if _runtimeLog and type(_runtimeLog.GetLogSection) == "function" then
+            local reportLimit = 700000
+            local prefix = table.concat(parts, "\n")
+            -- Reserve space for the retained/omitted summary and separators before asking
+            -- RuntimeLog for its log section. This makes the cap apply to the whole report.
+            local logBudget = math.max(0, reportLimit - #prefix - 256)
+            local logText, total, omitted = _runtimeLog:GetLogSection(logBudget)
+            local summary = ("Log occurrences retained: %d%s"):format(total, omitted > 0
+                and (" | %d log occurrence(s) omitted by the report size limit"):format(omitted) or "")
+            add(summary)
+            add(logText)
+        elseif _runtimeLog then
+            add(_runtimeLog:GetText("ALL"))
+        else
+            add("RuntimeLog unavailable.")
+        end
+
+        local report = table.concat(parts, "\n")
+        local REPORT_LIMIT = 700000
+        if #report > REPORT_LIMIT then
+            -- Defensive final guard for an unusually large non-log section (for example,
+            -- oversized captured remote arguments). The omission is always disclosed.
+            local notice = "\n[REPORT TRUNCATED: additional content omitted to stay within 700000 bytes.]"
+            local keep = math.max(0, REPORT_LIMIT - #notice)
+            local head = report:sub(1, keep)
+            local lastNewline = head:match(".*()\n")
+            if lastNewline then head = head:sub(1, lastNewline - 1) end
+            report = head .. notice
+        end
+        return report
+    end
+
+    local function copyFullReport(button, idleText)
+        local ok, report = pcall(buildFullReport)
+        if not ok then
+            runtimeLog("ERROR", "Full report generation failed: " .. tostring(report))
+            report = "WHITE HUB V5 - FULL REPORT FAILED\n" .. tostring(report)
+        end
         if copyToClipboard(report) then
             button.Text = "COPIED!"
-            runtimeLog("INFO", successMessage)
+            runtimeLog("INFO", ("Full report copied to clipboard (%d characters)."):format(#report))
         else
             button.Text = "NO CLIPBOARD"
-            runtimeLog("WARN", "Clipboard API unavailable; report printed to executor console.")
+            runtimeLog("WARN", "Clipboard API unavailable; full report printed to the executor console.")
             print(report)
         end
         task.delay(2, function()
@@ -2986,21 +3243,9 @@ function UI:Create()
         end)
     end
 
-    copyViewBtn.MouseButton1Click:Connect(function()
-        copyConsoleReport(copyViewBtn, "COPY VIEW", consoleCachedText or renderConsoleFilter(activeConsoleFilter), "Current console filter copied to clipboard.")
+    copyFullBtn.MouseButton1Click:Connect(function()
+        copyFullReport(copyFullBtn, "COPY FULL REPORT")
     end)
-    copyAllBtn.MouseButton1Click:Connect(function()
-        local report = _runtimeLog and _runtimeLog:GetText("ALL") or "WHITE HUB V3 - RuntimeLog unavailable"
-        copyConsoleReport(copyAllBtn, "COPY ALL", report, "Full runtime log copied to clipboard.")
-    end)
-    copySaleBtn.MouseButton1Click:Connect(function()
-        copyConsoleReport(copySaleBtn, "COPY SALE", buildSaleRuntimeLog(), "Auto Sell diagnostic report copied to clipboard.")
-    end)
-    copySpyBtn.MouseButton1Click:Connect(function()
-        local report = _remoteAudit and _remoteAudit:GetReport() or "WHITE HUB V5 - WHITE SPY unavailable"
-        copyConsoleReport(copySpyBtn, "COPY SPY", report, "WHITE SPY report copied to clipboard.")
-    end)
-
     followLogBtn.MouseButton1Click:Connect(function()
         followConsole = not followConsole
         followLogBtn.Text = followConsole and "Follow: ON" or "Follow: OFF"
@@ -3008,7 +3253,17 @@ function UI:Create()
         if followConsole then refreshConsole() end
     end)
     clearLogBtn.MouseButton1Click:Connect(function()
-        if _runtimeLog then _runtimeLog:Clear() end
+        if not _runtimeLog then return end
+        if activeConsoleView == "KEY" then
+            if type(_runtimeLog.ClearKey) == "function" then
+                _runtimeLog:ClearKey()
+            else
+                UI:ShowPopup("KEY-only clear is unavailable in this RuntimeLog build.", 4)
+                return
+            end
+        else
+            _runtimeLog:Clear()
+        end
         refreshConsole()
     end)
 
@@ -3017,7 +3272,7 @@ function UI:Create()
         trackConnection(_runtimeLog:Subscribe(function()
             if not ConsolePage.Visible or consoleRefreshPending then return end
             consoleRefreshPending = true
-            task.delay(0.15, function()
+            task.delay(0.25, function()
                 consoleRefreshPending = false
                 if ConsolePage.Visible and logLabel and logLabel.Parent then refreshConsole() end
             end)
@@ -3027,13 +3282,14 @@ function UI:Create()
     refreshConsole()
     AutoCanvas(ConsolePage)
 
+
     -- =====================
     -- WHITE SPY PAGE
     -- =====================
     MakeSection(WhiteSpyPage, "WHITE SPY // SCOPED GAME FLOW")
 
     local spyDescription = Instance.new("TextLabel")
-    spyDescription.Size = UDim2.new(1,-4,0,36)
+    spyDescription.Size = UDim2.new(1,-4,0,48)
     spyDescription.BackgroundColor3 = THEME.PANEL
     spyDescription.BorderSizePixel = 0
     spyDescription.TextColor3 = THEME.MUTED
@@ -3042,7 +3298,7 @@ function UI:Create()
     spyDescription.TextWrapped = true
     spyDescription.TextXAlignment = Enum.TextXAlignment.Left
     spyDescription.TextYAlignment = Enum.TextYAlignment.Center
-    spyDescription.Text = " Captures WHITE HUB remote calls, NPC prompts and quest/dialogue changes. No global game namecall hook."
+    spyDescription.Text = " Observes calls made by WHITE HUB modules, NPC prompts and quest/dialogue changes. Not a global hook: calls made only by the game's own scripts are not captured."
     spyDescription.Parent = WhiteSpyPage
     Instance.new("UICorner", spyDescription).CornerRadius = UDim.new(0,6)
 
@@ -3058,56 +3314,8 @@ function UI:Create()
     spyStatus.Parent = WhiteSpyPage
     Instance.new("UICorner", spyStatus).CornerRadius = UDim.new(0,6)
 
-    local spyTabs = Instance.new("Frame")
-    spyTabs.Size = UDim2.new(1,-4,0,30)
-    spyTabs.BackgroundTransparency = 1
-    spyTabs.Parent = WhiteSpyPage
-
-    local activeSpyView = "FLOW"
-    local spyViewButtons = {}
-    local spyViewText = "WHITE SPY unavailable."
-
-    local function updateSpyTabVisuals()
-        for key, button in pairs(spyViewButtons) do
-            local selected = key == activeSpyView
-            button.BackgroundColor3 = selected and THEME.GOLD_DARK or THEME.PANEL3
-            button.TextColor3 = selected and THEME.WHITE or THEME.MUTED
-            local stroke = button:FindFirstChildOfClass("UIStroke")
-            if stroke then
-                stroke.Color = selected and THEME.GOLD_BRIGHT or THEME.GOLD_EDGE
-                stroke.Transparency = selected and 0.05 or 0.55
-            end
-        end
-    end
-
-    local spyViews = {"FLOW","CALLS","REMOTE MAP"}
-    for index, viewName in ipairs(spyViews) do
-        local button = Instance.new("TextButton")
-        button.Size = UDim2.new(1/3,-3,1,0)
-        button.Position = UDim2.new((index-1)/3,0,0,0)
-        button.BackgroundColor3 = THEME.PANEL3
-        button.BorderSizePixel = 0
-        button.Text = viewName
-        button.TextColor3 = THEME.MUTED
-        button.TextSize = 10
-        button.Font = Enum.Font.GothamBold
-        button.AutoButtonColor = false
-        button.Parent = spyTabs
-        Instance.new("UICorner", button).CornerRadius = UDim.new(0,6)
-        local stroke = Instance.new("UIStroke", button)
-        stroke.Color = THEME.GOLD_EDGE
-        stroke.Transparency = 0.55
-        spyViewButtons[viewName] = button
-        button.MouseButton1Click:Connect(function()
-            activeSpyView = viewName
-            updateSpyTabVisuals()
-            if refreshWhiteSpy then refreshWhiteSpy() end
-        end)
-    end
-    updateSpyTabVisuals()
-
     local spyHolder = Instance.new("Frame")
-    spyHolder.Size = UDim2.new(1,-4,0,126)
+    spyHolder.Size = UDim2.new(1,-4,0,190)
     spyHolder.BackgroundColor3 = THEME.BG2
     spyHolder.BorderSizePixel = 0
     spyHolder.Parent = WhiteSpyPage
@@ -3142,96 +3350,34 @@ function UI:Create()
     spyControls.Size = UDim2.new(1,-4,0,30)
     spyControls.BackgroundTransparency = 1
     spyControls.Parent = WhiteSpyPage
-    local spyActions = Instance.new("Frame")
-    spyActions.Size = UDim2.new(1,-4,0,30)
-    spyActions.BackgroundTransparency = 1
-    spyActions.Parent = WhiteSpyPage
 
-    local spyCaptureBtn = makeConsoleButton(spyControls, "CAPTURE: ON", 0.00, 0.5, true)
-    local spyScanBtn = makeConsoleButton(spyControls, "SCAN MAP", 0.5, 0.5, false)
-    local spyCopyViewBtn = makeConsoleButton(spyActions, "COPY VIEW", 0.00, 0.5, false)
-    local spyCopyReportBtn = makeConsoleButton(spyActions, "COPY REPORT", 0.5, 0.5, false)
-
-    local function buildSpyRecordText(records, heading, includeFlow)
-        local lines = {
-            "WHITE HUB V5 - WHITE SPY / " .. heading,
-            "========================================",
-            "Newest records first. Repeated signatures are grouped.",
-            "",
-        }
-        for index = #records, 1, -1 do
-            local record = records[index]
-            local category = includeFlow and tostring(record.Flow or "UNCLASSIFIED") or tostring(record.Kind or "CALL")
-            local repeatText = (tonumber(record.Count) or 1) > 1 and (" x" .. tostring(record.Count)) or ""
-            lines[#lines + 1] = ("[%s] [%s] [%s] [%s] %s%s"):format(
-                tostring(record.Time or "?"),
-                category,
-                tostring(record.Module or "?"),
-                tostring(record.Status or "?"),
-                tostring(record.Detail or record.Remote or ""),
-                repeatText
-            )
-            if record.Args and record.Args ~= "-" then lines[#lines + 1] = "    ARGS: " .. tostring(record.Args) end
-            if record.Return then lines[#lines + 1] = "    RETURN: " .. tostring(record.Return) end
-            if record.Error then lines[#lines + 1] = "    ERROR: " .. tostring(record.Error) end
-        end
-        if #records == 0 then
-            lines[#lines + 1] = "No records captured yet."
-            lines[#lines + 1] = "Keep capture enabled and trigger a WHITE HUB dialogue, quest, NPC prompt or wrapped remote call."
-        end
-        if includeFlow then
-            lines[#lines + 1] = ""
-            lines[#lines + 1] = "LOCAL_CALL_OK only means FireServer returned locally; it does not confirm server acceptance."
-        end
-        return table.concat(lines, "\n")
-    end
+    local spyCaptureBtn = makeConsoleButton(spyControls, "CAPTURE: ON", 0.00, 0.34, false)
+    local spyCopyFullBtn = makeConsoleButton(spyControls, "COPY FULL REPORT", 0.34, 0.66, true)
 
     refreshWhiteSpy = function()
         if not _remoteAudit then
             spyStatus.Text = " WHITE SPY module unavailable"
             spyLabel.Text = "RemoteAudit was not provided by CoreServices."
-            spyViewText = spyLabel.Text
             spyCaptureBtn.Text = "CAPTURE: N/A"
             return
         end
-
-        local stats = _remoteAudit._lastScanStats
-        if type(stats) ~= "table" then
-            local ok, result = pcall(function() return _remoteAudit:Scan() end)
-            if ok and type(result) == "table" then stats = result end
-        end
-        stats = stats or {Events=0,Functions=0,Total=0,Scanned=0}
-        local allRecords = type(_remoteAudit.GetRecords) == "function" and _remoteAudit:GetRecords(150) or {}
-        local flowRecords = type(_remoteAudit.GetFlowRecords) == "function" and _remoteAudit:GetFlowRecords(150) or {}
-        local storedCount = type(_remoteAudit._records) == "table" and #_remoteAudit._records or #allRecords
         local captureEnabled = _remoteAudit._enabled == true
-
-        spyStatus.Text = (" CAPTURE %s  |  RECORDS %d  |  FLOW %d  |  EVENTS %d  FUNCS %d"):format(
-            captureEnabled and "ON" or "OFF",
-            storedCount,
-            #flowRecords,
-            tonumber(stats.Events) or 0,
-            tonumber(stats.Functions) or 0
-        )
+        local stored = type(_remoteAudit._records) == "table" and #_remoteAudit._records or 0
+        local spyText = buildSpyReportText(false, 150)
+        local stats = _remoteAudit._lastScanStats or {}
+        spyStatus.Text = (" CAPTURE %s  |  RECORDS %d  |  EVENTS %d  FUNCS %d"):format(
+            captureEnabled and "ON" or "OFF", stored,
+            tonumber(stats.Events) or 0, tonumber(stats.Functions) or 0)
         spyCaptureBtn.Text = captureEnabled and "CAPTURE: ON" or "CAPTURE: OFF"
 
-        if activeSpyView == "FLOW" then
-            spyViewText = buildSpyRecordText(flowRecords, "GAME FLOW / QUEST / NPC", true)
-        elseif activeSpyView == "CALLS" then
-            spyViewText = buildSpyRecordText(allRecords, "REMOTE CALLS", false)
-        else
-            local ok, result = pcall(function() return _remoteAudit:GetRemoteMapText() end)
-            spyViewText = ok and tostring(result) or ("REMOTE MAP ERROR\n" .. tostring(result))
-        end
-
-        spyLabel.Text = spyViewText
+        spyLabel.Text = spyText
         task.defer(function()
             if not spyScroll.Parent then return end
             local width = math.max(120, spyScroll.AbsoluteSize.X - 12)
             local ok, bounds = pcall(function()
-                return TextService:GetTextSize(spyViewText, 10, Enum.Font.Code, Vector2.new(width, 100000))
+                return TextService:GetTextSize(spyText, 10, Enum.Font.Code, Vector2.new(width, 100000))
             end)
-            local height = ok and math.max(20, bounds.Y + 10) or math.max(20, (#spyViewText / 48) * 13)
+            local height = ok and math.max(20, bounds.Y + 10) or math.max(20, (#spyText / 48) * 13)
             local retainedY = spyScroll.CanvasPosition.Y
             spyLabel.Size = UDim2.new(1,-8,0,height)
             spyScroll.CanvasSize = UDim2.new(0,0,0,height + 6)
@@ -3245,42 +3391,8 @@ function UI:Create()
         if refreshWhiteSpy then refreshWhiteSpy() end
     end)
 
-    spyScanBtn.MouseButton1Click:Connect(function()
-        if not _remoteAudit then return end
-        local ok, result = pcall(function() return _remoteAudit:Scan() end)
-        if not ok then
-            runtimeLog("WARN", "WHITE SPY map scan failed: " .. tostring(result))
-        else
-            runtimeLog("INFO", "WHITE SPY map refreshed.")
-        end
-        if activeSpyView == "REMOTE MAP" and refreshWhiteSpy then refreshWhiteSpy() end
-    end)
-
-    spyCopyViewBtn.MouseButton1Click:Connect(function()
-        local report = spyViewText or "WHITE SPY view unavailable."
-        if copyToClipboard(report) then
-            spyCopyViewBtn.Text = "COPIED!"
-        else
-            spyCopyViewBtn.Text = "NO CLIPBOARD"
-            print(report)
-        end
-        task.delay(2, function()
-            if spyCopyViewBtn and spyCopyViewBtn.Parent then spyCopyViewBtn.Text = "COPY VIEW" end
-        end)
-    end)
-
-    spyCopyReportBtn.MouseButton1Click:Connect(function()
-        local report = _remoteAudit and _remoteAudit:GetReport() or "WHITE SPY report unavailable."
-        if copyToClipboard(report) then
-            spyCopyReportBtn.Text = "COPIED!"
-        else
-            spyCopyReportBtn.Text = "NO CLIPBOARD"
-            print(report)
-        end
-        task.delay(2, function()
-            if spyCopyReportBtn and spyCopyReportBtn.Parent then spyCopyReportBtn.Text = "COPY REPORT" end
-        end)
-        if refreshWhiteSpy then refreshWhiteSpy() end
+    spyCopyFullBtn.MouseButton1Click:Connect(function()
+        copyFullReport(spyCopyFullBtn, "COPY FULL REPORT")
     end)
 
     if _remoteAudit and type(_remoteAudit.Subscribe) == "function" then
@@ -3288,7 +3400,7 @@ function UI:Create()
         trackConnection(_remoteAudit:Subscribe(function()
             if not WhiteSpyPage.Visible or spyRefreshPending then return end
             spyRefreshPending = true
-            task.delay(0.2, function()
+            task.delay(0.4, function()
                 spyRefreshPending = false
                 if WhiteSpyPage.Visible and refreshWhiteSpy then refreshWhiteSpy() end
             end)
@@ -3297,6 +3409,7 @@ function UI:Create()
 
     refreshWhiteSpy()
     AutoCanvas(WhiteSpyPage)
+
 
     -- =====================
         -- CREDITS PAGE
