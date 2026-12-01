@@ -1663,13 +1663,13 @@ function Inventory:SellAll(manualRequest)
             break
         end
 
-        local initialCount = self:Count(itemName)
+        local initialCount = self:CountSellable(itemName)
         local finalCount = initialCount
 
         -- 1) FINAL zero-delay route discovered by MerchantAnalyzer_FINAL.
         if zeroDelaySupported and merchantPrompt then
             local ok, sold, reason = tryFinalMerchantSell(itemName, merchantPrompt)
-            finalCount = self:Count(itemName)
+            finalCount = self:CountSellable(itemName)
             if ok and sold > 0 then
                 moduleLog("INFO", "[Inventory][ZeroDelay] Sold " .. tostring(sold) .. "x " .. itemName
                     .. " with FINAL route (remaining: " .. tostring(finalCount) .. ").")
@@ -1682,7 +1682,7 @@ function Inventory:SellAll(manualRequest)
         -- 2) Proven internal Option1 -> Option1 -> Option6 route.
         if finalCount >= initialCount and internalSupported and merchantPrompt then
             local ok, sold, reason = tryInternalMerchantSell(itemName, merchantPrompt)
-            finalCount = self:Count(itemName)
+            finalCount = self:CountSellable(itemName)
             if ok and sold > 0 then
                 moduleLog("INFO", "[Inventory][InternalSell] Sold " .. tostring(sold) .. "x " .. itemName
                     .. " through hidden internal state fallback.")
@@ -1696,7 +1696,7 @@ function Inventory:SellAll(manualRequest)
         if finalCount >= initialCount then
             if merchantPrompt then
                 local ok, sold = sellItemViaDialogueFallback(itemName, merchantPrompt, fallbackFastMode)
-                finalCount = self:Count(itemName)
+                finalCount = self:CountSellable(itemName)
                 if ok and sold > 0 then
                     moduleLog("INFO", "[Inventory] Dialogue fallback sold " .. tostring(sold) .. "x " .. itemName .. ".")
                 end
@@ -1705,7 +1705,7 @@ function Inventory:SellAll(manualRequest)
             end
         end
 
-        finalCount = self:Count(itemName)
+        finalCount = self:CountSellable(itemName)
         if finalCount < initialCount then
             soldTypes = soldTypes + 1
             moduleLog("INFO", "[Inventory] ✅ Sold " .. tostring(initialCount - finalCount) .. "/" .. tostring(initialCount)
