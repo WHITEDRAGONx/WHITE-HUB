@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R4-WORTHINESS-ALL-CONSUMABLES-NO-TELEPORT
+-- STAND-FARM-20261201-R5-REDEEMED-OPTIONAL-TARGETS-KEEP-ANY-SHINY
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -14,6 +14,7 @@ local status = "Idle"
 local rolls, stoppedOn = 0, nil
 local activeMode = "stand"
 local activeConsumable = "Mysterious Arrow"
+local activeTargets, activeSkins = {}, {}
 local activeConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
 local restockInFlight, restockingItem = 0, nil
 local serverHop, hopInFlight = nil, 0
@@ -493,6 +494,10 @@ local function getCharacter()
 end
 
 local function getTool(name)
+    if inventory and type(inventory.FindConsumableTool) == "function" then
+        local item = inventory:FindConsumableTool(name)
+        if item and item:IsA("Tool") then return item end
+    end
     local char = player and player.Character
     local backpack = player and player:FindFirstChildOfClass("Backpack")
     local charTool = char and char:FindFirstChild(name)
@@ -529,6 +534,47 @@ local function getSkin(char, token)
     return getSkinAt(char, "Stand", token)
 end
 
+local function containsName(list, value)
+    return type(list) == "table" and table.find(list, value) ~= nil
+end
+
+local function sameNameSet(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then return false end
+    for _, name in ipairs(a) do if not containsName(b, name) then return false end end
+    return true
+end
+
+local function cleanTargetSelection(key, legacyKey)
+    local value = config and config:Get(key)
+    if value == nil and legacyKey then
+        local legacy = config and config:Get(legacyKey)
+        value = type(legacy) == "string" and legacy ~= "" and {legacy} or {}
+    end
+    if value == nil then value = {} end
+    if type(value) ~= "table" then return nil, "Invalid " .. key .. "; no items consumed" end
+    local out, seen, count = {}, {}, 0
+    for index, name in pairs(value) do
+        count = count + 1
+        if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #value
+            or count > 25 or type(name) ~= "string" or name == "" or name == "None"
+            or #name > 100 or name:find("%c") then
+            return nil, "Invalid " .. key .. "; no items consumed"
+        end
+        if not seen[name] then out[#out + 1], seen[name] = name, true end
+    end
+    if count ~= #value then return nil, "Invalid " .. key .. "; no items consumed" end
+    table.sort(out)
+    return out
+end
+
+local function targetSelection()
+    return cleanTargetSelection("StandFarmTargets", "StandFarmTarget")
+end
+
+local function skinSelection()
+    return cleanTargetSelection("StandFarmSkinTargets")
+end
+
 local function shouldReplace(stand, char, token)
     if stand == nil then return false, "PlayerStats.Stand unavailable" end
     if stand == "None" then return false, nil end
@@ -542,11 +588,27 @@ local function shouldReplace(stand, char, token)
         return false, "Stand skin check inconclusive; preserving current Stand"
     end
 
-    if skin ~= "None" and config:Get("StandFarmKeepValuableSkin") == true then
-        metrics.lastSkin = skin:sub(1,100)
+    if skin ~= "None" then metrics.lastSkin = skin:sub(1,100) end
+
+    -- Optional filters only define what the user is hunting for. Leaving both
+    -- empty means every Stand/skin is eligible unless a protection rule stops it.
+    local hasTarget = #activeTargets > 0 or #activeSkins > 0
+    local standMatches = #activeTargets == 0 or containsName(activeTargets, stand)
+    local skinMatches = #activeSkins == 0 or containsName(activeSkins, skin)
+    if hasTarget and standMatches and skinMatches then
+        return false, "Target found: " .. stand .. " + " .. tostring(skin) .. "; preserved.",
+            {kind="target_found",stand=stand,skin=skin,desired_skin=true}
+    end
+
+    if skin ~= "None" then
         local classification = valuableSkinClass(skin)
-        if classification ~= false then
-            local detail = classification == true and "valuable A-tier+ skin" or "unclassified skin"
+        local keepAnyShiny = config:Get("StandFarmKeepAnyShiny") == true
+        local keepValuable = config:Get("StandFarmKeepValuableSkin") ~= false
+        local protectAny = keepAnyShiny
+        local protectValuable = keepValuable and classification ~= false
+        if protectAny or protectValuable then
+            local detail = protectAny and "shiny skin (Keep Any Shiny)"
+                or (classification == true and "valuable A-tier+ skin" or "unclassified skin")
             if not manualStorageCheckpoint then
                 manualStorageCheckpoint = {
                     stand = stand,
@@ -555,14 +617,12 @@ local function shouldReplace(stand, char, token)
                 }
             end
             return false, detail .. " detected (" .. stand .. " + " .. skin
-                .. "); replacement blocked. Move it manually to Slot 1, 2 or 3, then verify the slot below.",
+                .. "); replacement blocked. Store it in Slot 1, 2 or 3.",
                 {kind="manual_storage_required",stand=stand,skin=skin,desired_skin=false,
-                    valuable=classification == true}
+                    valuable=classification == true,any_shiny=protectAny}
         end
     end
 
-    -- No wishlist required. Known low-value skins, plain Stands, or skins
-    -- when Keep Valuable Skin is OFF may be replaced by the normal Roka flow.
     return true, nil
 end
 
@@ -1095,7 +1155,7 @@ local function restockHop(token, name)
             created=issuedAt,expires=issuedAt+900,
             place=game.PlaceId,origin=tostring(game.JobId),destination=id,
             hops=chain.hops+1,maxHops=maxHops,visited=visited,
-            mode="stand",source=name,consumables=copyNames(activeConsumables),targets={},skins={},
+            mode="stand",source=name,consumables=copyNames(activeConsumables),targets=copyNames(activeTargets),skins=copyNames(activeSkins),
             pityLimit=tonumber(config:Get("StandFarmPityLimit")) or 0,
             stand=standValue,pity=readPity(),metrics=metricSnapshot()
         }
@@ -1383,8 +1443,9 @@ function StandFarm:Init(modules)
     activeMode = "stand"
     activeConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
     activeConsumable = "Mysterious Arrow"
+    activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R3-MULTI-CONSUMABLE-KEEP-VALUABLE; no storage write remote assumed")
+    log("INFO","Build STAND-FARM-20261201-R5-REDEEMED-OPTIONAL-TARGETS-KEEP-ANY-SHINY; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -1601,6 +1662,8 @@ function StandFarm:RecoverTransfer()
             and not config:Get("FarmEnabled") and not config:Get("AutoPrestige")
             and not config:Get("QuestFarmEnabled") and not config:Get("NPCFarmEnabled")
             and (record.source~="Lucky Arrow" or config:Get("StandFarmUseLuckyArrow")==true)
+            and sameNameSet(targets, record.targets or {})
+            and sameNameSet(skins, record.skins or {})
             and (tonumber(config:Get("StandFarmPityLimit")) or 0)==record.pityLimit
             and (tonumber(config:Get("StandFarmMaxHops")) or 3)==record.maxHops
     end
