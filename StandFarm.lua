@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R25-AUTO-DESUMMON-ON-ROLL
+-- STAND-FARM-20261201-R26-MIH-AUTO-SNAPSHOT-RESTOCK
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -546,13 +546,20 @@ end
 -- one ToggleStand request only when the Stand is confirmed summoned.
 local function summonedStandState(char)
     if not char then return false,false end
+    local morph=char:FindFirstChild("StandMorph")
     local flag=char:FindFirstChild("SummonedStand")
     if flag then
         local ok,value=pcall(function() return flag.Value end)
-        if ok and type(value)=="boolean" then return value,true end
+        if ok and type(value)=="boolean" then
+            -- A live StandMorph is stronger evidence than a stale false flag.
+            return value or morph~=nil,true
+        end
+        if morph then return true,true end
         return false,false
     end
-    return char:FindFirstChild("StandMorph")~=nil,true
+    if morph then return true,true end
+    -- No flag and no model may simply mean the new Stand has not replicated yet.
+    return false,false
 end
 
 local function desummonAfterRoll(token,standName)
@@ -562,9 +569,19 @@ local function desummonAfterRoll(token,standName)
         log("WARN","[StandPickup] Stand/Character changed after roll; no toggle sent")
         return false
     end
+    -- PlayerStats.Stand can replicate before the summon flag/model. Wait for
+    -- that short replication window instead of mistaking a not-yet-created
+    -- StandMorph for an already-desummoned Stand.
     local summoned,known=summonedStandState(char)
+    local observeDeadline=os.clock()+3
+    while active(token) and player.Character==char and readStand()==standName
+        and not known and os.clock()<observeDeadline do
+        task.wait(0.1)
+        summoned,known=summonedStandState(char)
+    end
+    if not active(token) or player.Character~=char or readStand()~=standName then return false end
     if not known then
-        log("WARN","[StandPickup] SummonedStand state is unknown; preserving current state")
+        log("WARN","[StandPickup] Summon flag/model did not replicate within 3s; no blind ToggleStand request sent")
         return false
     end
     if not summoned then
@@ -584,12 +601,13 @@ local function desummonAfterRoll(token,standName)
     task.spawn(function()
         if active(token) and player.Character==char and readStand()==standName
             and char:FindFirstChild("RemoteFunction")==remote then
-            invokeOk=pcall(function()
+            local callOk,result=pcall(function()
                 if remoteAudit and type(remoteAudit.Invoke)=="function" then
                     return remoteAudit:Invoke("StandFarm",remote,"ToggleStand","Toggle")
                 end
                 return remote:InvokeServer("ToggleStand","Toggle")
             end)
+            invokeOk=callOk and result~=false
         end
         finished=true
         skillInFlight=math.max(0,skillInFlight-1)
@@ -605,7 +623,7 @@ local function desummonAfterRoll(token,standName)
         return false
     end
 
-    local stateDeadline=os.clock()+2.5
+    local stateDeadline=os.clock()+4
     while active(token) and player.Character==char and os.clock()<stateDeadline do
         local nowSummoned,stateKnown=summonedStandState(char)
         if stateKnown and not nowSummoned then
@@ -726,20 +744,15 @@ local function selectedRequiemTargetForBase(stand)
 end
 
 local function selectedMIHTarget()
+    -- Auto MIH is an evolution automation toggle, not a Stand/skin hunt filter.
+    -- Whitesnake and C-Moon are intercepted automatically whenever it is ON.
     return config and config:Get("StandFarmAutoMIH") == true
-        and (selectedTarget("Made in Heaven") or selectedSkinMapsToStand("Made in Heaven"))
 end
 
 local function progressionTargetsValid(targets, skins)
     activeTargets, activeSkins = targets or {}, skins or {}
-    -- Auto Requiem resolves the equipped base Stand at runtime. It must not
-    -- require a preselected evolved Stand or a skin-catalog entry.
-    if config:Get("StandFarmAutoMIH") == true
-        and not containsName(activeTargets,"Made in Heaven")
-        and not containsName(activeSkins,"Made in Heaven")
-        and not selectedSkinMapsToStand("Made in Heaven",activeSkins) then
-        return false, "Auto MIH needs Made in Heaven selected as a Stand target or a skin explicitly mapped to Made in Heaven"
-    end
+    -- Auto Requiem and Auto MIH both resolve compatible equipped Stands at runtime.
+    -- Neither progression requires the evolved result to be selected in the hunt list.
     return true
 end
 
@@ -1846,6 +1859,57 @@ local function ensureItem(token, name)
     return false,"Stopped"
 end
 
+local SPAWNED_STAND_CONSUMABLES = {
+    "Mysterious Arrow",
+    "Rib Cage of The Saint's Corpse",
+    "Rokakaka",
+    "Lucky Arrow",
+}
+
+local function collectSpawnedConsumables(token)
+    if config:Get("StandFarmAutoRestock")~=true then return true end
+    if not itemFarm or type(itemFarm.Restock)~="function" then
+        return false,"Item Farm spawned-consumable API unavailable"
+    end
+    local function ownerActive()
+        local pity=readPity()
+        local limit=tonumber(config:Get("StandFarmPityLimit")) or 0
+        return active(token) and config:Get("StandFarmAutoRestock")==true
+            and not pending and not interactionBusy and not dialogueGui()
+            and pity~=nil and (limit<=0 or pity<limit)
+            and not config:Get("FarmEnabled") and not config:Get("AutoPrestige")
+            and not config:Get("QuestFarmEnabled") and not config:Get("NPCFarmEnabled")
+    end
+
+    local attempts=0
+    while active(token) and ownerActive() do
+        attempts=attempts+1
+        restockInFlight=restockInFlight+1
+        restockingItem="Spawned consumables"
+        local callOk,swept,reason=pcall(function()
+            -- This mode intentionally ignores the 1-item stock requirement. It
+            -- snapshots and drains every recognized consumable currently spawned.
+            return itemFarm:Restock("Mysterious Arrow",ownerActive,"stand",1,nil,
+                "spawned-batch",SPAWNED_STAND_CONSUMABLES)
+        end)
+        restockInFlight=math.max(0,restockInFlight-1)
+        restockingItem=nil
+
+        if not active(token) then return false,"Stand Farm stopped during spawned-consumable sweep" end
+        if callOk and swept==true then
+            log("INFO","[StandPickup] "..tostring(reason or "Spawned-consumable snapshot complete"))
+            return true
+        end
+        local failure=callOk and reason or swept
+        if attempts>=5 then
+            return false,"Spawned-consumable sweep could not finish after 5 attempts: "..tostring(failure)
+        end
+        log("WARN","[StandPickup] Retrying spawned-consumable snapshot: "..tostring(failure))
+        task.wait(0.5)
+    end
+    return false,"Auto Restock owner is no longer active"
+end
+
 local function ensureSelectedConsumable(token)
     if #activeConsumables == 0 then
         return false, "Select at least one Stand Farm consumable"
@@ -2122,7 +2186,15 @@ local function loop(token, mode)
         end
 
         if replace then
-            -- Ensure a next roll is available before discarding a replaceable Stand.
+            -- Before another roll, drain the full current-world snapshot of
+            -- Stand Farm consumables, even when inventory already meets roll stock.
+            local swept,sweepReason=collectSpawnedConsumables(token)
+            if not active(token) then break end
+            if not swept then
+                stoppedOn="Auto Restock spawned-consumable sweep failed: "..tostring(sweepReason)
+                log("WARN",stoppedOn)
+                break
+            end
             local stocked, stockReason, changed = ensureSelectedConsumable(token)
             if not active(token) then break end
             if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
@@ -2162,6 +2234,13 @@ local function loop(token, mode)
             if beforeStand ~= "None" then
                 stoppedOn = "Unexpected Stand state"
                 log("WARN", stoppedOn)
+                break
+            end
+            local swept,sweepReason=collectSpawnedConsumables(token)
+            if not active(token) then break end
+            if not swept then
+                stoppedOn="Auto Restock spawned-consumable sweep failed: "..tostring(sweepReason)
+                log("WARN",stoppedOn)
                 break
             end
             local stocked, stockReason, changed, consumable = ensureSelectedConsumable(token)
