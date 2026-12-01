@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R28-PUCCI-QUEST-RECOVERY
+-- COMBAT-STANDFARM-20261201-R29-STALE-TASK-RESUME-SUMMON-STATE
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -299,6 +299,12 @@ local function ensureStandSummoned(character)
     end
     if not allowed(runId) then return false,false end
     if summonCharacter~=character or summonRun~=runId then
+        if summonCharacter~=character and summonPending and summonPending.character~=character then
+            -- The old RemoteFunction belongs to a replaced Character. It can no
+            -- longer summon/desummon the new Character, so release its stale gate.
+            summonPending=nil
+            summonLog("INFO","Discarded pending Stand invocation from replaced Character")
+        end
         summonCharacter,summonRun,summonAttempts,summonLimitLogged=character,runId,0,false
         lastStandSummonAt=-math.huge
     end
@@ -321,8 +327,11 @@ local function ensureStandSummoned(character)
     summonAttempts=summonAttempts+1; lastStandSummonAt=tick(); lastStandSummonLogAt=tick()
     local record={character=character,token=runId,deadline=tick()+4}
     summonPending=record
+    local currentState,currentKnown=summonedState(character)
+    local stateText=currentKnown and tostring(currentState) or "unknown"
     summonLog("INFO","Request "..tostring(summonAttempts).."/3 | mode="..tostring(activeMode)
-        .." | flag="..tostring(character:FindFirstChild("SummonedStand")~=nil))
+        .." | SummonedStand.Value="..stateText
+        .." | StandMorph="..tostring(character:FindFirstChild("StandMorph")~=nil))
     task.delay(4,function()
         if summonPending==record and allowed(record.token) and not summonedState(character) then
             summonLog("WARN","Result still pending; duplicate ToggleStand blocked")
@@ -333,7 +342,7 @@ local function ensureStandSummoned(character)
             if summonPending==record then summonPending=nil end
             return
         end
-        local ok=pcall(function() auditedInvoke(remote,"ToggleStand","Toggle") end)
+        local ok,result=pcall(function() return auditedInvoke(remote,"ToggleStand","Toggle") end)
         while ok and allowed(record.token) and tick()<record.deadline and not summonedState(character) do task.wait(0.05) end
         if summonPending==record then summonPending=nil end
         if not allowed(record.token) then return end
@@ -341,7 +350,9 @@ local function ensureStandSummoned(character)
             summonAttempts=0; summonLimitLogged=false
             summonLog("INFO","Stand invocation confirmed by character state")
         else
-            summonLog("WARN",ok and "Stand invocation unconfirmed; bounded retry available" or "ToggleStand request failed; bounded retry available")
+            local responseText=ok and ("response="..tostring(result)) or ("error="..tostring(result))
+            summonLog("WARN",(ok and "Stand invocation unconfirmed; bounded retry available" or "ToggleStand request failed; bounded retry available")
+                .." | "..responseText)
         end
     end)
     return false,true
@@ -414,7 +425,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R27-GLOBAL-NPC-RETARGET; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R29-STALE-TASK-RESUME-SUMMON-STATE; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2437,9 +2448,16 @@ end
 
 local function startStandFarmCombat(label)
     if not standFarmModeActive() then return nil, "Stand Farm progression is disabled" end
-    if isRunning or activeMode~=nil or outstandingTasks>0 then
+    if isRunning or activeMode~=nil then
         return nil, ("CombatFarm busy (mode=%s running=%s tasks=%s)")
             :format(tostring(activeMode),tostring(isRunning),tostring(outstandingTasks))
+    end
+    if outstandingTasks>0 then
+        -- These are auxiliary RemoteFunction/watch tasks, not movement owners.
+        -- Stop invalidates the previous run token; they must not block a fresh
+        -- Stand Farm progression attempt after reset/rejoin.
+        moduleLog("INFO",("[CombatFarm][StandFarm][Recovery] Combat owner is free; resuming while %d background task(s) drain.")
+            :format(outstandingTasks))
     end
     runId=runId+1
     local token=runId
