@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R42-STAND-MANUAL-STORAGE-CHECKPOINT")
+LOG("BOOT", "Main loader build MAIN-20261201-R43-STANDFARM-MULTI-CONSUMABLE-KEEP-VALUABLE")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1180,8 +1180,8 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "9087b2d61bc211a1d4e8ae7bfb73bba594b06633",
-        expectedMarker = "CORE-SERVICES-20261201-R2-OPT-IN-SPY-LAZY-SCAN",
+        revision = "9d2c860f888145313b9c90b02ad9974509cab4c3",
+        expectedMarker = "CORE-SERVICES-20261201-R3-STANDFARM-MULTI-CONSUMABLES",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
@@ -1189,7 +1189,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R8-MANUAL-STORAGE",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R9-STANDFARM-MULTI-CONSUMABLES",
         exports = {"UIComponents", "Settings", "UI"},
     },
     { key = "Inventory", file = "Inventory.lua" },
@@ -1203,7 +1203,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R2-MANUAL-STORAGE-CHECKPOINT",
+        expectedMarker = "STAND-FARM-20261201-R3-MULTI-CONSUMABLE-KEEP-VALUABLE",
     },
     {
         key = "GameFeatures",
