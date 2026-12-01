@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R14-REQUiem-MIH-QUEST-SAFETY
+-- COMBAT-STANDFARM-20261201-R15-LIVE-NPC-PROGRESSION-ROUTING
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R14-REQUiem-MIH-QUEST-SAFETY
+-- COMBAT-STANDFARM-20261201-R15-LIVE-NPC-PROGRESSION-ROUTING
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R14-REQUiem-MIH-QUEST-SAFETY; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R15-LIVE-NPC-PROGRESSION-ROUTING; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2544,10 +2544,21 @@ function CombatFarm:RunPucciGreenBabyQuest()
     if not token then return false,reason end
     local success=false
     local failure=nil
-    local QUEST_NAME="Pucci [Lvl. 40+]"
+    local QUEST_NAME="Enrico Pucci (Diver Down)"
+    local modules=_G.WhiteHubModules
+    local community=modules and modules.CommunityFeatures
+    local moved,moveInfo=false,"Community live-NPC teleport is unavailable"
+    if community and type(community.TeleportToNPC)=="function" then
+        moved,moveInfo=community:TeleportToNPC("Enrico Pucci",true,"StandFarmAutoMIH")
+    end
+    if moved then task.wait(0.15) end
     local prompt=standFarmPrompt(QUEST_NAME)
-    if not prompt then
-        failure="Pucci's live quest prompt is not streamed; no guessed prompt was used"
+        or standFarmPrompt("Pucci [Lvl. 40+]")
+        or standFarmPrompt("Enrico Pucci")
+    if not moved then
+        failure="Could not reach Pucci's live NPC anchor: "..tostring(moveInfo)
+    elseif not prompt then
+        failure="Pucci's live quest prompt is not streamed after reaching the NPC; no guessed prompt was used"
     else
         local progress,maxProgress=readQuestState()
         progress,maxProgress=tonumber(progress) or 0,tonumber(maxProgress) or 0
@@ -2560,7 +2571,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
                 :format(tostring(progress),tostring(maxProgress))
         else
             if not activeIncomplete then
-                moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Opening Pucci's Green Baby quest; DIO's Diary is present")
+                moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Opening Enrico Pucci (Diver Down) Green Baby quest")
                 local accepted,acceptInfo=runPromptDialogueFast(prompt,token,function()
                     local p,m=readQuestState()
                     return (tonumber(m) or 0)>0 and (tonumber(p) or 0)<(tonumber(m) or 0)
@@ -2730,8 +2741,20 @@ function CombatFarm:ExchangeRequiemArrow()
     local beforeReq=_inventory:Count("Requiem Arrow")
     local beforeArrow=_inventory:Count("Mysterious Arrow")
     local beforeMoney=_inventory:GetMoney()
+    local modules=_G.WhiteHubModules
+    local community=modules and modules.CommunityFeatures
+    if not community or type(community.TeleportToNPC)~="function" then
+        finishStandFarmCombat(token,"Isabelle live-NPC teleport unavailable")
+        return false,"Community live-NPC teleport is unavailable; Requiem Arrow was not used"
+    end
+    local teleported,teleportInfo=community:TeleportToNPC("Isabelle",true,"StandFarmAutoRequiem")
+    if not teleported then
+        finishStandFarmCombat(token,"Could not reach Isabelle")
+        return false,"Could not reach Isabelle's live NPC anchor: "..tostring(teleportInfo)
+    end
+    task.wait(0.15)
     local prompt=standFarmPrompt("Isabelle")
-    local ok,info=false,"Isabelle's prompt is not streamed"
+    local ok,info=false,"Isabelle's prompt is not streamed after reaching the NPC"
     if prompt then
         ok,info=runPromptDialogueFast(prompt,token,function()
             return _inventory:Count("Requiem Arrow")>beforeReq
@@ -2752,7 +2775,7 @@ function CombatFarm:ExchangeRequiemArrow()
         moduleLog("INFO","[CombatFarm][StandFarm][Requiem] Isabelle trade confirmed; arrow count increased")
         return true
     end
-    return false,"Isabelle did not award a Requiem Arrow. Complete Rin's SBR top-3 quest first, then return with $7,500 + Mysterious Arrow. Dialogue="..tostring(info)
+    return false,"Isabelle did not award a Requiem Arrow. Complete Rin's current SBR unlock objective manually, then return with $7,500 + Mysterious Arrow. Dialogue="..tostring(info)
 end
 
 function CombatFarm:SummonStandForStandFarm()
@@ -2810,9 +2833,8 @@ function CombatFarm:RunMIHFinal()
     if not token then return false,reason end
     local success=false
     local failure=nil
-    local pucciPrompt=standFarmPrompt("Enrico Pucci (Heaven's Plan)")
-        or standFarmPrompt("Pucci [Lvl. 40+]")
-    local jotaroPrompt=standFarmPrompt("Jotaro (Tallest Peak)")
+    local pucciPrompt=nil
+    local jotaroPrompt=nil
 
     local baselineBone=tonumber(_config:Get("StandFarmMIHBaseBoneCount"))
     local baselineDisc=tonumber(_config:Get("StandFarmMIHBaseDiscCount"))
@@ -2826,8 +2848,27 @@ function CombatFarm:RunMIHFinal()
     end
 
     local function talk(prompt,promptName,label)
+        local moved,moveInfo=false,"Community live-NPC teleport is unavailable"
+        if tostring(promptName):lower():find("pucci",1,true) then
+            moved,moveInfo=community:TeleportToNPC("Enrico Pucci",true,"StandFarmAutoMIH")
+            if moved then
+                task.wait(0.15)
+                prompt=standFarmPrompt("Enrico Pucci (Heaven's Plan)")
+                    or standFarmPrompt("Pucci [Lvl. 40+]")
+                    or standFarmPrompt("Enrico Pucci")
+            end
+        elseif tostring(promptName):lower():find("jotaro",1,true) then
+            moved,moveInfo=community:TeleportToPreset("Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
+            if moved then
+                task.wait(0.15)
+                prompt=standFarmPrompt("Jotaro (Tallest Peak)")
+            end
+        end
+        if not moved then
+            return false,"Could not reach "..tostring(promptName)..": "..tostring(moveInfo)
+        end
         if not prompt or not prompt.Parent then
-            return false,"Live "..tostring(promptName).." quest prompt is not streamed"
+            return false,"Live "..tostring(promptName).." quest prompt is not streamed after reaching the NPC"
         end
         return runPromptDialogueFast(prompt,token,nil,5.0,label,"StandFarm")
     end
@@ -2849,19 +2890,15 @@ function CombatFarm:RunMIHFinal()
     end
 
     if _config:Get("StandFarmMIHHeavenStarted")~=true then
-        if not pucciPrompt then
-            failure="Pucci (Heaven's Plan) prompt is not streamed; cannot start the C-Moon branch"
+        local ok,info=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci Heaven's Plan start")
+        if not ok then
+            failure="Pucci Heaven's Plan dialogue not confirmed: "..tostring(info)
         else
-            local ok,info=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci Heaven's Plan start")
-            if not ok then
-                failure="Pucci Heaven's Plan dialogue not confirmed: "..tostring(info)
-            else
-                _config:Set("StandFarmMIHHeavenStarted",true)
-                _config:Set("StandFarmMIHGateAccepted",false)
-                _config:Set("StandFarmMIHDiscStarted",false)
-                _config:Set("StandFarmMIHBoneStarted",false)
-                moduleLog("INFO","[CombatFarm][StandFarm][MIH] C-Moon branch opened; boss drops after this point are tracked")
-            end
+            _config:Set("StandFarmMIHHeavenStarted",true)
+            _config:Set("StandFarmMIHGateAccepted",false)
+            _config:Set("StandFarmMIHDiscStarted",false)
+            _config:Set("StandFarmMIHBoneStarted",false)
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH] C-Moon branch opened; boss drops after this point are tracked")
         end
     end
 
@@ -2874,9 +2911,7 @@ function CombatFarm:RunMIHFinal()
     -- The Jotaro [6] Disc is the first boss requirement; DIO (Heaven Ascended)
     -- comes second and supplies DIO's Bone. The order matters to Heaven's Plan.
     if not failure and _inventory:Count("Jotaro's Disc")<=baselineDisc then
-        if not jotaroPrompt then
-            failure="Jotaro (Tallest Peak) gate prompt is not streamed"
-        else
+        do
             _config:Set("StandFarmMIHDiscStarted",true)
             local attempts=0
             while isTokenActive(token,"StandFarm")
@@ -2916,9 +2951,7 @@ function CombatFarm:RunMIHFinal()
     end
 
     if not failure and _inventory:Count("Dio's Bone")<=baselineBone then
-        if not jotaroPrompt then
-            failure="Jotaro (Tallest Peak) gate prompt is not streamed for the DIO stage"
-        else
+        do
             _config:Set("StandFarmMIHBoneStarted",true)
             local attempts=0
             while isTokenActive(token,"StandFarm")
