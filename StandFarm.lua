@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R20-MIH-RIBCAGE-RESTOCK
+-- STAND-FARM-20261201-R21-REQUiem-MIH-SKIN-ASSOCIATION
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -7,7 +7,7 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 local StandFarm = {}
 
-local config, inventory, logger, movement, itemFarm, webhook, combatFarm
+local config, inventory, logger, movement, itemFarm, webhook, combatFarm, catalog
 local notifiedToken
 local running, runToken = false, 0
 local status = "Idle"
@@ -614,10 +614,31 @@ local function selectedTarget(name)
     return containsName(activeTargets, name) or containsName(activeSkins, name)
 end
 
+local function normalizeTargetName(value)
+    return tostring(value or ""):lower():gsub("[^%w]", "")
+end
+
+local function skinMapsToStand(skinName, standName)
+    if not catalog or type(catalog.GetStandForSkin)~="function" then return false end
+    local ok,mapped=pcall(function() return catalog:GetStandForSkin(skinName) end)
+    return ok and mapped~=nil and normalizeTargetName(mapped)==normalizeTargetName(standName)
+end
+
+local function selectedSkinMapsToStand(standName, skins)
+    for _,skinName in ipairs(skins or activeSkins) do
+        if skinMapsToStand(skinName,standName) then return true end
+    end
+    return false
+end
+
 local function selectedRequiemTargetForBase(stand)
     if not config or config:Get("StandFarmAutoRequiem") ~= true then return nil end
     local evolved = REQUIEM_EVOLUTIONS[stand]
-    if evolved and selectedTarget(evolved) then return evolved end
+    if evolved and (containsName(activeTargets,evolved)
+        or containsName(activeSkins,evolved)
+        or selectedSkinMapsToStand(evolved)) then
+        return evolved
+    end
     if stand == "Crazy Diamond" and selectedTarget("Crazy Diamond Requiem") then
         return "Crazy Diamond Requiem"
     end
@@ -626,30 +647,32 @@ end
 
 local function selectedMIHTarget()
     return config and config:Get("StandFarmAutoMIH") == true
-        and selectedTarget("Made in Heaven")
+        and (selectedTarget("Made in Heaven") or selectedSkinMapsToStand("Made in Heaven"))
 end
 
 local function progressionTargetsValid(targets, skins)
     activeTargets, activeSkins = targets or {}, skins or {}
     local hasRequiemTarget = false
     for _, evolved in pairs(REQUIEM_EVOLUTIONS) do
-        if containsName(activeTargets, evolved) or containsName(activeSkins, evolved) then
+        if containsName(activeTargets,evolved) or containsName(activeSkins,evolved)
+            or selectedSkinMapsToStand(evolved,activeSkins) then
             hasRequiemTarget = true
             break
         end
     end
-    if containsName(activeTargets, "Crazy Diamond Requiem")
-        or containsName(activeSkins, "Crazy Diamond Requiem") then
+    if containsName(activeTargets,"Crazy Diamond Requiem")
+        or containsName(activeSkins,"Crazy Diamond Requiem") then
         hasRequiemTarget = true
     end
 
     if config:Get("StandFarmAutoRequiem") == true and not hasRequiemTarget then
-        return false, "Auto Requiem requires one supported evolved Stand target to be selected"
+        return false, "Auto Requiem needs one of the five evolved Stand targets or a skin explicitly mapped to that evolved Stand in the online catalog"
     end
     if config:Get("StandFarmAutoMIH") == true
-        and not containsName(activeTargets, "Made in Heaven")
-        and not containsName(activeSkins, "Made in Heaven") then
-        return false, "Auto MIH requires Made in Heaven in the Stand or skin target list"
+        and not containsName(activeTargets,"Made in Heaven")
+        and not containsName(activeSkins,"Made in Heaven")
+        and not selectedSkinMapsToStand("Made in Heaven",activeSkins) then
+        return false, "Auto MIH needs Made in Heaven selected as a Stand target or a skin explicitly mapped to Made in Heaven"
     end
     return true
 end
@@ -2134,6 +2157,7 @@ function StandFarm:Init(modules)
     webhook, notifiedToken = modules.Webhook, nil
     itemFarm = modules.Farm
     combatFarm = modules.CombatFarm
+    catalog = modules.GameCatalog
     serverHop = modules.ServerHop
     transfer=modules.StandTransfer
     metrics,metricClock,chain=newMetrics(),nil, {hops=0,visited={}}
@@ -2147,7 +2171,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R20-MIH-RIBCAGE-RESTOCK; early hop excludes Lucky Arrow and resumes Roka restocks")
+    log("INFO","Build STAND-FARM-20261201-R21-REQUiem-MIH-SKIN-ASSOCIATION; early hop excludes Lucky Arrow and resumes Roka restocks")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
