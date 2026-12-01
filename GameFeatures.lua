@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R8-SUSPENDED-PLAYER-STAND-GROUND-PHYSICS
+-- GAMEFEATURES-20261201-R9-STANDFARM-OWNED-TELEPORTS
 -- CATALOG-FALLBACK-20261201-V183-R1: 21 skins from YBA v1.81-v1.83 added; online Trello names refresh remains enabled.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 local Bundle = {}
@@ -1758,6 +1758,7 @@ local NPC_TELEPORT_ALIASES={
     jotarotallestpeak={"Jotaro Kujo (6)","Jotaro (6)","Jotaro"},
     pucci={"Enrico Pucci"},
     williamzeppeli={"Zeppeli"},
+    isabelle={"Isabelle"},
 }
 local function findNamedNPC(folder, requestedName)
     if not folder then return nil end
@@ -1798,12 +1799,30 @@ local function getNearbyNPCPosition(name, quest)
     if not part then return nil end
     return part.Position
 end
-function Community:TeleportTo(position, label, allowEventTrade, groundMode)
+local function standFarmTeleportAuthorized(owner)
+    if owner~="StandFarmAutoRequiem" and owner~="StandFarmAutoMIH" then return false end
+    if not config or config:Get("StandFarmEnabled")~=true then return false end
+    if owner=="StandFarmAutoRequiem" and config:Get("StandFarmAutoRequiem")~=true then return false end
+    if owner=="StandFarmAutoMIH" and config:Get("StandFarmAutoMIH")~=true then return false end
+
+    local standFarm=modules and modules.StandFarm
+    if not standFarm or type(standFarm.IsRunning)~="function" then return false end
+    local farmOk,farmRunning=pcall(function() return standFarm:IsRunning() end)
+    if not farmOk or farmRunning~=true then return false end
+
+    local combat=modules and modules.CombatFarm
+    if not combat or type(combat.IsRunning)~="function" then return false end
+    local combatOk,combatRunning,combatMode=pcall(function() return combat:IsRunning() end)
+    return combatOk and combatRunning==true and combatMode=="StandFarm"
+end
+
+function Community:TeleportTo(position, label, allowEventTrade, groundMode, owner)
     if game.PlaceId~=2809202155 then return false,"Teleport destinations are only configured for main YBA." end
     if self._pilotStarting or pilot then
         return false,"Turn off Stand Pilot first."
     end
     local busy,why=activeWorkers()
+    local isOwnedStandFarm=standFarmTeleportAuthorized(owner)
     local isOwnedEventTrade=allowEventTrade==true and label=="Jack, The Cauldron Specter"
         and modules and modules.HalloweenExchange and modules.Farm
         and modules.HalloweenExchange:IsBusy()==true
@@ -1819,7 +1838,7 @@ function Community:TeleportTo(position, label, allowEventTrade, groundMode)
         and config:Get("StandFarmEnabled")~=true
         and config:Get("QuestFarmEnabled")~=true
         and config:Get("NPCFarmEnabled")~=true
-    if busy and not isOwnedEventTrade then
+    if busy and not isOwnedEventTrade and not isOwnedStandFarm then
         return false,"Stop running farms before teleporting: "..tostring(why)
     end
     local char,hum,hrp=charParts()
@@ -1862,21 +1881,21 @@ function Community:TeleportTo(position, label, allowEventTrade, groundMode)
     log("INFO","[Teleport] Arrived near "..tostring(label))
     return true,"Teleported to "..tostring(label)
 end
-function Community:TeleportToPreset(label)
+function Community:TeleportToPreset(label, owner)
     -- Arcade is a multilevel building: never reuse the legacy map-preset raycast.
     if label=="Arcade" then return self:TeleportToLandmark("arcade") end
     for _, row in ipairs(teleportPresets) do
-        if row[1]==label then return self:TeleportTo(row[2],label) end
+        if row[1]==label then return self:TeleportTo(row[2],label,false,nil,owner) end
     end
     return false,"Place not found"
 end
-function Community:TeleportToNPC(name, quest)
+function Community:TeleportToNPC(name, quest, owner)
     if not name or name=="" then return false,"Select an NPC first." end
     local position=getNearbyNPCPosition(name,quest)
     if not position then
         return false,"This NPC has no visible world position. Try the nearby place preset."
     end
-    return self:TeleportTo(position+Vector3.new(4,0,0),name)
+    return self:TeleportTo(position+Vector3.new(4,0,0),name,false,nil,owner)
 end
 function Community:ReturnFromTeleport()
     local pos=self._lastTeleportPosition
