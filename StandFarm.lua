@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R24-CLEANHOP-TRANSFER-REASONS
+-- STAND-FARM-20261201-R25-AUTO-DESUMMON-ON-ROLL
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -7,7 +7,7 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 local StandFarm = {}
 
-local config, inventory, logger, movement, itemFarm, webhook, combatFarm, catalog
+local config, inventory, logger, movement, itemFarm, webhook, combatFarm, catalog, remoteAudit
 local notifiedToken
 local running, runToken = false, 0
 local status = "Idle"
@@ -539,6 +539,87 @@ local function getTool(name)
     if charTool and charTool:IsA("Tool") then return charTool end
     local item = backpack and backpack:FindFirstChild(name)
     return item and item:IsA("Tool") and item or nil
+end
+
+-- A newly rolled Stand can remain summoned and slow down world-item pickup.
+-- Reuse YBA's explicit SummonedStand flag (StandMorph fallback) and send exactly
+-- one ToggleStand request only when the Stand is confirmed summoned.
+local function summonedStandState(char)
+    if not char then return false,false end
+    local flag=char:FindFirstChild("SummonedStand")
+    if flag then
+        local ok,value=pcall(function() return flag.Value end)
+        if ok and type(value)=="boolean" then return value,true end
+        return false,false
+    end
+    return char:FindFirstChild("StandMorph")~=nil,true
+end
+
+local function desummonAfterRoll(token,standName)
+    if not active(token) then return false end
+    local char=getCharacter()
+    if not char or player.Character~=char or readStand()~=standName then
+        log("WARN","[StandPickup] Stand/Character changed after roll; no toggle sent")
+        return false
+    end
+    local summoned,known=summonedStandState(char)
+    if not known then
+        log("WARN","[StandPickup] SummonedStand state is unknown; preserving current state")
+        return false
+    end
+    if not summoned then
+        log("INFO","[StandPickup] New Stand is already desummoned; no toggle needed")
+        return true
+    end
+    local remote=char:FindFirstChild("RemoteFunction")
+    if not remote then
+        log("WARN","[StandPickup] RemoteFunction unavailable; Stand remains summoned")
+        return false
+    end
+
+    log("INFO","[StandPickup] New Stand "..tostring(standName).." is summoned; requesting one desummon")
+    local finished,invokeOk=false,false
+    local deadline=os.clock()+4
+    skillInFlight=skillInFlight+1
+    task.spawn(function()
+        if active(token) and player.Character==char and readStand()==standName
+            and char:FindFirstChild("RemoteFunction")==remote then
+            invokeOk=pcall(function()
+                if remoteAudit and type(remoteAudit.Invoke)=="function" then
+                    return remoteAudit:Invoke("StandFarm",remote,"ToggleStand","Toggle")
+                end
+                return remote:InvokeServer("ToggleStand","Toggle")
+            end)
+        end
+        finished=true
+        skillInFlight=math.max(0,skillInFlight-1)
+    end)
+    while active(token) and not finished and os.clock()<deadline do task.wait(0.05) end
+    if not active(token) then return false end
+    if not finished then
+        log("WARN","[StandPickup] ToggleStand request is still pending; no duplicate request sent")
+        return false
+    end
+    if not invokeOk then
+        log("WARN","[StandPickup] ToggleStand request failed; no retry sent")
+        return false
+    end
+
+    local stateDeadline=os.clock()+2.5
+    while active(token) and player.Character==char and os.clock()<stateDeadline do
+        local nowSummoned,stateKnown=summonedStandState(char)
+        if stateKnown and not nowSummoned then
+            log("INFO","[StandPickup] Stand desummoned; PlayerStats.Stand remains "..tostring(standName))
+            return true
+        end
+        task.wait(0.05)
+    end
+    if player.Character~=char then
+        log("WARN","[StandPickup] Character changed while confirming desummon; no second toggle sent")
+    else
+        log("WARN","[StandPickup] Desummon was not confirmed; no second toggle sent")
+    end
+    return false
 end
 
 local function getSkinAt(char, slot, token)
@@ -2131,6 +2212,8 @@ local function loop(token, mode)
                 or (consumable == "Lucky Arrow" and "Lucky Arrow" or "Rib")
             log("INFO", ("%s result %d: %s | pity=%s"):format(
                 shortName, rolls, tostring(obtained), tostring(readPity())))
+            desummonAfterRoll(token,obtained)
+            if not active(token) then break end
             if not waitActive(token, 0.8) then break end
         end
     end
@@ -2158,6 +2241,7 @@ function StandFarm:Init(modules)
     clearTransfer() -- Cancels an old instance; new module has no transfer reference yet.
     cleanupDialogue(true)
     config, inventory, logger, movement = modules.Config, modules.Inventory, modules.RuntimeLog, modules.Movement
+    remoteAudit=modules.RemoteAudit
     webhook, notifiedToken = modules.Webhook, nil
     itemFarm = modules.Farm
     combatFarm = modules.CombatFarm
@@ -2175,7 +2259,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R24-CLEANHOP-TRANSFER-REASONS; Auto Restock reports rejected transfer reasons")
+    log("INFO","Build STAND-FARM-20261201-R25-AUTO-DESUMMON-ON-ROLL; Auto Restock reports rejected transfer reasons")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
