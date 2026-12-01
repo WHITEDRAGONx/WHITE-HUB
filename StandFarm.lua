@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R3-MULTI-CONSUMABLE-KEEP-VALUABLE
+-- STAND-FARM-20261201-R4-WORTHINESS-ALL-CONSUMABLES-NO-TELEPORT
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -945,8 +945,9 @@ end
 
 -- Recovery belongs to this Stand worker; Item Farm is deliberately disabled.
 -- Roka's None stat can replicate BEFORE the old Character dies/replaces.
+-- Stand Farm does not need to move the player to a fixed safe spot.
+-- Only wait for the new character and its required instances after a Roka/respawn.
 local function prepareCharacter(token)
-    if not movement then return false, "Movement module unavailable" end
     local started, stableSince, candidate = os.clock(), nil, nil
     local announced = false
     while active(token) and os.clock() - started < 20 do
@@ -960,22 +961,17 @@ local function prepareCharacter(token)
         if ready then
             if char == preparedCharacter and not respawnFrom then return true end
             if candidate ~= char then candidate, stableSince = char, os.clock() end
-            if os.clock() - stableSince >= 1.5 then
+            if os.clock() - stableSince >= 1.0 then
                 if not active(token) then return false, "Stopped" end
-                local ok, moved = pcall(function()
-                    movement:SetNoclip(true)
-                    movement:ClearFocus()
-                    return movement:Teleport(CFrame.new(978, -42, -49))
-                end)
-                pcall(function() movement:SetNoclip(false) end)
-                if not active(token) then return false, "Stopped" end
-                if not ok or moved ~= true then return false, "Safe spot teleport not confirmed" end
                 if player.Character ~= char or humanoid.Health <= 0 then
                     candidate, stableSince = nil, nil
                 else
-                    pcall(function() movement:FixCamera() end)
                     preparedCharacter, respawnFrom = char, nil
-                    log("INFO", "Character ready; returned to safe spot before next consumable")
+                    pcall(function()
+                        local camera = workspace.CurrentCamera
+                        if camera then camera.CameraType = Enum.CameraType.Custom end
+                    end)
+                    log("INFO", "Character ready; no safe-spot teleport needed")
                     return true
                 end
             end
@@ -1002,7 +998,7 @@ local function prepareWorthiness(token)
     if not active(token) then return false, "Stopped" end
     local finished, ok, result = false, false, nil
     skillInFlight = skillInFlight + 1
-    log("INFO", "Preparing Worthiness for Arrow (single existing LearnSkill request)")
+    log("INFO", "Unlocking Worthiness prerequisite for selected consumable (LearnSkill)")
     task.spawn(function()
         if active(token) and player.Character == char then
             ok, result = pcall(function()
@@ -1015,14 +1011,15 @@ local function prepareWorthiness(token)
     local started = os.clock()
     while active(token) and not finished and os.clock() - started < 5 do task.wait(0.1) end
     if not active(token) then return false, "Stopped" end
-    if not finished or not ok then return false, "Worthiness request failed/timed out; Arrow not activated" end
+    if not finished or not ok then return false, "Worthiness request failed/timed out; consumable not activated" end
+    if result == false then return false, "Worthiness was rejected by the game; consumable not activated" end
     if player.Character ~= char or getCharacter() ~= char then
         return false, "Character changed during Worthiness; Arrow not activated"
     end
     -- The game's return schema is not verified. Do not claim skill allocation
     -- succeeded from a nil/bool reply; the actual Arrow result remains required.
     worthinessCharacter = char
-    log("INFO", "Worthiness request returned (" .. type(result) .. "); Arrow result still requires confirmation")
+    log("INFO", "Worthiness request returned (" .. type(result) .. "); selected consumable result still requires confirmation")
     return true
 end
 
@@ -1319,7 +1316,7 @@ local function loop(token, mode)
             if changed then continue end
 
             local skillReady, skillReason = true, nil
-            if consumable == "Mysterious Arrow" then
+            if ALLOWED_CONSUMABLES[consumable] then
                 skillReady, skillReason = prepareWorthiness(token)
             end
             if not active(token) then break end
