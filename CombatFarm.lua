@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R22-HUD-OBJECTIVE-DRIVEN-MIH
+-- COMBAT-STANDFARM-20261201-R23-MIH-QUEST-RESUME-HANDOFF
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R22-HUD-OBJECTIVE-DRIVEN-MIH
+-- COMBAT-STANDFARM-20261201-R23-MIH-QUEST-RESUME-HANDOFF
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R22-HUD-OBJECTIVE-DRIVEN-MIH; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R23-MIH-QUEST-RESUME-HANDOFF; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2960,9 +2960,20 @@ function CombatFarm:RunMIHFinal()
     local needBone=_inventory:Count("Dio's Bone")<=baselineBone
     local needDisc=_inventory:Count("Jotaro's Disc")<=baselineDisc
     local objective,objectiveText=detectMIHObjective()
+    if not failure and not objective and (needBone or needDisc) then
+        local objectiveLower=tostring(objectiveText):lower()
+        if objectiveLower:find("jotaro",1,true) or objectiveLower:find("befriend",1,true) then
+            local befriended,befriendInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)","Begin Jotaro Heaven's Plan handoff")
+            if not befriended then
+                failure="The HUD asks for Jotaro, but his Heaven's Plan handoff did not complete: "..tostring(befriendInfo)
+            else
+                objective,objectiveText=detectMIHObjective()
+            end
+        end
+    end
     if not failure and (not objective or (not needBone and not needDisc)) then
         if needBone or needDisc then
-            failure="The live Heaven's Plan objective did not identify exactly one required item. HUD: "
+            failure="The live Heaven's Plan objective did not identify exactly one required item after the Jotaro handoff. HUD: "
                 ..tostring(objectiveText):sub(1,260)
         end
     end
@@ -2987,6 +2998,8 @@ function CombatFarm:RunMIHFinal()
                 needDisc=false
                 moduleLog("INFO","[CombatFarm][StandFarm][MIH] New Jotaro's Disc confirmed")
             end
+        elseif (objective=="bone" and not needBone) or (objective=="disc" and not needDisc) then
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH] Objective item already increased during this quest; handing the stage back to Pucci")
         else
             failure=("The HUD objective (%s) does not match the remaining post-quest item requirements")
                 :format(tostring(objective or "unknown"))
