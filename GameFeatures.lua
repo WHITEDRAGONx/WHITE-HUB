@@ -1077,8 +1077,8 @@ function Catalog:IsValuableSkin(skinName)
 end
 function Catalog:GetSkinDisplayName(skinName)
  local info=self:GetSkinInfo(skinName)
- if not info then return tostring(skinName).." [Unranked]" end
- return tostring(skinName).." ["..info.tier.." | "..tostring(info.totalPoints).." pts]"
+ if not info then return "[Unranked] "..tostring(skinName) end
+ return "["..info.tier.." | "..tostring(info.totalPoints).." pts] "..tostring(skinName)
 end
 function Catalog:GetTierCatalogInfo()
  return {version="v1.81",count=#skinTierEntries,valuableFloor=925}
