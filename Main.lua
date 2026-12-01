@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R72-AUTO-MIH-LIVE-TOGGLE")
+LOG("BOOT", "Main loader build MAIN-20261201-R73-AUTO-DESUMMON-ON-ROLL")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1326,7 +1326,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R24-CLEANHOP-TRANSFER-REASONS",
+        expectedMarker = "STAND-FARM-20261201-R25-AUTO-DESUMMON-ON-ROLL",
     },
     {
         key = "GameFeatures",
