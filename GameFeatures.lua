@@ -1,5 +1,6 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
 -- GAMEFEATURES-20261201-R8-SUSPENDED-PLAYER-STAND-GROUND-PHYSICS
+-- CATALOG-FALLBACK-20261201-V183-R1: 21 skins from YBA v1.81-v1.83 added; online Trello names refresh remains enabled.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 local Bundle = {}
 
@@ -549,6 +550,27 @@ local skinNames={
  "Zeus OP",
  "Zeus One Piece",
  "●●|●●●●●|●●|●",
+    "Crazy Overseer Requiem",
+    "SCP-106",
+    "Hollow Ace",
+    "The Doorman",
+    "Revenant Diamond",
+    "Fury Nautilodaunt",
+    "Wispy Willow",
+    "Helsing's Crossbow",
+    "Autumn Vines",
+    "Gummy Worm",
+    "Smelter Chariot",
+    "Pillage & Plunder",
+    "O5 Keycard",
+    "Xenoraptor",
+    "Bride's Requiem",
+    "Scary World",
+    "Nether Report",
+    "Pilgrim Platinum",
+    "Roasted Turkey",
+    "Electric Turkey",
+    "Scarecrow",
 }
 local questNames={
  "Abbacchio's Partner",
