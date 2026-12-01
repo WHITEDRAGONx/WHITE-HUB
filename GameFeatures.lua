@@ -1,4 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
+-- GAMEFEATURES-20261201-R2-XENON-V3-CONTROL-STAND
 local Bundle = {}
 
 do
@@ -985,55 +986,58 @@ function Community:OpenHalloweenDialogue()
     log("INFO","[Halloween] Opened NPC dialogue only; no candy or money spent.")
     return true,"Halloween dialogue requested. Select an option manually."
 end
--- Camera follows the Stand itself, never a HumanoidRootPart moved under the map.
--- While piloting the character is kept safely where it was.
+-- Xenon V3 Control Stand movement model, with scoped cleanup and one body-position writer.
+-- The Stand controller receives camera-relative input; the Stand root is never manually CFramed.
 function Community:StopPilot()
     local state=pilot
     if not state then
         if self._pilotStarting then
             self._pilotStartCancelled=true
-            return true, "Pilot activation cancelled."
+            return true,"Pilot activation cancelled."
         end
-        return false, "Pilot not running"
+        return false,"Pilot not running"
     end
+
     pilot=nil
     disconnect(state.move)
+    disconnect(state.jump)
     disconnect(state.respawn)
-    -- Restore the real player to the Stand before re-enabling physics. Anchored
-    -- bodies below the map must never be released in that hidden position.
-    if state.hrp and state.hrp.Parent and Player.Character==state.char then
-        pcall(function()
-            if state.root and state.root.Parent then
-                state.hrp.CFrame=state.root.CFrame*CFrame.new(0,3,0)
-            else
-                state.hrp.CFrame=state.originalBodyCFrame
-            end
-            state.hrp.AssemblyLinearVelocity=Vector3.zero
-            state.hrp.AssemblyAngularVelocity=Vector3.zero
-            state.hrp.Anchored=state.originalBodyAnchored
-        end)
-    elseif state.hrp and state.hrp.Parent then
-        pcall(function() state.hrp.Anchored=state.originalBodyAnchored end)
-    end
     disconnect(state.unsummon)
     disconnect(state.standGone)
-    for obj, old in pairs(state.constraints) do
-        if obj and obj.Parent then pcall(function() obj.Enabled=old end) end
-    end
-    if state.root and state.root.Parent then
+
+    local currentCharacter=Player.Character==state.char
+    local characterAlive=currentCharacter and state.hum and state.hum.Parent and state.hum.Health>0
+    if state.hrp and state.hrp.Parent then
         pcall(function()
-            state.root.Anchored=state.rootAnchored
-            state.root.AssemblyLinearVelocity=Vector3.zero
+            if currentCharacter then
+                local destination=state.originalBodyCFrame
+                local standFrame=characterAlive and state.lastSafeStandCFrame or nil
+                if standFrame then
+                    local candidate=standFrame+Vector3.new(0,3,0)
+                    local distance=(candidate.Position-state.originalBodyCFrame.Position).Magnitude
+                    if candidate.Position.Y>(state.safeFloorY or -math.huge) and distance<=5000 then
+                        destination=candidate
+                    end
+                end
+                state.hrp.CFrame=destination
+                state.hrp.AssemblyLinearVelocity=Vector3.zero
+                state.hrp.AssemblyAngularVelocity=Vector3.zero
+            end
+            state.hrp.Anchored=state.originalBodyAnchored
         end)
     end
-    local human=state.hum
-    if human and human.Parent then
-        pcall(function()
-            human.WalkSpeed=state.walkSpeed
-            human.JumpPower=state.jumpPower
-            human.AutoRotate=state.autoRotate
-        end)
+
+    for part,previous in pairs(state.collisions or {}) do
+        if part and part.Parent then
+            pcall(function() part.CanCollide=previous end)
+        end
     end
+    for object,previous in pairs(state.constraints or {}) do
+        if object and object.Parent then
+            pcall(function() object.Enabled=previous end)
+        end
+    end
+
     if state.focus and state.focus.Parent then
         if state.createdFocus then
             pcall(function() state.focus:Destroy() end)
@@ -1041,184 +1045,234 @@ function Community:StopPilot()
             pcall(function() state.focus.Value=state.oldFocus end)
         end
     end
-    -- Force a real player CameraSubject even when StandMorph was unsummoned.
+
     local camera=workspace.CurrentCamera
-    local current=Player.Character
-    local playerHumanoid=current and current:FindFirstChildOfClass("Humanoid")
-    if camera then
+    if camera and camera==state.camera then
         pcall(function()
-            camera.CameraType=Enum.CameraType.Custom
-            camera.CameraSubject=playerHumanoid or state.hum or state.originalSubject
+            if characterAlive then
+                camera.CameraType=state.originalCameraType
+                camera.CameraSubject=state.originalSubject
+            else
+                local newCharacter=Player.Character
+                local newHumanoid=newCharacter and newCharacter:FindFirstChildOfClass("Humanoid")
+                camera.CameraType=Enum.CameraType.Custom
+                if newHumanoid then camera.CameraSubject=newHumanoid end
+            end
         end)
     end
+
     if self._pilotUI and self._pilotUI.SetToggleValue then
-        pcall(function() self._pilotUI:SetToggleValue("Stand Pilot", false) end)
+        pcall(function() self._pilotUI:SetToggleValue("Stand Pilot",false) end)
     end
-    log("INFO","[Pilot] Stopped; hidden body/root/humanoid constraints restored; camera returned to player.")
-    return true, "Stand Pilot OFF. Camera returned to player."
+    log("INFO","[Pilot] Stopped; body position, collisions, Stand constraints and camera focus restored.")
+    return true,"Stand Pilot OFF. Character and Stand state restored."
 end
 
 function Community:IsPiloting()
-    return pilot ~= nil or self._pilotStarting == true
+    return pilot~=nil or self._pilotStarting==true
 end
 
 function Community:StartPilot()
-    if pilot or self._pilotStarting then return false, "Stand Pilot is already starting or active" end
-    local busy, name=activeWorkers()
+    if pilot or self._pilotStarting then
+        return false,"Stand Pilot is already starting or active"
+    end
+    local busy,name=activeWorkers()
     if busy then return false,"Disable other farms first: "..tostring(name) end
+
     local c,h,hrp=charParts()
-    if not c or not h or not hrp or h.Health<=0 then return false,"Character not ready" end
+    if not c or not h or not hrp or h.Health<=0 then
+        return false,"Character not ready"
+    end
+    if hrp.Anchored then
+        return false,"Player root is already anchored; Pilot will not compete with another movement owner."
+    end
 
     self._pilotStarting=true
     self._pilotStartCancelled=false
+    local function abort(reason)
+        self._pilotStarting=false
+        self._pilotStartCancelled=false
+        return false,reason
+    end
+
     local stand=c:FindFirstChild("StandMorph")
     if not stand then
-        -- Current YBA exposes ToggleStand through RemoteEvent. This is one
-        -- normal summon request, not a repeated remote call loop.
         local remote=c:FindFirstChild("RemoteEvent")
-        if not remote then
-            self._pilotStarting=false
-            return false,"No Stand summoned and ToggleStand remote is unavailable."
+        if not remote then return abort("No Stand summoned and ToggleStand remote is unavailable.") end
+        local requested,requestError=pcall(function()
+            remote:FireServer("ToggleStand","Toggle")
+        end)
+        if not requested then
+            return abort("Could not request Stand summon: "..tostring(requestError))
         end
-        local ok=pcall(function() remote:FireServer("ToggleStand", "Toggle") end)
-        if not ok then
-            self._pilotStarting=false
-            return false,"Could not request Stand summon."
-        end
-        stand=c:WaitForChild("StandMorph",3)
+        local waitOk,result=pcall(function() return c:WaitForChild("StandMorph",3) end)
+        stand=waitOk and result or nil
     end
-    local root=stand and (stand:FindFirstChild("HumanoidRootPart") or stand.PrimaryPart)
-    if stand and not root then root=stand:WaitForChild("HumanoidRootPart",2) end
-    self._pilotStarting=false
-    if self._pilotStartCancelled then
-        return false,"Stand Pilot was cancelled before activation."
+
+    if self._pilotStartCancelled then return abort("Pilot activation cancelled.") end
+    if Player.Character~=c then return abort("Character changed while summoning Stand.") end
+    if not stand or not stand:IsDescendantOf(c) then
+        return abort("Stand did not summon; no character movement was changed.")
     end
-    if Player.Character~=c or not root or not root:IsA("BasePart") then
-        return false,"Stand did not summon; no character movement was changed."
+
+    local controller=stand:FindFirstChild("AnimationController")
+        or stand:WaitForChild("AnimationController",2)
+    if not controller or not controller:IsA("Humanoid") then
+        return abort("Xenon V3 controller requires StandMorph.AnimationController (Humanoid).")
     end
+
+    local root=stand:FindFirstChild("HumanoidRootPart") or stand.PrimaryPart
+    if not root then root=stand:WaitForChild("HumanoidRootPart",2) end
+    if not root or not root:IsA("BasePart") or not root:IsDescendantOf(c) then
+        return abort("Stand root unavailable; Pilot remains OFF.")
+    end
+    if root.Anchored then
+        return abort("Stand root is already anchored; Pilot will not fight another movement owner.")
+    end
+
     local attach=root:FindFirstChild("StandAttach") or root:WaitForChild("StandAttach",2)
-    if not attach then return false,"StandAttach not found; pilot remains OFF." end
+    if not attach then return abort("StandAttach not found; Pilot remains OFF.") end
     local constraints={}
+    local hasPosition,hasOrientation=false,false
     for _,child in ipairs(attach:GetDescendants()) do
-        if child:IsA("AlignPosition") or child:IsA("AlignOrientation") then
+        if child:IsA("AlignPosition") then
             constraints[child]=child.Enabled
+            hasPosition=true
+        elseif child:IsA("AlignOrientation") then
+            constraints[child]=child.Enabled
+            hasOrientation=true
         end
     end
-    if not next(constraints) then return false,"Stand constraints not supported." end
+    if not hasPosition or not hasOrientation then
+        return abort("StandAttach is missing AlignPosition or AlignOrientation.")
+    end
 
     local camera=workspace.CurrentCamera
-    if not camera then return false,"Camera not ready." end
+    if not camera then return abort("Camera not ready.") end
+
+    local bodyHideOffset=36
+    local safeFloorY=workspace.FallenPartsDestroyHeight+80
+    if root.Position.Y-bodyHideOffset<=safeFloorY then
+        return abort("Not enough safe vertical space below the Stand; Pilot was not started.")
+    end
+
     local focus=c:FindFirstChild("FocusCam")
     local createdFocus=false
-    local previousFocus=focus and focus.Value
+    local previousFocus=focus and focus.Value or nil
     if not focus then
         focus=Instance.new("ObjectValue")
         focus.Name="FocusCam"
         focus.Parent=c
         createdFocus=true
     end
+
     local state={
-        char=c,stand=stand,root=root,hrp=hrp,hum=h,focus=focus,
-        createdFocus=createdFocus,oldFocus=previousFocus,constraints=constraints,
-        rootAnchored=root.Anchored,walkSpeed=h.WalkSpeed,
-        jumpPower=h.JumpPower,autoRotate=h.AutoRotate,
+        char=c,stand=stand,root=root,controller=controller,hrp=hrp,hum=h,
+        focus=focus,createdFocus=createdFocus,oldFocus=previousFocus,
+        constraints=constraints,collisions={},
+        camera=camera,originalCameraType=camera.CameraType,
         originalSubject=camera.CameraSubject,
-        originalBodyCFrame=hrp.CFrame,
-        originalBodyAnchored=hrp.Anchored,
-        bodyHideOffset=38,
-        hiddenBodyEnabled=false
+        originalBodyCFrame=hrp.CFrame,originalBodyAnchored=hrp.Anchored,
+        bodyHideOffset=bodyHideOffset,safeFloorY=safeFloorY,
+        lastSafeStandCFrame=root.CFrame,
     }
     pilot=state
-    -- Keep the real character safe in place; never set its CFrame below map.
-    for child in pairs(constraints) do child.Enabled=false end
-    root.Anchored=true
-    root.AssemblyLinearVelocity=Vector3.zero
-    -- Unlike making the local body invisible, positioning it below the Stand
-    -- is spatially visible to other clients IF Roblox replicates the move.
-    -- Anchor while hidden so gravity cannot drop it into the void.
-    local minSafeY=workspace.FallenPartsDestroyHeight+80
-    if root.Position.Y-state.bodyHideOffset>minSafeY then
+    self._pilotStarting=false
+    self._pilotStartCancelled=false
+
+    local setupOk,setupError=pcall(function()
+        for object in pairs(constraints) do object.Enabled=false end
+
+        -- Only the real character body is made non-collidable; every changed value
+        -- is stored and restored on Stop, unsummon, respawn, error or module teardown.
+        for _,part in ipairs(c:GetDescendants()) do
+            if part:IsA("BasePart") and not part:IsDescendantOf(stand) then
+                state.collisions[part]=part.CanCollide
+                part.CanCollide=false
+            end
+        end
+
         hrp.Anchored=true
         hrp.AssemblyLinearVelocity=Vector3.zero
-        hrp.CFrame=root.CFrame*CFrame.new(0,-state.bodyHideOffset,0)
-        state.hiddenBodyEnabled=true
-        log("INFO", "[Pilot] Hidden body anchored below Stand; original body location saved.")
-    else
-        log("WARN", "[Pilot] Hidden body not available near destroy height; body stays in place.")
-    end
-    h.WalkSpeed=0
-    h.JumpPower=0
-    h.AutoRotate=false
-    focus.Value=root
-    camera.CameraType=Enum.CameraType.Custom
-    camera.CameraSubject=root
+        hrp.AssemblyAngularVelocity=Vector3.zero
+        hrp.CFrame=root.CFrame-Vector3.new(0,bodyHideOffset,0)
+        root.AssemblyLinearVelocity=Vector3.zero
+        focus.Value=controller
 
-    state.respawn=Player.CharacterAdded:Connect(function() self:StopPilot() end)
-    local summoned=c:FindFirstChild("SummonedStand")
-    if summoned and summoned:IsA("BoolValue") then
-        state.unsummon=summoned:GetPropertyChangedSignal("Value"):Connect(function()
-            if not summoned.Value then self:StopPilot() end
+        state.jump=h:GetPropertyChangedSignal("Jump"):Connect(function()
+            if pilot==state and h.Jump and controller.Parent then
+                pcall(function() controller.Jump=true end)
+            end
         end)
-    end
-    state.standGone=stand.AncestryChanged:Connect(function()
-        if pilot==state and not stand:IsDescendantOf(c) then self:StopPilot() end
-    end)
-    state.move=RunService.Heartbeat:Connect(function(dt)
-        if pilot~=state then return end
-        if Player.Character~=c or not root:IsDescendantOf(c) or h.Health<=0 or not hrp.Parent
-            or (summoned and summoned:IsA("BoolValue") and not summoned.Value) then
+        state.respawn=Player.CharacterAdded:Connect(function()
             self:StopPilot()
-            return
+        end)
+        local summoned=c:FindFirstChild("SummonedStand")
+        if summoned and summoned:IsA("BoolValue") then
+            state.unsummon=summoned:GetPropertyChangedSignal("Value"):Connect(function()
+                if not summoned.Value then self:StopPilot() end
+            end)
         end
-        if activeWorkers() then
-            self:StopPilot()
-            return
-        end
-        local direction=h.MoveDirection
-        if direction.Magnitude<0.05 and not UIS.TouchEnabled then
-            local view=workspace.CurrentCamera and workspace.CurrentCamera.CFrame
-            if view then
-                local f=Vector3.new(view.LookVector.X,0,view.LookVector.Z)
-                local r=Vector3.new(view.RightVector.X,0,view.RightVector.Z)
-                if f.Magnitude>0.05 and r.Magnitude>0.05 then
-                    f=f.Unit;r=r.Unit
-                    direction=(UIS:IsKeyDown(Enum.KeyCode.W) and f or Vector3.zero)
-                        -(UIS:IsKeyDown(Enum.KeyCode.S) and f or Vector3.zero)
-                        +(UIS:IsKeyDown(Enum.KeyCode.D) and r or Vector3.zero)
-                        -(UIS:IsKeyDown(Enum.KeyCode.A) and r or Vector3.zero)
-                end
-            end
-        end
-        if direction.Magnitude>0.05 then
-            local vector=Vector3.new(direction.X,0,direction.Z)
-            if vector.Magnitude>0 then
-                local pos=root.Position+vector.Unit*math.min(dt,0.05)*28
-                root.CFrame=CFrame.lookAt(pos,pos+vector.Unit)
-            end
-        end
-        -- Keep the real character below the moving Stand with its root anchored.
-        -- A floor-independent Y guard prevents the old falling-into-void failure.
-        if state.hiddenBodyEnabled then
-            if root.Position.Y-state.bodyHideOffset<=workspace.FallenPartsDestroyHeight+80 then
-                log("WARN","[Pilot] Stand approached unsafe void height; Pilot stopped and body restored.")
+        state.standGone=stand.AncestryChanged:Connect(function()
+            if pilot==state and not stand:IsDescendantOf(c) then self:StopPilot() end
+        end)
+
+        state.move=RunService.Heartbeat:Connect(function()
+            if pilot~=state then return end
+            if Player.Character~=c or not root:IsDescendantOf(c)
+                or not controller:IsDescendantOf(stand)
+                or h.Health<=0 or not hrp.Parent
+                or (summoned and summoned:IsA("BoolValue") and not summoned.Value) then
                 self:StopPilot()
                 return
             end
-            hrp.Anchored=true
-            hrp.AssemblyLinearVelocity=Vector3.zero
-            hrp.CFrame=root.CFrame*CFrame.new(0,-state.bodyHideOffset,0)
-        end
-        -- Some native camera controllers change CameraSubject after summon.
-        local cam=workspace.CurrentCamera
-        if cam and cam.CameraSubject~=root then
-            cam.CameraType=Enum.CameraType.Custom
-            cam.CameraSubject=root
-        end
+            local workerBusy,workerName=activeWorkers()
+            if workerBusy then
+                log("WARN","[Pilot] Movement ownership changed ("..tostring(workerName).."); stopping safely.")
+                self:StopPilot()
+                return
+            end
+
+            local currentCamera=workspace.CurrentCamera
+            if not currentCamera then
+                self:StopPilot()
+                return
+            end
+
+            local moved,moveError=pcall(function()
+                local cameraRelative=currentCamera.CFrame:VectorToObjectSpace(h.MoveDirection)
+                controller:Move(cameraRelative,true)
+                if h.Jump then controller.Jump=true end
+
+                if root.Position.Y-bodyHideOffset<=safeFloorY then
+                    log("WARN","[Pilot] Stand reached the unsafe void boundary; restoring character.")
+                    self:StopPilot()
+                    return
+                end
+
+                state.lastSafeStandCFrame=root.CFrame
+                -- Single body-position writer. The Stand is moved only by its
+                -- AnimationController, never by a competing root.CFrame loop.
+                hrp.Anchored=true
+                hrp.AssemblyLinearVelocity=Vector3.zero
+                hrp.AssemblyAngularVelocity=Vector3.zero
+                hrp.CFrame=root.CFrame-Vector3.new(0,bodyHideOffset,0)
+            end)
+            if not moved and pilot==state then
+                log("WARN","[Pilot] Controller update failed; stopping: "..tostring(moveError))
+                self:StopPilot()
+            end
+        end)
     end)
-    log("INFO","[Pilot] Running beta; anchored body hidden="..tostring(state.hiddenBodyEnabled)..", restore on stop/respawn.")
-    return true,state.hiddenBodyEnabled
-        and "Stand Pilot ON: body anchored below Stand; OFF restores character."
-        or "Stand Pilot ON: body hiding unavailable near void; OFF restores camera."
+
+    if not setupOk then
+        if pilot==state then self:StopPilot() end
+        self._pilotStarting=false
+        return false,"Pilot setup failed and state was restored: "..tostring(setupError)
+    end
+
+    log("INFO","[Pilot] Xenon V3 controller active; camera-relative Move, body anchored 36 studs below Stand.")
+    return true,"Stand Pilot ON using Xenon V3 movement. Stop, desummon or respawn restores the character."
 end
 
 function Community:SetAntiAFK(on)

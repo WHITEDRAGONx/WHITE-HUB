@@ -867,7 +867,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R4"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R5-PILOT-GUARD"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -1130,6 +1130,15 @@ local function MakeSection(parent, text)
     lbl.Parent = frame
 end
 
+local PILOT_CONFLICTING_TOGGLES = {
+    ["Enable Farm"]=true,
+    ["Events Items Farm"]=true,
+    ["Stand Farm (BETA)"]=true,
+    ["Quest Farm"]=true,
+    ["NPC Farm"]=true,
+    ["Auto Prestige"]=true,
+}
+
 local function MakeToggle(parent, labelText, default, onChanged)
     local holder = Instance.new("Frame")
     holder.Name             = "ToggleRow"
@@ -1194,7 +1203,17 @@ local function MakeToggle(parent, labelText, default, onChanged)
     end
 
     track.MouseButton1Click:Connect(function()
-        state.enabled = not state.enabled
+        local nextEnabled=not state.enabled
+        if nextEnabled and PILOT_CONFLICTING_TOGGLES[labelText]
+            and _community and type(_community.IsPiloting)=="function" then
+            local checkOk,piloting=pcall(_community.IsPiloting,_community)
+            if checkOk and piloting==true then
+                runtimeLog("WARN","[Pilot] Refused concurrent movement feature: "..tostring(labelText))
+                UI:ShowPopup("Stop Stand Pilot before starting another farm or Auto Prestige.",5)
+                return
+            end
+        end
+        state.enabled=nextEnabled
         render(true)
         onChanged(state.enabled)
     end)

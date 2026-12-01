@@ -1,5 +1,13 @@
 # Changelog
 
+## Etapa C — Xenon V3 Stand Pilot rebuild — 2026-12-01
+
+- Replaced manual Stand-root CFrame movement with the Xenon V3 camera-relative AnimationController:Move model.
+- Disabled only StandAttach AlignPosition/AlignOrientation during Pilot and restored their original states on every stop path.
+- Anchored the player body 36 studs below the Stand with scoped collision restoration; removed map relocation and collision-group mutation.
+- Added movement-feature exclusion in the UI and loader build-marker validation for GameFeatures.
+- Static review only. Volt/Roblox movement, camera and respawn validation is still required.
+
 ## Etapa B — Silver UX refresh — 2026-12-01
 
 - Expanded the main window and rebuilt the navigation proportions for clearer page hierarchy.
