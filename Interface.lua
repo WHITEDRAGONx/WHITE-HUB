@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R13-STAND-EVOLUTION-LAYOUT
+-- SILVER-V5-PUBLIC-20261201-UX-R14-SKIN-AWARE-EVOLUTIONS
 local Bundle = {}
 
 do
@@ -864,7 +864,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R13-STAND-EVOLUTION-LAYOUT"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R14-SKIN-AWARE-EVOLUTIONS"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2107,7 +2107,14 @@ function UI:Create()
         local selectedStands = selectedStandTargets()
         if table.find(selectedStands, name) then return true end
         local selectedSkins = _config and _config:Get("StandFarmSkinTargets")
-        return type(selectedSkins) == "table" and table.find(selectedSkins, name) ~= nil
+        if type(selectedSkins) ~= "table" then return false end
+        if table.find(selectedSkins, name) then return true end
+        if not _catalog or type(_catalog.GetStandForSkin)~="function" then return false end
+        for _,skinName in ipairs(selectedSkins) do
+            local ok,mapped=pcall(function() return _catalog:GetStandForSkin(skinName) end)
+            if ok and mapped==name then return true end
+        end
+        return false
     end
     local function hasAnyRequiemTarget()
         for _, name in ipairs(standardRequiemTargets) do
@@ -2117,7 +2124,7 @@ function UI:Create()
     end
 
     local requiemInfo = UI:AddLabel(FarmPage,
-        "Auto Requiem supports five direct evolutions. Select the evolved Stand in Stand Targets, then optionally filter its skin. Complete Rin's SBR unlock manually; the race is not automated.")
+        "Auto Requiem supports five direct evolutions. Select the evolved Stand or a skin whose online catalog category maps to that evolved Stand. Complete Rin's SBR unlock manually; the race is not automated.")
     requiemInfo.TextWrapped = true
     requiemInfo.Size = UDim2.new(1, -4, 0, 42)
     requiemInfo.TextYAlignment = Enum.TextYAlignment.Top
@@ -2127,7 +2134,7 @@ function UI:Create()
             if enabled and not hasAnyRequiemTarget() then
                 if _config then _config:Set("StandFarmAutoRequiem", false) end
                 UI:SetToggleValue("Auto Requiem", false)
-                UI:ShowPopup("Select one of the five Requiem evolutions in Stand Targets or Skin Targets first.", 6)
+                UI:ShowPopup("Select an evolved Requiem Stand or one of its catalog-mapped skins first. If the skin catalog is still syncing, select the Stand target.", 6)
                 return
             end
             if _config then _config:Set("StandFarmAutoRequiem", enabled) end
@@ -2144,7 +2151,7 @@ function UI:Create()
             if enabled and not hasSelectedEvolutionTarget("Made in Heaven") then
                 if _config then _config:Set("StandFarmAutoMIH", false) end
                 UI:SetToggleValue("Auto MIH", false)
-                UI:ShowPopup("Select Made in Heaven in Stand Targets or Skin Targets first.", 6)
+                UI:ShowPopup("Select Made in Heaven as a Stand target or select a skin whose catalog category maps to Made in Heaven.", 6)
                 return
             end
             if _config then _config:Set("StandFarmAutoMIH", enabled) end
