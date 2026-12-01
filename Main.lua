@@ -1180,7 +1180,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "2e14339f95c2ebab3fc6fa208cded6f3c0766fbb",
+        revision = "5e0009a9c1950e9c6a1fb74ccbba6b38d2e688d1",
         expectedMarker = "CORE-SERVICES-20261201-R1-STANDFARM-CONFIG-CLEANUP",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
