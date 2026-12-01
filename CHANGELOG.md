@@ -1,5 +1,13 @@
 # Changelog
 
+## Etapa B — Silver UX refresh — 2026-12-01
+
+- Expanded the main window and rebuilt the navigation proportions for clearer page hierarchy.
+- Increased control sizes, typography and spacing across the standard feature pages; standardized the About page layout.
+- Preserved the Console and WHITE SPY page internals and made no gameplay-module changes.
+- Updated the Main.lua / Interface.lua build-marker contract as one paired release.
+- Static source review only. Volt/Roblox visual and interaction validation is still required.
+
 ## Bundle consolidation — 2026-11-28
 
 - Reduced the public package from 19 to 10 Lua files and boot downloads from 18 to 9 by grouping services, game features and interface code into three isolated bundles.

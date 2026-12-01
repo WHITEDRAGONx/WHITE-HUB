@@ -41,8 +41,8 @@ function Compact:ScaleFor(object)
 end
 local function list(parent,track,padding)
  local layout=Instance.new('UIListLayout',parent)
- layout.SortOrder=Enum.SortOrder.LayoutOrder; layout.Padding=UDim.new(0,padding or 3)
- local function fit() parent.Size=UDim2.new(1,-4,0,layout.AbsoluteContentSize.Y / Compact:ScaleFor(parent)+4) end
+ layout.SortOrder=Enum.SortOrder.LayoutOrder; layout.Padding=UDim.new(0,padding or 5)
+ local function fit() parent.Size=UDim2.new(1,-4,0,layout.AbsoluteContentSize.Y / Compact:ScaleFor(parent)+8) end
  track(layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(fit)); fit()
  return layout
 end
@@ -56,9 +56,9 @@ function Compact:Arrange(page,track,theme)
  local function createCard(header)
   local root=Instance.new('Frame',page); root.Name='ControlCard'
   root.BackgroundColor3=theme.PANEL; root.BorderSizePixel=0
-  Instance.new('UICorner',root).CornerRadius=UDim.new(0,7)
-  local stroke=Instance.new('UIStroke',root); stroke.Color=theme.GOLD_EDGE; stroke.Transparency=0.78
-  list(root,track,3)
+  Instance.new('UICorner',root).CornerRadius=UDim.new(0,9)
+  local stroke=Instance.new('UIStroke',root); stroke.Color=theme.GOLD_EDGE; stroke.Transparency=0.82
+  list(root,track,6)
   if header then header.Parent=root; header.LayoutOrder=0; header.BackgroundTransparency=1 end
   return root,{}
  end
@@ -74,14 +74,14 @@ function Compact:Arrange(page,track,theme)
    local group=groups[kind]
    if not group then
     group=Instance.new('Frame',card); group.Name=kind; group.LayoutOrder=order
-    group.BackgroundTransparency=1; list(group,track,3); groups[kind]=group
+    group.BackgroundTransparency=1; list(group,track,4); groups[kind]=group
    end
    node.Parent=group
    if node:IsA('TextButton') then
-    node.Text=self:Caption(node.Text); node.TextScaled=false; node.TextSize=10
-    node.TextTruncate=Enum.TextTruncate.AtEnd; node.Size=UDim2.new(1,-4,0,27)
+    node.Text=self:Caption(node.Text); node.TextScaled=false; node.TextSize=11
+    node.TextTruncate=Enum.TextTruncate.AtEnd; node.Size=UDim2.new(1,-4,0,32)
    elseif node:IsA('TextBox') then
-    node.TextSize=11; node.Size=UDim2.new(1,-4,0,28)
+    node.TextSize=12; node.Size=UDim2.new(1,-4,0,32)
    end
   end
  end
@@ -92,7 +92,7 @@ function Compact:Responsive(frame,width,height,track)
  local scale=Instance.new('UIScale',frame)
  local function update()
   local view=camera.ViewportSize
-  scale.Scale=math.min(1,view.X*0.78/width,view.Y*0.68/height)
+  scale.Scale=math.min(1,view.X*0.94/width,view.Y*0.78/height)
  end
  update(); track(camera:GetPropertyChangedSignal('ViewportSize'):Connect(update))
 end
@@ -129,16 +129,16 @@ function Choice:Filter(options,query)
  return result
 end
 function Choice:Build(parent,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single)
- local row=Instance.new('Frame',parent); row.Name='DropdownRow'; row.Size=UDim2.new(1,-4,0,30)
+ local row=Instance.new('Frame',parent); row.Name='DropdownRow'; row.Size=UDim2.new(1,-4,0,36)
  row.BackgroundColor3=theme.PANEL; row.BorderSizePixel=0
- Instance.new('UICorner',row).CornerRadius=UDim.new(0,7)
+ Instance.new('UICorner',row).CornerRadius=UDim.new(0,8)
  local title=Instance.new('TextLabel',row); title.BackgroundTransparency=1
- title.Position=UDim2.new(0,8,0,0); title.Size=UDim2.new(0.4,-8,1,0)
- title.Text=label; title.TextSize=11; title.Font=Enum.Font.Gotham; title.TextColor3=theme.WHITE
+ title.Position=UDim2.new(0,10,0,0); title.Size=UDim2.new(0.42,-10,1,0)
+ title.Text=label; title.TextSize=12; title.Font=Enum.Font.Gotham; title.TextColor3=theme.WHITE
  title.TextXAlignment=Enum.TextXAlignment.Left
- local button=Instance.new('TextButton',row); button.Position=UDim2.new(0.4,0,0,3)
- button.Size=UDim2.new(0.6,-6,1,-6); button.BackgroundColor3=theme.PANEL2
- button.TextColor3=theme.WHITE; button.TextSize=11; button.Font=Enum.Font.Gotham
+ local button=Instance.new('TextButton',row); button.Position=UDim2.new(0.42,0,0,4)
+ button.Size=UDim2.new(0.58,-8,1,-8); button.BackgroundColor3=theme.PANEL2
+ button.TextColor3=theme.WHITE; button.TextSize=12; button.Font=Enum.Font.Gotham
  button.TextTruncate=Enum.TextTruncate.AtEnd; button.BorderSizePixel=0
  Instance.new('UICorner',button).CornerRadius=UDim.new(0,6)
  local function refresh()
@@ -867,7 +867,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261130-CONSOLE-REPORT-R3"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R4"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -1103,7 +1103,7 @@ end
 local function MakeSection(parent, text)
     local frame = Instance.new("Frame")
     frame.Name = "Section"
-    frame.Size = UDim2.new(1, -4, 0, 20)
+    frame.Size = UDim2.new(1, -4, 0, 24)
     frame.BackgroundColor3 = THEME.BG2
     frame.BorderSizePixel = 0
     frame.Parent = parent
@@ -1124,7 +1124,7 @@ local function MakeSection(parent, text)
     lbl.BackgroundTransparency = 1
     lbl.Text = _compactUI and _compactUI:Caption(text) or text
     lbl.TextColor3 = THEME.GOLD_BRIGHT
-    lbl.TextSize = 11
+    lbl.TextSize = 12
     lbl.Font = Enum.Font.GothamBold
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.Parent = frame
@@ -1133,7 +1133,7 @@ end
 local function MakeToggle(parent, labelText, default, onChanged)
     local holder = Instance.new("Frame")
     holder.Name             = "ToggleRow"
-    holder.Size             = UDim2.new(1,-4,0,28)
+    holder.Size             = UDim2.new(1,-4,0,34)
     holder.BackgroundColor3 = THEME.PANEL
     holder.BorderSizePixel  = 0
     holder.Parent           = parent
@@ -1144,8 +1144,8 @@ local function MakeToggle(parent, labelText, default, onChanged)
     stroke.Thickness = 1
 
     local lbl = Instance.new("TextLabel")
-    lbl.Size             = UDim2.new(1,-58,1,0)
-    lbl.Position         = UDim2.new(0,8,0,0)
+    lbl.Size             = UDim2.new(1,-68,1,0)
+    lbl.Position         = UDim2.new(0,10,0,0)
     lbl.BackgroundTransparency = 1
     lbl.Text             = _compactUI and _compactUI:Caption(labelText) or labelText
     lbl.TextColor3       = THEME.WHITE
@@ -1159,8 +1159,8 @@ local function MakeToggle(parent, labelText, default, onChanged)
     local state = { enabled = (default == nil) and true or default }
 
     local track = Instance.new("TextButton")
-    track.Size             = UDim2.new(0,44,0,22)
-    track.Position         = UDim2.new(1,-52,0.5,-11)
+    track.Size             = UDim2.new(0,48,0,24)
+    track.Position         = UDim2.new(1,-56,0.5,-12)
     track.BackgroundColor3 = state.enabled and THEME.GOLD or THEME.PANEL2
     track.Text             = ""
     track.BorderSizePixel  = 0
@@ -1169,8 +1169,8 @@ local function MakeToggle(parent, labelText, default, onChanged)
     local trackStroke = addStroke(track, state.enabled and THEME.GOLD_BRIGHT or THEME.GOLD_EDGE, 1, state.enabled and 0.05 or 0.55)
 
     local circle = Instance.new("Frame")
-    circle.Size             = UDim2.new(0,15,0,15)
-    circle.Position         = state.enabled and UDim2.new(1,-18,0.5,-7.5) or UDim2.new(0,3,0.5,-7.5)
+    circle.Size             = UDim2.new(0,16,0,16)
+    circle.Position         = state.enabled and UDim2.new(1,-19,0.5,-8) or UDim2.new(0,3,0.5,-8)
     circle.BackgroundColor3 = THEME.WHITE
     circle.BorderSizePixel  = 0
     circle.Parent           = track
@@ -1178,7 +1178,7 @@ local function MakeToggle(parent, labelText, default, onChanged)
 
     local function render(animated)
         local bg = state.enabled and THEME.GOLD or THEME.PANEL2
-        local pos = state.enabled and UDim2.new(1,-18,0.5,-7.5) or UDim2.new(0,3,0.5,-7.5)
+        local pos = state.enabled and UDim2.new(1,-19,0.5,-8) or UDim2.new(0,3,0.5,-8)
         local strokeColor = state.enabled and THEME.GOLD_BRIGHT or THEME.GOLD_EDGE
         local strokeTransparency = state.enabled and 0.05 or 0.55
         if animated then
@@ -1238,7 +1238,7 @@ end
 local function MakeStyledDropdown(parent, labelText, options, callback)
     local holder = Instance.new("Frame")
     holder.Name = "DropdownRow"
-    holder.Size = UDim2.new(1,-4,0,30)
+    holder.Size = UDim2.new(1,-4,0,36)
     holder.BackgroundColor3 = THEME.PANEL
     holder.BorderSizePixel = 0
     holder.Parent = parent
@@ -1248,7 +1248,7 @@ local function MakeStyledDropdown(parent, labelText, options, callback)
     stroke.Thickness = 1.2
 
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(0.5,0,1,0)
+    lbl.Size = UDim2.new(0.46,0,1,0)
     lbl.Position = UDim2.new(0,8,0,0)
     lbl.BackgroundTransparency = 1
     lbl.Text = _compactUI and _compactUI:Caption(labelText) or labelText
@@ -1261,8 +1261,8 @@ local function MakeStyledDropdown(parent, labelText, options, callback)
     lbl.Parent = holder
 
     local dropdownBtn = Instance.new("TextButton")
-    dropdownBtn.Size = UDim2.new(0.45,0,1,0)
-    dropdownBtn.Position = UDim2.new(0.5,0,0,0)
+    dropdownBtn.Size = UDim2.new(0.52,0,1,0)
+    dropdownBtn.Position = UDim2.new(0.46,0,0,0)
     dropdownBtn.BackgroundColor3 = THEME.PANEL3
     dropdownBtn.BorderSizePixel = 0
     dropdownBtn.Text = options[1] or "None"
@@ -1489,7 +1489,7 @@ function UI:Create()
         end))
     end
 
-    local W, H = 380, 290
+    local W, H = 540, 420
 
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = "WhiteHubV3"
@@ -1517,7 +1517,7 @@ function UI:Create()
     TopBar.Name             = "TopBar"
     TopBar.BackgroundColor3 = THEME.PANEL
     TopBar.BorderSizePixel  = 0
-    TopBar.Size             = UDim2.new(1,0,0,35)
+    TopBar.Size             = UDim2.new(1,0,0,42)
     Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0,12)
     addGradient(TopBar, THEME.PANEL2, THEME.PANEL, 0)
     local topFix = Instance.new("Frame", TopBar)
@@ -1538,19 +1538,19 @@ function UI:Create()
     local Title = Instance.new("TextLabel", TopBar)
     Title.BackgroundTransparency = 1
     Title.BorderSizePixel = 0
-    Title.Position = UDim2.new(0, 34, 0, 0)
-    Title.Size = UDim2.new(0, 115, 1, 0)
+    Title.Position = UDim2.new(0, 38, 0, 0)
+    Title.Size = UDim2.new(0, 124, 1, 0)
     Title.Text = "WHITE HUB"
     Title.TextColor3 = THEME.WHITE
-    Title.TextSize = 18
+    Title.TextSize = 19
     Title.Font = Enum.Font.GothamBold
     Title.TextXAlignment = Enum.TextXAlignment.Left
 
     local versionLabel = Instance.new("TextLabel", TopBar)
     versionLabel.BackgroundTransparency = 1
-    versionLabel.Position = UDim2.new(0, 145, 0, 1)
-    versionLabel.Size = UDim2.new(0, 94, 1, -2)
-    versionLabel.Text = "// V5 SILVER"
+    versionLabel.Position = UDim2.new(0, 166, 0, 1)
+    versionLabel.Size = UDim2.new(0, 112, 1, -2)
+    versionLabel.Text = "// V5 / SILVER"
     versionLabel.TextColor3 = THEME.GOLD_BRIGHT
     versionLabel.TextSize = 11
     versionLabel.Font = Enum.Font.GothamBold
@@ -1566,8 +1566,8 @@ function UI:Create()
     local CloseButton = Instance.new("TextButton", TopBar)
     CloseButton.BackgroundColor3 = THEME.RED
     CloseButton.BorderSizePixel  = 0
-    CloseButton.Position         = UDim2.new(1,-34,0.5,-12)
-    CloseButton.Size             = UDim2.new(0,26,0,26)
+    CloseButton.Position         = UDim2.new(1,-38,0.5,-14)
+    CloseButton.Size             = UDim2.new(0,28,0,28)
     CloseButton.Text             = "X"
     CloseButton.TextColor3       = THEME.WHITE
     CloseButton.TextSize         = 16
@@ -1587,19 +1587,27 @@ function UI:Create()
     Sidebar.ScrollBarImageColor3 = THEME.GOLD
     Sidebar.CanvasSize = UDim2.new(0,0,0,0)
     Sidebar.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    Sidebar.BackgroundTransparency = 1
-    Sidebar.BorderSizePixel        = 0
-    Sidebar.Position               = UDim2.new(0,7,0,40)
-    Sidebar.Size                   = UDim2.new(0,80,1,-48)
+    Sidebar.BackgroundColor3 = THEME.BG2
+    Sidebar.BackgroundTransparency = 0.08
+    Sidebar.BorderSizePixel = 0
+    Sidebar.Position = UDim2.new(0,8,0,49)
+    Sidebar.Size = UDim2.new(0,108,1,-58)
+    Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0,10)
+    addStroke(Sidebar, THEME.GOLD_EDGE, 1, 0.72)
+    local sidebarPadding = Instance.new("UIPadding", Sidebar)
+    sidebarPadding.PaddingLeft = UDim.new(0,5)
+    sidebarPadding.PaddingRight = UDim.new(0,5)
+    sidebarPadding.PaddingTop = UDim.new(0,6)
+    sidebarPadding.PaddingBottom = UDim.new(0,6)
     local sideLayout = Instance.new("UIListLayout", Sidebar)
-    sideLayout.Padding   = UDim.new(0,3)
+    sideLayout.Padding = UDim.new(0,4)
     sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
 
     local PagesFrame = Instance.new("Frame", MainFrame)
     PagesFrame.BackgroundTransparency = 1
     PagesFrame.BorderSizePixel        = 0
-    PagesFrame.Position               = UDim2.new(0,94,0,40)
-    PagesFrame.Size                   = UDim2.new(1,-104,1,-48)
+    PagesFrame.Position = UDim2.new(0,124,0,49)
+    PagesFrame.Size = UDim2.new(1,-132,1,-58)
 
     local function MakePage(name)
         local scroll = Instance.new("ScrollingFrame", PagesFrame)
@@ -1612,12 +1620,12 @@ function UI:Create()
         scroll.Size                    = UDim2.new(1,0,1,0)
         scroll.Visible                 = false
         local layout = Instance.new("UIListLayout", scroll)
-        layout.Padding   = UDim.new(0,4)
+        layout.Padding = UDim.new(0,6)
         layout.SortOrder = Enum.SortOrder.LayoutOrder
         local pad = Instance.new("UIPadding", scroll)
-        pad.PaddingLeft  = UDim.new(0,4)
-        pad.PaddingRight = UDim.new(0,4)
-        pad.PaddingTop   = UDim.new(0,4)
+        pad.PaddingLeft = UDim.new(0,6)
+        pad.PaddingRight = UDim.new(0,6)
+        pad.PaddingTop = UDim.new(0,6)
         scroll.ClipsDescendants = true
         if _compactUI then _compactUI:Observe(scroll,trackConnection) end
         return scroll
@@ -1638,7 +1646,7 @@ function UI:Create()
 
     -- Sidebar groups: one entry per area, with an in-page switcher for related pages.
     -- (Console = LOGS | WHITE SPY, Tools = TELEPORT | WEBHOOK, Settings = SETTINGS | ABOUT.)
-    local GROUP_BAR_H = 28
+    local GROUP_BAR_H = 32
     local SetActiveTab -- forward declaration; assigned below
 
     local tabDefs = {
@@ -1685,7 +1693,7 @@ function UI:Create()
                 button.BorderSizePixel = 0
                 button.Text = member.label
                 button.TextColor3 = THEME.MUTED
-                button.TextSize = 10
+                button.TextSize = 11
                 button.Font = Enum.Font.GothamBold
                 button.AutoButtonColor = false
                 button.Parent = bar
@@ -1767,10 +1775,10 @@ function UI:Create()
         local btn = Instance.new("TextButton", Sidebar)
         btn.BackgroundColor3 = C_BG2
         btn.BorderSizePixel  = 0
-        btn.Size             = UDim2.new(1,0,0,27)
+        btn.Size             = UDim2.new(1,0,0,34)
         btn.Text             = def.name
         btn.TextColor3       = C_Text
-        btn.TextSize         = 11
+        btn.TextSize         = 12
         btn.Font             = Enum.Font.GothamBold
         btn.TextXAlignment   = Enum.TextXAlignment.Left
         btn.Text             = "   " .. def.name
@@ -3554,7 +3562,7 @@ function UI:Create()
     end))
 
     if _compactUI then
-        for _,page in ipairs({FarmPage,StandPage,ItemsPage,QuestPage,TeleportPage,SettingsPage,EventsPage}) do
+        for _,page in ipairs({FarmPage,StandPage,ItemsPage,QuestPage,TeleportPage,SettingsPage,EventsPage,CreditsPage}) do
             _compactUI:Arrange(page,trackConnection,THEME)
         end
     end
