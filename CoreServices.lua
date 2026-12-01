@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R3-STANDFARM-MULTI-CONSUMABLES
+-- CORE-SERVICES-20261201-R4-REDEEMED-CONSUMABLES-OPTIONAL-TARGETS
 local Bundle = {}
 
 do
@@ -48,6 +48,9 @@ local Defaults = {
     StandFarmConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"},
     StandFarmUseLuckyArrow = false, -- Explicit opt-in; selected Lucky Arrows cannot be consumed without authorization.
     StandFarmKeepValuableSkin = true, -- Preserve A-tier+ community value skins; unknown names fail safe.
+    StandFarmKeepAnyShiny = false, -- Optional protection for every non-plain skin.
+    StandFarmTargets = {}, -- Optional multi-select Stand targets; empty means any Stand.
+    StandFarmSkinTargets = {}, -- Optional multi-select skin targets; empty means any skin.
     StandFarmAutoRestock = false, -- Uses Item Farm collection and the shared ServerHop pipeline.
     StandFarmMaxHops = 3, -- Internal safety ceiling for one-use Stand Farm transfers.
     StandFarmRestockPendingItem = "", -- Non-secret restart notice, never a resume command.
@@ -92,6 +95,9 @@ local function ApplyDefaults(data)
     data = type(data) == "table" and data or {}
     local hadConsumableList = type(data.StandFarmConsumables) == "table"
     local legacyConsumable = data.StandFarmConsumable
+    local legacyStandTarget = data.StandFarmTarget
+    local hadStandTargets = type(data.StandFarmTargets) == "table"
+    local hadSkinTargets = type(data.StandFarmSkinTargets) == "table"
 
     for key, default in pairs(Defaults) do
         if key ~= "SellItems" then
@@ -141,6 +147,34 @@ local function ApplyDefaults(data)
     if type(data.SellItems) ~= "table" then data.SellItems = {} end
     if type(data.StandFarmUseLuckyArrow) ~= "boolean" then data.StandFarmUseLuckyArrow = false end
     if type(data.StandFarmKeepValuableSkin) ~= "boolean" then data.StandFarmKeepValuableSkin = true end
+    if type(data.StandFarmKeepAnyShiny) ~= "boolean" then data.StandFarmKeepAnyShiny = false end
+
+    local function cleanNameList(value, limit)
+        local out, seen = {}, {}
+        if type(value) ~= "table" or #value > limit then return out end
+        local count = 0
+        for index, name in pairs(value) do
+            count = count + 1
+            if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #value
+                or type(name) ~= "string" or name == "" or name == "None"
+                or #name > 100 or name:find("%c") then
+                return {}
+            end
+            if not seen[name] then out[#out + 1] = name; seen[name] = true end
+        end
+        if count ~= #value then return {} end
+        table.sort(out)
+        return out
+    end
+
+    if not hadStandTargets and type(legacyStandTarget) == "string"
+        and legacyStandTarget ~= "" and legacyStandTarget ~= "None" then
+        data.StandFarmTargets = {legacyStandTarget}
+    else
+        data.StandFarmTargets = cleanNameList(data.StandFarmTargets, 25)
+    end
+    data.StandFarmSkinTargets = hadSkinTargets
+        and cleanNameList(data.StandFarmSkinTargets, 25) or {}
 
     local allowedStandConsumables = {
         ["Mysterious Arrow"] = true,
@@ -174,8 +208,6 @@ local function ApplyDefaults(data)
     data.StandFarmConsumables = cleanConsumables
     data.StandFarmConsumable = nil
     data.StandFarmTarget = nil
-    data.StandFarmTargets = nil
-    data.StandFarmSkinTargets = nil
 
     local standPityLimit=tonumber(data.StandFarmPityLimit)
     if not standPityLimit or standPityLimit~=standPityLimit or standPityLimit%1~=0
@@ -218,6 +250,8 @@ function Config:Load()
             or result.StandFarmTarget ~= nil or result.StandFarmTargets ~= nil
             or result.StandFarmSkinTargets ~= nil
             or result.StandFarmKeepValuableSkin == nil
+            or result.StandFarmKeepAnyShiny == nil
+            or result.StandFarmTargets == nil or result.StandFarmSkinTargets == nil
         _data = ApplyDefaults(result)
         if migrateStandFarm then self:Save() end
         print("[Config] Loaded from file.")
