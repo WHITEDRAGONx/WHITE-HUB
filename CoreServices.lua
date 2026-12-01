@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R5-SERVERHOP-REASONED-RESULTS
+-- CORE-SERVICES-20261201-R6-CLEANHOP-MANDATORY-GLOBAL-LOCATIONS
 local Bundle = {}
 
 do
@@ -20,11 +20,8 @@ local Defaults = {
     AutoSell = true,
     ConsoleFollow = true, -- Keep Console follow preference across server hops via WhiteHubConfig.json.
     FastSellHidden = true,
-    MerchantPacingBeta = false, -- opt-in signal pacing diagnostic; stable Zero Delay unchanged by default.
     FastPickupEnabled = false, -- opt-in measured timing, no extra prompt calls.
     HalloweenFastDialogue = false, -- opt-in client-rendering suppression.
-    MerchantTeleportPosition = {}, -- player standing point; never NPC center or roof.
-    ArcadeTeleportPosition = {}, -- opt-in player-calibrated Arcade floor/entrance.
     WebhookURL = "",
     Phase1Notified = false,
     Phase3Notified = false,
@@ -37,7 +34,6 @@ local Defaults = {
     AutoPrestige = false,
     PrestigeMaxNotified = false,
     StayInPrivateServer = false,
-    CleanHopBeta = false, -- opt-in distinct-server transfer; classic hop remains default.
     SettingsCapFPS30 = false,
     SettingsUncapFPS = false,
     SettingsLowGraphics = false,
@@ -115,25 +111,12 @@ local function ApplyDefaults(data)
     end
     if type(data.HalloweenAutoTurnIn) ~= "boolean" then data.HalloweenAutoTurnIn = false end
     if type(data.FastPickupEnabled) ~= "boolean" then data.FastPickupEnabled = false end
-    if type(data.CleanHopBeta) ~= "boolean" then data.CleanHopBeta = false end
-    if type(data.MerchantPacingBeta) ~= "boolean" then data.MerchantPacingBeta = false end
     if type(data.HalloweenFastDialogue) ~= "boolean" then data.HalloweenFastDialogue = false end
-    local merchantPos=data.MerchantTeleportPosition
-    if type(merchantPos)~="table" or type(merchantPos.x)~="number"
-        or type(merchantPos.y)~="number" or type(merchantPos.z)~="number"
-        or merchantPos.x~=merchantPos.x or merchantPos.y~=merchantPos.y or merchantPos.z~=merchantPos.z
-        or math.abs(merchantPos.x)>100000 or math.abs(merchantPos.y)>100000
-        or math.abs(merchantPos.z)>100000 then
-        data.MerchantTeleportPosition={}
-    end
-    local arcadePos=data.ArcadeTeleportPosition
-    if type(arcadePos)~="table" or type(arcadePos.x)~="number"
-        or type(arcadePos.y)~="number" or type(arcadePos.z)~="number"
-        or arcadePos.x~=arcadePos.x or arcadePos.y~=arcadePos.y or arcadePos.z~=arcadePos.z
-        or math.abs(arcadePos.x)>100000 or math.abs(arcadePos.y)>100000
-        or math.abs(arcadePos.z)>100000 then
-        data.ArcadeTeleportPosition={}
-    end
+    -- R55: quick-travel positions resolve from live map/NPC anchors.
+    data.MerchantTeleportPosition = nil
+    data.ArcadeTeleportPosition = nil
+    data.CleanHopBeta = nil
+    data.MerchantPacingBeta = nil
     -- Old or corrupt saves must never enable two item collection modes together.
     if type(data.FarmEnabled) ~= "boolean" then data.FarmEnabled = false end
     if type(data.EventItemsFarmEnabled) ~= "boolean" then data.EventItemsFarmEnabled = false end
@@ -1717,20 +1700,27 @@ local function cleanHopShutdown(epoch)
     moduleLog("INFO","[CleanHop] Old runtime released; destination loader should reinitialize modules")
 end
 
-function ServerHop:CleanHop(canContinue)
-    if canContinue~=nil and type(canContinue)~="function" then return false end
-    if hopBusy or cleanHopRequested then return false end
+function ServerHop:CleanHop(canContinue, onDestination)
+    if canContinue~=nil and type(canContinue)~="function" then
+        return false,"Invalid ServerHop continuation guard"
+    end
+    if onDestination~=nil and type(onDestination)~="function" then
+        return false,"Invalid ServerHop destination callback"
+    end
+    if hopBusy or cleanHopRequested then return false,"Shared ServerHop is already busy" end
     if _config and _config:Get("StayInPrivateServer") then
         moduleLog("INFO","[CleanHop] StayInPrivateServer ON; clean hop skipped")
-        return false
+        return false,"StayInPrivateServer is enabled"
     end
-    if canContinue and not canContinue() then return false end
-    if _modules and _modules.AutoPrestigeRuntime and
+    if canContinue and not canContinue() then return false,"ServerHop owner guard is inactive" end
+    if onDestination==nil and _modules and _modules.AutoPrestigeRuntime and
         type(_modules.AutoPrestigeRuntime.IsBusy)=="function" and
         _modules.AutoPrestigeRuntime:IsBusy() then
-        moduleLog("WARN","[CleanHop] AutoPrestige has work pending; postponing teleport")
-        return false
+        moduleLog("WARN","[CleanHop] AutoPrestige has work pending; unowned hop postponed")
+        return false,"Auto Prestige has work pending"
     end
+
+    lastHopFailureReason=nil
     hopBusy=true
     cleanHopRequested=true
     cleanHopEpoch=cleanHopEpoch+1
@@ -1740,14 +1730,17 @@ function ServerHop:CleanHop(canContinue)
     local originJob=tostring(game.JobId)
     local targetJob=nil
     disconnectCleanHopListeners()
+
     local function fail(reason)
         if epoch~=cleanHopEpoch then return end
+        lastHopFailureReason=tostring(reason)
         moduleLog("WARN","[CleanHop] Teleport request failed: "..tostring(reason)..
             "; existing runtime preserved")
         hopBusy=false
         cleanHopRequested=false
         disconnectCleanHopListeners()
     end
+
     local okSignal,signal=pcall(function()
         return Player.OnTeleport:Connect(function(state)
             if epoch~=cleanHopEpoch then return end
@@ -1762,7 +1755,6 @@ function ServerHop:CleanHop(canContinue)
                 transitionStarted=true
                 cleanupPerformed=true
                 cleanHopShutdown(epoch)
-                -- No old runtime updates after a confirmed transfer.
                 disconnectCleanHopListeners()
             end
         end)
@@ -1770,11 +1762,12 @@ function ServerHop:CleanHop(canContinue)
     if okSignal and signal then table.insert(cleanHopConnections,signal)
     else
         fail("Cannot monitor OnTeleport; clean transfer refused for safety")
-        return false
+        return false,lastHopFailureReason
     end
+
     local okFailure,failureSignal=pcall(function()
-        return TeleportService.TeleportInitFailed:Connect(function(player,result,description)
-            if epoch~=cleanHopEpoch or player~=Player then return end
+        return TeleportService.TeleportInitFailed:Connect(function(targetPlayer,result,description)
+            if epoch~=cleanHopEpoch or targetPlayer~=Player then return end
             if not cleanupPerformed then
                 fail(tostring(result)..": "..tostring(description))
             else
@@ -1782,109 +1775,75 @@ function ServerHop:CleanHop(canContinue)
             end
         end)
     end)
-    if okFailure and failureSignal then table.insert(cleanHopConnections,failureSignal) end
-
-    -- Matchmaking by PlaceId alone often returns to originJob. Reuse the
-    -- proven server-list selector (which excludes game.JobId and visited IDs)
-    -- while retaining the separate transfer-confirmed cleanup lifecycle.
-    local function permitted()
-        return epoch==cleanHopEpoch and cleanHopRequested and
-            (not canContinue or canContinue())
+    if okFailure and failureSignal then
+        table.insert(cleanHopConnections,failureSignal)
+    else
+        fail("Cannot monitor TeleportInitFailed; clean transfer refused for safety")
+        return false,lastHopFailureReason
     end
+
+    local function permitted()
+        return epoch==cleanHopEpoch and cleanHopRequested
+            and (not canContinue or canContinue())
+    end
+
     local function selected(id)
-        if not permitted() or tostring(id)==originJob then return false end
+        if not permitted() or tostring(id)==originJob then
+            lastHopFailureReason="ServerHop owner guard rejected the selected destination"
+            return false
+        end
         targetJob=tostring(id)
+        if onDestination then
+            local callbackOk,callbackAccepted,callbackReason=pcall(onDestination,id)
+            if not callbackOk or callbackAccepted==false then
+                lastHopFailureReason="Destination callback rejected transfer: "
+                    ..tostring(callbackOk and callbackReason or callbackAccepted)
+                moduleLog("WARN","[CleanHop] "..lastHopFailureReason)
+                return false
+            end
+        end
+        if not permitted() then
+            lastHopFailureReason="ServerHop owner guard changed after destination preparation"
+            return false
+        end
         moduleLog("INFO","[CleanHop] Selected distinct destination: source="..
             originJob.." target="..targetJob)
         return true
     end
+
     moduleLog("INFO","[CleanHop] Searching for a different public JobId; source="..originJob)
     local ok,requested=pcall(function()
         if TPReturner(permitted,selected) then return true end
         if not permitted() then return false end
-        -- Inspect at most the next page. Never fall back to PlaceId matchmaking
-        -- or silently send the player to the original JobId.
-        if foundAnything~="" then return TPReturner(permitted,selected) end
+        if foundAnything~="" then
+            if TPReturner(permitted,selected) then return true end
+        end
         return false
     end)
     if not ok then
         fail("server selection/teleport error: "..tostring(requested))
-        return false
+        return false,lastHopFailureReason
     end
     if not requested then
-        fail("no eligible different public JobId found, or request canceled")
-        return false
+        local reason=lastHopFailureReason or "No eligible different public JobId found in checked server-list pages"
+        fail(reason)
+        return false,reason
     end
+
     moduleLog("INFO","[CleanHop] Instance teleport requested: "..originJob..
         " -> "..tostring(targetJob).."; arrival NOT confirmed yet")
-    -- A long transfer wait must not initiate a second teleport.
-    -- Failure is handled by TeleportInitFailed / TeleportState.Failed.
     task.delay(45,function()
         if epoch==cleanHopEpoch and cleanHopRequested and not cleanupPerformed then
             moduleLog("WARN","[CleanHop] Still awaiting teleport after 45s (started="..
-                tostring(transitionStarted).."); no automatic retry")
+                tostring(transitionStarted).."); no second teleport will be issued")
         end
     end)
-    return true
+    return true,"CleanHop transfer submitted"
 end
 
 function ServerHop:Hop(canContinue, onDestination)
-    if canContinue ~= nil and type(canContinue) ~= "function" then
-        return false, "Invalid ServerHop continuation guard"
-    end
-    if onDestination ~= nil and type(onDestination) ~= "function" then
-        return false, "Invalid ServerHop destination callback"
-    end
-    if hopBusy then return false, "Shared ServerHop is already busy" end
-    local cleanRequested=_config and _config:Get("CleanHopBeta")==true
-    local prestigeTransfer=_modules and _modules.AutoPrestigeRuntime
-        and type(_modules.AutoPrestigeRuntime.IsBusy)=="function"
-        and _modules.AutoPrestigeRuntime:IsBusy()
-    if cleanRequested and onDestination==nil and not prestigeTransfer then
-        local accepted=self:CleanHop(canContinue)
-        return accepted, accepted and "CleanHop transfer submitted" or "CleanHop did not accept a transfer"
-    end
-    if cleanRequested and (onDestination~=nil or prestigeTransfer) then
-        moduleLog("INFO","[CleanHop] Protected transfer/ownership requires an exact server; using classic hop")
-    end
-    if _config and _config:Get("StayInPrivateServer") then
-        moduleLog("INFO", "[ServerHop] StayInPrivateServer is ON — skipping hop.")
-        return false, "StayInPrivateServer is enabled"
-    end
-
-    moduleLog("INFO", "[ServerHop] Hopping to a new server...")
-    lastHopFailureReason = nil
-    hopBusy = true
-    local epoch = prepareEpoch
-    local function permitted()
-        return epoch == prepareEpoch and (not canContinue or canContinue())
-    end
-    local ok, result = pcall(function()
-        if TPReturner(permitted,onDestination) then return true end
-        if not permitted() then
-            lastHopFailureReason = lastHopFailureReason or "ServerHop owner/feature guard is no longer active"
-            return false
-        end
-        if foundAnything ~= "" then
-            if TPReturner(permitted,onDestination) then return true end
-        end
-        return false
-    end)
-    hopBusy = false
-
-    if _movement and not canContinue and epoch == prepareEpoch then
-        task.delay(3, function() if epoch == prepareEpoch then _movement:FixCamera() end end)
-    end
-
-    if not ok then
-        local failure = tostring(result)
-        moduleLog("WARN", "[ServerHop] Hop failed: " .. failure)
-        return false, failure
-    end
-    if result == true then return true, lastHopFailureReason or "Teleport request submitted" end
-    local failure = lastHopFailureReason or "No eligible destination found in checked server-list pages"
-    moduleLog("WARN", "[ServerHop] Hop not accepted: " .. failure)
-    return false, failure
+    -- Mandatory CleanHop: no classic/dirty server-transfer path remains.
+    return self:CleanHop(canContinue,onDestination)
 end
 
 function ServerHop:Rejoin()
