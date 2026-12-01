@@ -174,7 +174,7 @@ function Farm:Init(Modules)
     _webhook   = Modules.Webhook
     _halloween = Modules.HalloweenExchange
     _ui = Modules.UI
-    moduleLog("INFO", "[Farm] Build PICKUP-TUNE-20261201-R3-STAND-EARLY-HOP; shared Fast Pickup and 7s Stand Restock server search")
+    moduleLog("INFO", "[Farm] Build PICKUP-TUNE-20261201-R5-MIH-MONEY-FARM; shared Fast Pickup and guarded MIH cash collection")
 end
 
 -- Config change detection
