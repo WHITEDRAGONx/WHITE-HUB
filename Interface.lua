@@ -864,7 +864,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R7-LOWGFX-FIRST"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R8-MANUAL-STORAGE"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2050,6 +2050,42 @@ function UI:Create()
     trackConnection(cancelRestockHop.MouseButton1Click:Connect(function()
         if _standFarm then _standFarm:Stop() end
         UI:SetToggleValue("Stand Farm (BETA)", false)
+    end))
+
+    local manualStorageHelp = UI:AddLabel(FarmPage,
+        "MANUAL SKIN STORAGE: when a non-target skin is found, move the equipped Stand using the in-game Stands menu. Then choose the slot here and verify it. The hub only confirms storage when the equipped Stand is empty and the chosen slot returns the same skin. Restart Stand Farm after confirmation.")
+    manualStorageHelp.TextScaled = false
+    manualStorageHelp.TextWrapped = true
+    manualStorageHelp.TextSize = 11
+    manualStorageHelp.Size = UDim2.new(1, -4, 0, 62)
+
+    local selectedStorageSlot = "Slot 1"
+    MakeStyledDropdown(FarmPage, "Verify stored slot",
+        {"Slot 1", "Slot 2", "Slot 3"}, function(selected)
+            selectedStorageSlot = selected
+        end)
+
+    local verifyManualStorage = Instance.new("TextButton", FarmPage)
+    verifyManualStorage.Size = UDim2.new(1, -4, 0, 32)
+    verifyManualStorage.Text = "VERIFY MANUAL STORAGE"
+    verifyManualStorage.Font = Enum.Font.GothamBold
+    verifyManualStorage.TextSize = 11
+    styleActionButton(verifyManualStorage, false)
+    trackConnection(verifyManualStorage.MouseButton1Click:Connect(function()
+        if not _standFarm or type(_standFarm.ConfirmManualStorage) ~= "function" then
+            UI:ShowPopup("Manual storage verification is unavailable in this build.", 5)
+            return
+        end
+        verifyManualStorage.Active = false
+        verifyManualStorage.Text = "VERIFYING STORAGE..."
+        task.spawn(function()
+            local ok, reason = _standFarm:ConfirmManualStorage(selectedStorageSlot)
+            if verifyManualStorage.Parent then
+                verifyManualStorage.Active = true
+                verifyManualStorage.Text = "VERIFY MANUAL STORAGE"
+            end
+            UI:ShowPopup(tostring(reason), 6)
+        end)
     end))
 
     local refreshTargetList
