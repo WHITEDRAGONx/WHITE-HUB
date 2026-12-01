@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R2-MANUAL-STORAGE-CHECKPOINT
+-- STAND-FARM-20261201-R3-MULTI-CONSUMABLE-KEEP-VALUABLE
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -12,16 +12,15 @@ local notifiedToken
 local running, runToken = false, 0
 local status = "Idle"
 local rolls, stoppedOn = 0, nil
-local activeTargets = {}
 local activeMode = "stand"
 local activeConsumable = "Mysterious Arrow"
+local activeConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
 local restockInFlight, restockingItem = 0, nil
 local serverHop, hopInFlight = nil, 0
 local transfer, failureConnection, claimedResume
 local recovering = false
 local awaitingTransfer = false
 local chain = {hops=0,visited={}}
-local activeSkins = {}
 local metrics, metricClock = {}, nil
 local interactionBusy, pending = false, nil
 local manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
@@ -46,21 +45,335 @@ local function clearTransfer()
     if failureConnection then pcall(function() failureConnection:Disconnect() end); failureConnection=nil end
     if transfer then transfer:Invalidate() end
 end
-local function skinSelection()
-    local value=config:Get("StandFarmSkinTargets")
-    if value==nil then return {} end
-    if type(value)~="table" then return nil,"Invalid skin list; no items consumed" end
-    local out,seen,count={},{},0
-    for key,name in pairs(value) do
-        count=count+1
-        if type(key)~="number" or key%1~=0 or key<1 or key>#value or count>25
-            or type(name)~="string" or name=="" or name=="None" or #name>100 or name:find("%c") then
-            return nil,"Invalid skin list; no items consumed"
-        end
-        if not seen[name] then out[#out+1]=name; seen[name]=true end
+local ALLOWED_CONSUMABLES = {
+    ["Mysterious Arrow"] = true,
+    ["Rib Cage of The Saint's Corpse"] = true,
+    ["Lucky Arrow"] = true,
+}
+
+local function consumableSelection()
+    local value = config and config:Get("StandFarmConsumables")
+    if value == nil then
+        local legacy = config and config:Get("StandFarmConsumable")
+        value = {ALLOWED_CONSUMABLES[legacy] and legacy or "Mysterious Arrow"}
     end
-    if count~=#value then return nil,"Invalid skin list; no items consumed" end
+    if type(value) ~= "table" then
+        return nil, "Invalid consumable selection; no items consumed"
+    end
+
+    local out, seen, count = {}, {}, 0
+    for index, name in pairs(value) do
+        count = count + 1
+        if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #value
+            or count > 3 or not ALLOWED_CONSUMABLES[name] or seen[name] then
+            return nil, "Invalid consumable selection; no items consumed"
+        end
+        if name == "Lucky Arrow" and config:Get("StandFarmUseLuckyArrow") ~= true then
+            return nil, "Lucky Arrow is selected but not authorized. Enable its authorization first."
+        end
+        out[#out + 1] = name
+        seen[name] = true
+    end
+    if count ~= #value then return nil, "Invalid consumable selection; no items consumed" end
+    if #out == 0 then return nil, "Select at least one Stand Farm consumable" end
     return out
+end
+
+local function copyNames(values)
+    local out = {}
+    for index, value in ipairs(values or {}) do out[index] = value end
+    return out
+end
+
+local function sameOrderedNames(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then return false end
+    for index, name in ipairs(a) do
+        if b[index] ~= name then return false end
+    end
+    return true
+end
+
+local function normalizedSkinName(value)
+    return tostring(value or ""):lower():gsub("[^%w]", "")
+end
+
+-- Community trading-value snapshot: MrGuider's YBA V1.83 chart, updated
+-- 2026-11-26. "Valuable" means A-tier or above (901+ points).
+-- Unlisted names are not assumed cheap; they are protected conservatively.
+local VALUABLE_SKINS = [[
+Crazy Overseer Requiem
+Wendigo
+Made in Christmas Future
+Go/Jo
+Mirage of Phantoms
+Bride’s Requiem
+Revenant Diamond
+The Waifu
+Shadow The World
+Aang
+SCP-106
+Candy Cane World
+The Bunny Devil
+Ghostface
+Horseman of Heaven
+The Waifu Over Heaven
+Fused Zamasu
+Crazy Overseer
+Chopper
+Crazy Idol Requiem
+Fury Nautilodaunt
+Xenoraptor
+Bloodthirster
+The Doorman
+Nah I’d Win
+Booette
+Scarecrow
+Snake of Christmas Past
+The Grinch
+Light Bringer
+Mecha Diamond
+Diamondhead
+Grim Reaper
+Haunted Jack-O-Platinum
+Nether Report
+Korra
+Zeus (GOW)
+Bondrewd
+Diva Down
+Scary TWAU
+Buggy D. Clown
+Shadow The Waifu
+Snow Golem
+Sheared Snow Golem
+Roasted Turkey
+Helsing’s Crossbow
+Retro The World Over Heaven
+Ghost World
+Devil’s Moon
+Merry & Sweet
+Wispy Willow
+Tomb Crypt Tusk
+Jack-o-Platinum
+Pilgrim Platinum
+Festive World
+Festive Platinum
+FrostBite
+Crazy Sapphire Requiem
+Gilded Diamond
+Bell Pepper
+Electric Turkey
+Shanks
+Mr Jukes Angels
+The World Under Hell
+Killer Queen: Bites the Ice
+King Peppermint
+Tyrant Crimson
+Jester Crimson
+Pumpkin Patch
+Festive Free
+King Krampus
+Moon of Christmas Present
+Spirit Bomb Sword
+Arlong
+Neon Ascension Diamond
+Weather Reporter
+Zeus (OP)
+Nautilodaunt
+Cthulhu
+Tusk Dark Determination
+Hollow Ace
+The Noob Over Heaven
+Spearmint Chariot
+Sumo World
+The Gifter
+Vexus Crimson
+One Above All
+Jade Serenity
+Volcanic Diamond
+Undead Flare
+Blade of The Exile
+Joe’s Pride
+Headhunter
+Whisper
+Aerosleigh
+STW Alternate
+Sumo Platinum
+Cornsnake
+Polar President
+Golden Retribution
+The Nutcracker
+Holiday Tangle
+Astral Enigma
+Sukuna
+Rouge Ninja
+Ice Cold Chilli Pepper
+Cursed Aero Platinum
+Made in Pibble
+Dead Experience
+Crimson Mist
+Zenitsu
+Killua
+Autumn Vines
+Cream Nog
+Crazy Idol
+Elizabeth Liones
+Sakara
+Glacier Trackstar
+Stormy
+Weathersnake
+Mermaid
+Deep Sea Diver
+Heaven ACT 4
+Smelter Chariot
+]]
+
+local KNOWN_NONVALUABLE_SKINS = [[
+Hierophant Frost
+Tākoizu Dragon
+Yuki Tsukumo
+TWAU Over Heaven
+Doodle Bop
+Undead Hand
+Shadow Killer Queen
+Elf Pistol
+Comic Venom Spider-Man
+Forged by Hell
+Goku Black
+Pyro
+SCP-049
+Casull
+Gummy Worm
+Lord Boros
+Vela Nova
+The Control Devil
+Scary Monsters: The World Alternate Universe
+Hidden Leaf Hero
+Neco Arc
+Deadeye Drifter
+Spunch Bop
+Luffy Gear 4
+Ace
+Mr. Tentacles
+Elucidator & Dark Repulser
+Star Waifu: The World
+Digital Star Platinum
+Golden Frieza
+Charged Creeper Queen
+King of The End
+Sailor S&W
+Deimos Crimson
+Anime WR
+Manga WR
+Bubblegum Diver Down
+Manga Diver Down
+The World’s Greatest High
+The Waifu v2
+Megumin
+MCU Spider-Man
+Venom
+Tsunate
+Mr. Pekin
+Hexed Spirit Requiem
+Volcanic Spirit Requiem
+Asuna
+Thanos
+Biblically Accurate Experience
+Molted Chariot
+Scary Monsters: Retro The World
+D4She
+Train To Hell
+The Waifu Alternate Universe
+Pillage & Plunder
+Star Platinum: Stone Ocean
+Magician’s Red Over Heaven
+Muffet
+Kanshou & Bakuya
+Kikoku
+Devil Pepper
+The Plague Doctor
+OVA The World
+Jade Peace
+Deimos Queen
+Creeper Queen
+OVA Emperor
+Stone Platinum
+Deimos Snake
+OVA Platinum
+Baseball Platinum
+Star Waifu
+Misaka Mikoto
+Yuji Itadori
+O5 Keycard
+Warhammer Titan
+Manga Crimson
+Scarlet Queen
+Ghost Chariot
+Scary Monsters: The World
+Triangle Guard
+Neo WORLD
+Soft & Starry
+Sorcerer’s Red
+Eldritch Green
+Sasageyo
+Nocturne
+The World 2
+Shining Ruby
+Killer Reveal
+Nerf Jolt
+Aerosmith Over Heaven
+Rock Unleashed
+Gold Platinum
+Action Figure Platinum
+Charmy Green
+Vinegar Crimson
+Heaven Spirit
+All-Starsnake
+Mintsnake
+Uber Spy
+Chromo Hando
+Female Hando
+The World: Ultimate
+Magellan
+Mr. Joestar
+Reverse Monsters
+Devil4C
+Cracked WORLD
+Golden & Wet
+Emperor
+Star Striped Eagle
+Anti Umbral
+Tentacle Purple
+Tentacle Yellow
+Tentacle Black
+Linked Sword
+Glock-18
+OVA Silver Chariot
+The Other Hand
+Actually Red Hot Chili Pepper
+Vanilla Ice Cream
+Toy Sticky Fingers
+Pinky Fingers
+Ms. Aerosmith
+Virus Vessel
+Frozone
+Holly’s Sickness
+Old President
+Nonosama Bo
+]]
+
+local valuableSkinNames, knownNonvaluableSkinNames = {}, {}
+for name in VALUABLE_SKINS:gmatch("[^\r\n]+") do
+    valuableSkinNames[normalizedSkinName(name)] = true
+end
+for name in KNOWN_NONVALUABLE_SKINS:gmatch("[^\r\n]+") do
+    knownNonvaluableSkinNames[normalizedSkinName(name)] = true
+end
+
+local function valuableSkinClass(skin)
+    local key = normalizedSkinName(skin)
+    if valuableSkinNames[key] then return true end
+    if knownNonvaluableSkinNames[key] then return false end
+    return nil -- unknown skins must not be discarded when protection is enabled
 end
 
 local function log(level, message)
@@ -216,49 +529,7 @@ local function getSkin(char, token)
     return getSkinAt(char, "Stand", token)
 end
 
-local function targetSelection()
-    local list = config and config:Get("StandFarmTargets")
-    if list ~= nil and type(list) ~= "table" then return nil, "Invalid target list; no items consumed" end
-    local selected, seen, count = {}, {}, 0
-    for index, name in pairs(list or {}) do
-        count = count + 1
-        if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #list
-            or count > 25 or type(name) ~= "string" or name == "" or name == "None"
-            or #name > 80 or name:find("%c") then
-            return nil, "Invalid target list; no items consumed"
-        end
-        if not seen[name] then selected[#selected + 1], seen[name] = name, true end
-    end
-    if list and count ~= #list then return nil, "Invalid target list; no items consumed" end
-    if #selected == 0 then
-        local single = config and config:Get("StandFarmTarget")
-        if type(single) ~= "string" or single == "" or single == "None"
-            or #single > 80 or single:find("%c") then return nil, "Choose target Stand first" end
-        selected[1] = single
-    end
-    return selected
-end
-
-local function isDesiredStand(stand, selected)
-    for _, name in ipairs(selected) do if stand == name then return true end end
-    return false
-end
-
-local function isDesiredSkin(skin, selected)
-    for _, name in ipairs(selected or {}) do if skin == name then return true end end
-    return false
-end
-
-local function sameNames(a,b)
-    if not a or not b or #a~=#b then return false end
-    for _,name in ipairs(a) do if not isDesiredStand(name,b) then return false end end
-    return true
-end
-
--- Only the exact selected Stand + skin pair completes the target.
--- Until a verified storage API and official rarity map exist, any non-None skin
--- is preserved in the current slot and stops the farm before Rokakaka can run.
-local function shouldReplace(stand, selected, char, token, mode, skins)
+local function shouldReplace(stand, char, token)
     if stand == nil then return false, "PlayerStats.Stand unavailable" end
     if stand == "None" then return false, nil end
 
@@ -271,26 +542,28 @@ local function shouldReplace(stand, selected, char, token, mode, skins)
         return false, "Stand skin check inconclusive; preserving current Stand"
     end
 
-    if skin ~= "None" then
-        metrics.lastSkin=skin:sub(1,100)
-        if isDesiredStand(stand,selected) and isDesiredSkin(skin,skins or activeSkins) then
-            return false,"Exact target found: " .. stand .. " + " .. skin .. "; preserved.",
-                {kind="skin",stand=stand,skin=skin,desired_skin=true}
+    if skin ~= "None" and config:Get("StandFarmKeepValuableSkin") == true then
+        metrics.lastSkin = skin:sub(1,100)
+        local classification = valuableSkinClass(skin)
+        if classification ~= false then
+            local detail = classification == true and "valuable A-tier+ skin" or "unclassified skin"
+            if not manualStorageCheckpoint then
+                manualStorageCheckpoint = {
+                    stand = stand,
+                    skin = skin:sub(1,100),
+                    createdAt = os.time(),
+                }
+            end
+            return false, detail .. " detected (" .. stand .. " + " .. skin
+                .. "); replacement blocked. Move it manually to Slot 1, 2 or 3, then verify the slot below.",
+                {kind="manual_storage_required",stand=stand,skin=skin,desired_skin=false,
+                    valuable=classification == true}
         end
-        if not manualStorageCheckpoint then
-            manualStorageCheckpoint = {
-                stand = stand,
-                skin = skin:sub(1,100),
-                createdAt = os.time(),
-            }
-        end
-        return false,"Non-target skin detected (" .. stand .. " + " .. skin
-            .. "); automatic replacement blocked. Move it manually to Slot 1, 2 or 3, then verify the slot below.",
-            {kind="manual_storage_required",stand=stand,skin=skin,desired_skin=false}
     end
 
-    -- A plain version of the selected Stand is not the requested Stand + skin pair.
-    return true,nil
+    -- No wishlist required. Known low-value skins, plain Stands, or skins
+    -- when Keep Valuable Skin is OFF may be replaced by the normal Roka flow.
+    return true, nil
 end
 
 -- Inspect rendered ancestors; hidden template buttons must never be clicked.
@@ -536,7 +809,7 @@ local function clearConfirmedPending()
     end
 end
 
-local function interact(token, name, selected, mode)
+local function interact(token, name)
     if not active(token) then return false, "Stopped" end
     if interactionBusy or pending or dialogueGui() then
         return false, "Existing dialogue or pending result; close and verify it manually"
@@ -555,7 +828,7 @@ local function interact(token, name, selected, mode)
     if not waitActive(token, 0.2) then return false, "Stopped" end
     if name == "Rokakaka" then
         -- Always repeat the authoritative skin check immediately before reset.
-        local replace, reason = shouldReplace(before, selected, char, token, "stand", activeSkins)
+        local replace, reason = shouldReplace(before, char, token)
         if not active(token) then return false, "Stopped" end
         if not replace then return false, reason or "Stand no longer replaceable; nothing consumed" end
     end
@@ -753,7 +1026,7 @@ local function prepareWorthiness(token)
     return true
 end
 
-local function restockHop(token, name, selected)
+local function restockHop(token, name)
     if config:Get("StandFarmAutoRestock") ~= true then return false,"Auto Restock disabled" end
     if config:Get("StayInPrivateServer") then return false,"Restock hop blocked: Stay in Private Server is enabled" end
     if not serverHop or type(serverHop.Hop) ~= "function" then return false,"Shared ServerHop module unavailable" end
@@ -783,7 +1056,7 @@ local function restockHop(token, name, selected)
     local function guarded()
         if not permitted() then return false end
         if standValue~="None" then
-            local replace=shouldReplace(standValue,selected,char,nil,"stand",activeSkins)
+            local replace=shouldReplace(standValue,char,nil)
             if not replace then return false end
         end
         return permitted()
@@ -825,7 +1098,7 @@ local function restockHop(token, name, selected)
             created=issuedAt,expires=issuedAt+900,
             place=game.PlaceId,origin=tostring(game.JobId),destination=id,
             hops=chain.hops+1,maxHops=maxHops,visited=visited,
-            mode="stand",source=name,targets=activeTargets,skins=activeSkins,
+            mode="stand",source=name,consumables=copyNames(activeConsumables),targets={},skins={},
             pityLimit=tonumber(config:Get("StandFarmPityLimit")) or 0,
             stand=standValue,pity=readPity(),metrics=metricSnapshot()
         }
@@ -862,7 +1135,7 @@ local function restockHop(token, name, selected)
     return false,stoppedOn
 end
 
-local function ensureItem(token, name, selected, mode)
+local function ensureItem(token, name)
     if getTool(name) then return true,nil,false end
     if name=="Lucky Arrow" and config:Get("StandFarmUseLuckyArrow")~=true then
         return false,"Lucky Arrow use is not explicitly enabled"
@@ -893,7 +1166,7 @@ local function ensureItem(token, name, selected, mode)
         if confirmed>=required then return "STOCK_CONFIRMED" end
         log("WARN",("No %s stock progress after %.0fs (%d/%d); trying shared ServerHop")
             :format(name,elapsed,confirmed,required))
-        local requested,reason=restockHop(token,name,selected)
+        local requested,reason=restockHop(token,name)
         if requested then return "STAND_TRANSFER_REQUESTED" end
         return false,reason
     end
@@ -914,21 +1187,58 @@ local function ensureItem(token, name, selected, mode)
     local ready,recoveryReason=prepareCharacter(token)
     if not active(token) then return false,"Stopped" end
     if not ready then return false,recoveryReason end
-    log("INFO","Restock confirmed: "..name.."; safe spot ready; rechecking Stand/skin/pity")
+    log("INFO","Restock confirmed: "..name.."; safe spot ready; rechecking skin/pity")
     metrics.restocks=(metrics.restocks or 0)+1
     return true,nil,true
 end
 
-local function loop(token, selected, mode, consumable)
-    log("INFO","Searching for exact Stand + skin target: "..table.concat(selected,", ")
-        .." | skins: "..table.concat(activeSkins,", ")
-        .."; any non-target skin is preserved conservatively")
-    log("INFO", "Consumable: " .. consumable .. "; auto-restock=" .. tostring(config:Get("StandFarmAutoRestock") == true))
-    if consumable=="Rib Cage of The Saint's Corpse" then
-        log("INFO","Rib Cage selection uses its current Stand Farm flow; configure required skills manually before starting")
-    elseif consumable=="Lucky Arrow" then
-        log("INFO","Lucky Arrow explicitly enabled; Worthiness preparation is skipped")
+local function ensureSelectedConsumable(token)
+    if #activeConsumables == 0 then
+        return false, "Select at least one Stand Farm consumable"
     end
+
+    local currentIndex = table.find(activeConsumables, activeConsumable) or 0
+    -- Keep using the current source while it has stock. Only rotate when it runs out.
+    for offset = 0, #activeConsumables - 1 do
+        local index = ((currentIndex + offset - 1) % #activeConsumables) + 1
+        local name = activeConsumables[index]
+        if getTool(name) then
+            if name ~= activeConsumable then
+                log("INFO", "Consumable rotation: switched to " .. name .. " (previous source ran out)")
+            end
+            activeConsumable = name
+            return true, nil, false, name
+        end
+    end
+
+    -- No selected source is currently owned. Try each selected source in order;
+    -- Auto Restock/Server Hop stays on the existing shared path.
+    local failures = {}
+    for offset = 1, #activeConsumables do
+        local index = ((currentIndex + offset - 1) % #activeConsumables) + 1
+        local name = activeConsumables[index]
+        local ok, reason, changed = ensureItem(token, name)
+        if ok then
+            if name ~= activeConsumable then
+                log("INFO", "Consumable rotation: selected " .. name)
+            end
+            activeConsumable = name
+            return true, nil, changed, name
+        end
+        if not active(token) or awaitingTransfer or reason == "STAND_TRANSFER_REQUESTED" then
+            return false, reason, false, name
+        end
+        failures[#failures + 1] = tostring(name) .. ": " .. tostring(reason)
+    end
+    return false, "No selected consumable is available. " .. table.concat(failures, " | ")
+end
+
+local function loop(token, mode)
+    log("INFO", "Stand Farm running without a Stand/skin wishlist; consumables: "
+        .. table.concat(activeConsumables, ", ")
+        .. "; Keep Valuable Skin=" .. tostring(config:Get("StandFarmKeepValuableSkin")))
+    log("INFO", "Auto-restock=" .. tostring(config:Get("StandFarmAutoRestock"))
+        .. "; pity limit=" .. tostring(config:Get("StandFarmPityLimit")))
     local unavailableSince, outcome
     while active(token) do
         local ready, readyReason = prepareCharacter(token)
@@ -960,7 +1270,7 @@ local function loop(token, selected, mode, consumable)
             break
         end
 
-        local replace, reason, result = shouldReplace(stand, selected, char, token, mode)
+        local replace, reason, result = shouldReplace(stand, char, token)
         if not active(token) then break end
         if reason then
             outcome = result
@@ -970,21 +1280,18 @@ local function loop(token, selected, mode, consumable)
         end
 
         if replace then
-            -- Check stock for both the reset and the next roll before discarding
-            -- a common Stand. A restock yield requires a fresh safety pass.
-            local stocked, stockReason, changed = ensureItem(token, consumable, selected, mode)
+            -- Ensure a next roll is available before discarding a replaceable Stand.
+            local stocked, stockReason, changed = ensureSelectedConsumable(token)
             if not active(token) then break end
             if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
-            if changed then
-                continue
-            end
-            stocked, stockReason, changed = ensureItem(token, "Rokakaka", selected, mode)
+            if changed then continue end
+
+            stocked, stockReason, changed = ensureItem(token, "Rokakaka")
             if not active(token) then break end
             if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
-            if changed then
-                continue
-            end
-            local ok, err = interact(token, "Rokakaka", selected, mode)
+            if changed then continue end
+
+            local ok, err = interact(token, "Rokakaka")
             if not active(token) then break end
             if not ok then
                 stoppedOn = err
@@ -997,31 +1304,31 @@ local function loop(token, selected, mode, consumable)
                 log("WARN", "Rokakaka did not clear the Stand; stopped to avoid duplicate use")
                 break
             end
-            -- Require replacement, not just an early replicated None value.
             respawnFrom, preparedCharacter, worthinessCharacter = char, nil, nil
             log("INFO", "Rokakaka result confirmed; suspending consumption until respawn recovery")
         else
             local beforeStand = readStand()
             if beforeStand ~= "None" then
-                -- Unexpected state: never use Arrow on a nonempty Stand slot.
                 stoppedOn = "Unexpected Stand state"
                 log("WARN", stoppedOn)
                 break
             end
-            local stocked, stockReason, changed = ensureItem(token, consumable, selected, mode)
+            local stocked, stockReason, changed, consumable = ensureSelectedConsumable(token)
             if not active(token) then break end
             if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
-            if changed then
-                continue
-            end
+            if changed then continue end
+
             local skillReady, skillReason = true, nil
-            if consumable == "Mysterious Arrow" then skillReady, skillReason = prepareWorthiness(token) end
+            if consumable == "Mysterious Arrow" then
+                skillReady, skillReason = prepareWorthiness(token)
+            end
             if not active(token) then break end
             if not skillReady then
                 stoppedOn = skillReason
                 log("WARN", skillReason)
                 break
             end
+
             local ok, err = interact(token, consumable)
             if not active(token) then break end
             if not ok then
@@ -1029,8 +1336,6 @@ local function loop(token, selected, mode, consumable)
                 log("WARN", err)
                 break
             end
-            -- Some Arrow interactions respawn the character. Check the actual
-            -- authoritative Stand stat; never count a dialog click as success.
             local started = os.clock()
             local obtained
             while active(token) and os.clock() - started < 15 do
@@ -1045,10 +1350,12 @@ local function loop(token, selected, mode, consumable)
                 break
             end
             rolls = rolls + 1
-            metrics.rolls=(metrics.rolls or 0)+1
-            metrics.lastStand=obtained
+            metrics.rolls = (metrics.rolls or 0) + 1
+            metrics.lastStand = obtained
+            local shortName = consumable == "Mysterious Arrow" and "Arrow"
+                or (consumable == "Lucky Arrow" and "Lucky Arrow" or "Rib")
             log("INFO", ("%s result %d: %s | pity=%s"):format(
-                consumable == "Mysterious Arrow" and "Arrow" or "Rib", rolls, tostring(obtained), tostring(readPity())))
+                shortName, rolls, tostring(obtained), tostring(readPity())))
             if not waitActive(token, 0.8) then break end
         end
     end
@@ -1071,15 +1378,16 @@ function StandFarm:Init(modules)
     itemFarm = modules.Farm
     serverHop = modules.ServerHop
     transfer=modules.StandTransfer
-    metrics,metricClock,activeSkins,chain=newMetrics(),nil,{}, {hops=0,visited={}}
+    metrics,metricClock,chain=newMetrics(),nil, {hops=0,visited={}}
     recovering,claimedResume=false,nil
     awaitingTransfer=false
     preparedCharacter, respawnFrom, worthinessCharacter = nil, nil, nil
-    running, rolls, stoppedOn, activeTargets = false, 0, nil, {}
+    running, rolls, stoppedOn = false, 0, nil
     activeMode = "stand"
+    activeConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
     activeConsumable = "Mysterious Arrow"
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R2-MANUAL-STORAGE-CHECKPOINT; no storage write remote assumed")
+    log("INFO","Build STAND-FARM-20261201-R3-MULTI-CONSUMABLE-KEEP-VALUABLE; no storage write remote assumed")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -1096,12 +1404,15 @@ end
 
 function StandFarm:Start(resumeRecord)
     local m=_G.WhiteHubModules
-    if m and m.AutoPrestigeRuntime and m.AutoPrestigeRuntime:IsBusy() then return false,"Auto Prestige work/result pending" end
+    if m and m.AutoPrestigeRuntime and m.AutoPrestigeRuntime:IsBusy() then
+        return false,"Auto Prestige work/result pending"
+    end
     if itemFarmBusy() then return false,"Item Farm action still finishing; wait before starting Stand Farm" end
     if resumeRecord~=nil and resumeRecord~=claimedResume then return false,"Unclaimed resume request" end
     if awaitingTransfer then return false,"Teleport already requested; wait for arrival or verify failure before reloading" end
     clearConfirmedPending()
-    if running or interactionBusy or callbackInFlight > 0 or skillInFlight > 0 or restockInFlight > 0 or hopInFlight > 0 then
+    if running or interactionBusy or callbackInFlight > 0 or skillInFlight > 0
+        or restockInFlight > 0 or hopInFlight > 0 then
         return false, "Stand Farm already running or cancelling callbacks"
     end
     if pending then return false, "Previous item result unresolved; verify manually before reloading" end
@@ -1111,34 +1422,21 @@ function StandFarm:Start(resumeRecord)
             :format(tostring(manualStorageCheckpoint.stand), tostring(manualStorageCheckpoint.skin))
     end
     if dialogueGui() then return false, "Close existing dialogue before starting Stand Farm" end
-    local mode="stand"
-    local skins,skinReason=skinSelection()
-    if not skins then return false,skinReason end
-    if #skins==0 then return false,"Choose at least one specific target skin first" end
-    local consumable=config:Get("StandFarmConsumable")
-    if consumable==nil then consumable="Mysterious Arrow" end
-    if consumable~="Mysterious Arrow" and consumable~="Rib Cage of The Saint's Corpse"
-        and consumable~="Lucky Arrow" then
-        return false,"Invalid Stand consumable; nothing consumed"
-    end
-    if consumable=="Lucky Arrow" and config:Get("StandFarmUseLuckyArrow")~=true then
-        return false,"Enable the explicit Use Lucky Arrow option before selecting it"
-    end
-    local selected,selectionReason=targetSelection()
-    if not selected then return false,selectionReason end
+
+    local consumables, selectionReason = consumableSelection()
+    if not consumables then return false, selectionReason end
     if config:Get("FarmEnabled") or config:Get("QuestFarmEnabled")
         or config:Get("NPCFarmEnabled") or config:Get("AutoPrestige") then
         return false, "Disable Item/Quest/NPC Farm and Auto Prestige first"
     end
+
     local startToken = runToken
     local stand = readStand()
     if not stand then return false, "PlayerStats.Stand unavailable" end
-    -- Inspect an already owned Stand before starting; never consume while
-    -- skin verification is missing or indicates a skin.
     if stand ~= "None" then
         local char = getCharacter()
         if not char then return false, "Character not ready" end
-        local _, reason, storageResult = shouldReplace(stand, selected, char, nil, mode,skins)
+        local _, reason, storageResult = shouldReplace(stand, char, nil)
         if reason then
             if storageResult and storageResult.kind == "manual_storage_required" then
                 config:Set("StandFarmEnabled", false)
@@ -1149,44 +1447,51 @@ function StandFarm:Start(resumeRecord)
             return false, reason
         end
     end
-    -- Skin lookup yields: a Stop or competing Start invalidates this request.
+
     if runToken ~= startToken or running then return false, "Start cancelled" end
-    local currentConsumable = config:Get("StandFarmConsumable")
-    if currentConsumable == nil then currentConsumable = "Mysterious Arrow" end
-    if currentConsumable ~= consumable then return false, "Consumable changed during skin check; Start cancelled" end
-    if not sameNames(skinSelection(),skins) or not sameNames(targetSelection(),selected) then
-        return false,"Targets changed during skin check; Start cancelled"
+    local currentConsumables, currentReason = consumableSelection()
+    if not currentConsumables or not sameOrderedNames(currentConsumables, consumables) then
+        return false, currentReason or "Consumable selection changed during skin check; Start cancelled"
     end
-    if consumable=="Lucky Arrow" and config:Get("StandFarmUseLuckyArrow")~=true then
-        return false,"Lucky Arrow authorization changed during startup; Start cancelled"
-    end
-    if resumeRecord and (os.time()>=resumeRecord.expires or readStand()~=resumeRecord.stand or readPity()~=resumeRecord.pity
-        or (tonumber(config:Get("StandFarmPityLimit")) or 0)~=resumeRecord.pityLimit
-        or (tonumber(config:Get("StandFarmMaxHops")) or 3)~=resumeRecord.maxHops) then
-        return false,"Arrival state/budget changed during verification; no consumption"
+    if resumeRecord then
+        local expectedConsumables = resumeRecord.consumables or {resumeRecord.source}
+        if not sameOrderedNames(consumables, expectedConsumables)
+            or not table.find(consumables, resumeRecord.source) then
+            return false, "Consumable rotation changed during transfer; automatic resume cancelled"
+        end
+        if (resumeRecord.source == "Lucky Arrow" and config:Get("StandFarmUseLuckyArrow") ~= true)
+            or os.time() >= resumeRecord.expires or readStand() ~= resumeRecord.stand
+            or readPity() ~= resumeRecord.pity
+            or (tonumber(config:Get("StandFarmPityLimit")) or 0) ~= resumeRecord.pityLimit
+            or (tonumber(config:Get("StandFarmMaxHops")) or 3) ~= resumeRecord.maxHops then
+            return false, "Arrival state/budget changed during verification; no consumption"
+        end
     end
     if itemFarmBusy() then return false,"Item Farm action started during skin check; nothing consumed" end
     if dialogueGui() then return false, "Dialogue opened during skin check" end
+
     runToken = runToken + 1
     local token = runToken
     running, stoppedOn = true, nil
-    activeTargets = selected -- Private snapshot; config edits cannot change this run.
-    activeMode = mode
-    activeConsumable = consumable
-    activeSkins=skins
+    activeMode = "stand"
+    activeConsumables = copyNames(consumables)
+    activeConsumable = resumeRecord and resumeRecord.source or activeConsumables[1]
     clearTransfer()
     if resumeRecord then
-        metrics=resumeRecord.metrics; rolls=metrics.rolls
-        chain={hops=resumeRecord.hops,visited=resumeRecord.visited}
-    else chain={hops=0,visited={}} end
-    metrics.startPity=metrics.startPity or readPity()
-    metricClock=os.clock()
-    claimedResume=nil
+        metrics = resumeRecord.metrics
+        rolls = metrics.rolls
+        chain = {hops=resumeRecord.hops,visited=copyNames(resumeRecord.visited)}
+    else
+        chain = {hops=0,visited={}}
+    end
+    metrics.startPity = metrics.startPity or readPity()
+    metricClock = os.clock()
+    claimedResume = nil
     preparedCharacter, worthinessCharacter = nil, nil
     config:Set("StandFarmEnabled", true)
     config:Set("StandFarmRestockPendingItem", "")
     task.spawn(function()
-        local ok, err = xpcall(function() loop(token, selected, mode, consumable) end, debug.traceback)
+        local ok, err = xpcall(function() loop(token, "stand") end, debug.traceback)
         if not ok then cleanupDialogue(true); interactionBusy = false end
         if not ok and runToken == token then
             freezeMetrics()
@@ -1283,18 +1588,18 @@ function StandFarm:RecoverTransfer()
     if not record then log("INFO",reason .. "; beta remains stopped"); return false end
     local token=runToken
     local function settingsMatch()
-        local source=config:Get("StandFarmConsumable") or "Mysterious Arrow"
-        local targets=targetSelection()
-        local skins=skinSelection()
-        if not targets or not skins or #skins==0 then return false end
+        local sources=consumableSelection()
+        local expected=record.consumables or {record.source}
+        if not sources or not sameOrderedNames(sources,expected) or not table.find(sources,record.source) then
+            return false
+        end
         return runToken==token and not running and not pending and not interactionBusy
             and callbackInFlight==0 and skillInFlight==0 and hopInFlight==0 and restockInFlight==0
             and record.mode=="stand" and config:Get("StandFarmAutoRestock")==true
             and not config:Get("StayInPrivateServer")
             and not config:Get("FarmEnabled") and not config:Get("AutoPrestige")
             and not config:Get("QuestFarmEnabled") and not config:Get("NPCFarmEnabled")
-            and (source~="Lucky Arrow" or config:Get("StandFarmUseLuckyArrow")==true)
-            and source==record.source and sameNames(targets,record.targets) and sameNames(skins,record.skins)
+            and (record.source~="Lucky Arrow" or config:Get("StandFarmUseLuckyArrow")==true)
             and (tonumber(config:Get("StandFarmPityLimit")) or 0)==record.pityLimit
             and (tonumber(config:Get("StandFarmMaxHops")) or 3)==record.maxHops
     end
@@ -1434,7 +1739,8 @@ function StandFarm:GetStatus()
         mode = activeMode, consumable = activeConsumable, restocking_item = restockingItem,
         hopping = hopInFlight > 0,
         metrics=counters,recovering=recovering,awaiting_transfer=awaitingTransfer,
-        targets = targets, pending_item = pending and pending.name or nil,
+        consumables = copyNames(activeConsumables),
+        targets = {}, pending_item = pending and pending.name or nil,
         manual_storage_required = manualStorageCheckpoint ~= nil,
         manual_storage_stand = manualStorageCheckpoint and manualStorageCheckpoint.stand or nil,
         manual_storage_skin = manualStorageCheckpoint and manualStorageCheckpoint.skin or nil,
