@@ -1,6 +1,6 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R13-SKIN-STAND-CATALOG-SYNTAX-FIX
--- CATALOG-FALLBACK-20261201-V183-R1: 21 skins from YBA v1.81-v1.83 added; online Trello names refresh remains enabled.
+-- GAMEFEATURES-20261201-R14-OFFICIAL-TIERLIST-V1-81
+-- OFFICIAL-TIERLIST-20261201-V1.81: all 255 PDF skin rows indexed by original Stand, rarity, points and tier.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 local Bundle = {}
 
@@ -738,6 +738,301 @@ local questNames={
 local function valid(name)
  return type(name)=='string' and name~='' and name~='None' and #name<=100 and not name:find('%c')
 end
+
+-- Official YBA Trading Tier List v1.81: all 255 skin rows from the supplied PDF.
+-- Columns: skin;original stand;stand #;stand points;rarity;rarity points;event bonus;limited value;post-v1.3 bonus;total.
+-- The sheet's colored score bands establish these floors: S+ 1762.5, S 1337.5,
+-- A 925, B 650, C 450, D 237.5, F below 237.5. Keep Valuable Skin uses A and above.
+local SKIN_TIER_DATA = [=[
+Crazy Overseer Requiem;Crazy Diamond Requiem;41;1100;Legendary;600;150;700;450;3000
+Wendigo;Tusk Act 4;35;900;Legendary;600;150;700;450;2800
+Made in Christmas Future;Made in Heaven;31;800;Legendary;600;150;700;450;2700
+Go/Jo;Shadow The World;39;1100;Legendary;450;112.5;700;337.5;2700
+Mirage of Phantoms;The World Over Heaven;40;1200;Epic;400;100;700;300;2700
+Bride's Requiem;Crazy Diamond Requiem;41;1200;Epic;400;100;700;300;2700
+Revenant Diamond;Crazy Diamond Requiem;41;1100;Epic;400;100;700;300;2600
+The Waifu;The World;8;250;Epic;400;100;1750;0;2500
+Shadow The World;The World;8;250;Epic;400;100;1750;0;2500
+Aang;Weather Report;28;600;Legendary;600;150;700;450;2500
+SCP-106;Diver Down;29;600;Legendary;600;150;700;450;2500
+Candy Cane World;Shadow The World;39;1100;Epic;300;75;700;225;2400
+The Bunny Devil;Chariot Requiem;24;350;Legendary;600;150;700;450;2250
+Ghostface;Chariot Requiem;24;350;Legendary;600;150;700;450;2250
+Horseman of Heaven;Made in Heaven;31;800;Legendary;600;150;700;0;2250
+The Waifu Over Heaven;The World Over Heaven;40;1200;Legendary;600;0;0;450;2250
+Fused Zamasu;The World Over Heaven;40;1200;Legendary;600;0;0;450;2250
+Crazy Overseer;Crazy Diamond;10;250;Legendary;600;150;700;450;2150
+Chopper;Crazy Diamond Requiem;41;1100;Legendary;600;0;0;450;2150
+Crazy Idol Requiem;Crazy Diamond Requiem;41;1100;Legendary;600;0;0;450;2150
+Fury Nautilodaunt;Diver Down;29;600;Epic;400;100;700;300;2100
+Xenoraptor;Scary Monsters;32;150;Legendary;600;150;700;450;2050
+Bloodthirster;Anubis;6;100;Legendary;600;150;700;450;2000
+The Doorman;Mr. President;20;0;Legendary;600;150;700;450;1900
+Nah I'd Win;Shadow The World;39;1100;Legendary;450;0;0;337.5;1887.5
+Booette;Shadow The World;39;1100;Legendary;450;0;0;337.5;1887.5
+Scarecrow;Chariot Requiem;24;350;Epic;400;100;700;300;1850
+Snake of Christmas Past;Whitesnake;27;250;Legendary;450;112.5;700;337.5;1850
+The Grinch;Whitesnake;27;250;Legendary;450;112.5;700;337.5;1850
+Light Bringer;The World Over Heaven;40;1200;Legendary;600;0;0;0;1800
+Mecha Diamond;Crazy Diamond Requiem;41;1100;Epic;400;0;0;300;1800
+Diamondhead;Crazy Diamond Requiem;41;1100;Epic;400;0;0;300;1800
+Grim Reaper;King Crimson Requiem;43;500;Legendary;300;75;700;225;1800
+Haunted Jack-O-Platinum;Star Platinum: The World;9;500;Legendary;450;112.5;700;0;1762.5
+Nether Report;Weather Report;28;600;Uncommon;200;50;700;150;1700
+Korra;Weather Report;28;600;Legendary;600;0;0;450;1650
+Zeus (GOW);Weather Report;28;600;Legendary;600;0;0;450;1650
+Bondrewd;Diver Down;29;600;Legendary;600;0;0;450;1650
+Diva Down;Diver Down;29;600;Legendary;600;0;0;450;1650
+Scary TWAU;The World Alternate Universe;36;150;Epic;400;100;700;300;1650
+Buggy D. Clown;Shadow The World;39;1100;Epic;300;0;0;225;1625
+Shadow The Waifu;Shadow The World;39;1100;Epic;300;0;0;225;1625
+Snow Golem;Magician's Red;2;100;Epic;400;100;700;300;1600
+Sheared Snow Golem;Magician's Red;2;100;Epic;400;100;700;300;1600
+Roasted Turkey;Magician's Red;2;100;Epic;400;100;700;300;1600
+Helsing's Crossbow;Sex Pistols;17;100;Epic;400;100;700;300;1600
+Retro The World Over Heaven;The World Over Heaven;40;1200;Epic;400;0;0;0;1600
+Ghost World;The World;8;250;Legendary;600;0;700;0;1550
+Devil's Moon;C-Moon;30;600;Epic;200;50;700;0;1550
+Merry & Sweet;Soft & Wet;37;150;Epic;400;0;700;300;1550
+Wispy Willow;Gold Experience Requiem;25;500;Epic;300;0;700;0;1500
+Tomb Crypt Tusk;Tusk Act 4;35;900;Legendary;600;0;0;0;1500
+Jack-o-Platinum;Star Platinum;1;250;Epic;400;100;700;0;1450
+Pilgrim Platinum;Star Platinum;1;250;Epic;400;100;700;0;1450
+Festive World;The World;8;250;Epic;400;100;700;0;1450
+Festive Platinum;Star Platinum: The World;9;500;Epic;200;50;700;0;1450
+FrostBite;Killer Queen;13;250;Epic;400;100;700;0;1450
+Crazy Sapphire Requiem;Crazy Diamond Requiem;41;1100;Uncommon;200;0;0;150;1450
+Gilded Diamond;Crazy Diamond Requiem;41;1100;Uncommon;200;0;0;150;1450
+Bell Pepper;Chili Pepper Alternate Universe;42;450;Epic;300;0;700;0;1450
+Electric Turkey;Red Hot Chili Pepper;12;100;Epic;300;75;700;225;1400
+Shanks;Chariot Requiem;24;350;Legendary;600;0;0;450;1400
+Mr Jukes Angels;Made in Heaven;31;800;Legendary;600;0;0;0;1400
+The World Under Hell;The World Over Heaven;40;1200;Uncommon;200;0;0;0;1400
+Killer Queen: Bites the Ice;Killer Queen: Bites the Dust;14;500;Uncommon;150;0;700;0;1350
+King Peppermint;King Crimson;23;250;Epic;400;0;700;0;1350
+Tyrant Crimson;King Crimson;23;250;Epic;400;0;700;0;1350
+Jester Crimson;King Crimson;23;250;Uncommon;200;50;700;150;1350
+Pumpkin Patch;Stone Free;26;250;Uncommon;200;50;700;150;1350
+Festive Free;Stone Free;26;250;Uncommon;200;50;700;150;1350
+King Krampus;King Crimson Requiem;43;500;Uncommon;150;0;700;0;1350
+Moon of Christmas Present;C-Moon;30;600;Common;37.5;0;700;0;1337.5
+Spirit Bomb Sword;Anubis;6;100;Epic;400;100;700;0;1300
+Arlong;The World;8;250;Legendary;600;0;0;450;1300
+Neon Ascension Diamond;Crazy Diamond;10;250;Legendary;600;0;0;450;1300
+Weather Reporter;Weather Report;28;600;Epic;400;0;0;300;1300
+Zeus (OP);Weather Report;28;600;Epic;400;0;0;300;1300
+Nautilodaunt;Diver Down;29;600;Epic;400;0;0;300;1300
+Cthulhu;Diver Down;29;600;Epic;400;0;0;300;1300
+Tusk Dark Determination;Tusk Act 4;35;900;Epic;400;0;0;0;1300
+Hollow Ace;Cream;7;100;Legendary;450;0;700;0;1250
+The Noob Over Heaven;The World Over Heaven;40;1200;-;50;0;0;0;1250
+Spearmint Chariot;Silver Chariot;5;100;Epic;400;0;700;0;1200
+Sumo World;The World;8;250;Uncommon;200;50;700;0;1200
+The Gifter;The Hand;11;100;Epic;400;0;700;0;1200
+Vexus Crimson;King Crimson;23;250;Uncommon;200;50;700;0;1200
+One Above All;Made in Heaven;31;800;Epic;400;0;0;0;1200
+Jade Serenity;Crazy Diamond Requiem;41;1100;Common;50;0;0;37.5;1187.5
+Volcanic Diamond;Crazy Diamond Requiem;41;1100;Common;50;0;0;37.5;1187.5
+Undead Flare;Magician's Red;2;100;Uncommon;200;0;700;150;1150
+Blade of The Exile;Anubis;6;100;Legendary;600;0;0;450;1150
+Joe's Pride;Anubis;6;100;Legendary;600;0;0;450;1150
+Headhunter;Sex Pistols;17;100;Legendary;600;0;0;450;1150
+Whisper;Sex Pistols;17;100;Legendary;600;0;0;450;1150
+Aerosleigh;Aerosmith;18;100;Epic;200;0;700;150;1150
+STW Alternate;Shadow The World;39;1100;Common;50;0;0;0;1150
+Sumo Platinum;Star Platinum;1;250;Uncommon;150;37.5;700;0;1137.5
+Cornsnake;Whitesnake;27;250;Uncommon;150;37.5;700;0;1137.5
+Polar President;Mr. President;20;0;Epic;400;0;700;0;1100
+Golden Retribution;Tusk Act 4;35;900;Uncommon;200;0;0;0;1100
+The Nutcracker;Sticky Fingers;0;100;Epic;300;0;700;0;1100
+Holiday Tangle;Hermit Purple;3;50;Epic;300;0;700;0;1050
+Astral Enigma;Gold Experience Requiem;25;500;Legendary;300;0;0;225;1025
+Sukuna;King Crimson Requiem;43;500;Legendary;300;0;0;225;1025
+Rouge Ninja;King Crimson Requiem;43;500;Legendary;300;0;0;225;1025
+Ice Cold Chilli Pepper;Red Hot Chili Pepper;12;100;Uncommon;200;0;700;0;1000
+Cursed Aero Platinum;Aerosmith;18;100;Epic;200;0;700;0;1000
+Made in Pibble;Made in Heaven;31;800;Uncommon;200;0;0;0;1000
+Dead Experience;Gold Experience;15;250;Common;25;0;700;18.75;993.75
+Crimson Mist;Purple Haze;19;100;Uncommon;100;0;700;75;975
+Zenitsu;Chili Pepper Alternate Universe;42;450;Legendary;300;0;0;225;975
+Killua;Chili Pepper Alternate Universe;42;450;Legendary;300;0;0;225;975
+Autumn Vines;Hermit Purple;3;50;Uncommon;100;25;700;75;950
+Cream Nog;Cream;7;100;Uncommon;150;0;700;0;950
+Crazy Idol;Crazy Diamond;10;250;Epic;400;0;0;300;950
+Elizabeth Liones;Crazy Diamond;10;250;Epic;400;0;0;300;950
+Sakara;Crazy Diamond;10;250;Epic;400;0;0;300;950
+Glacier Trackstar;White Album;22;100;Uncommon;150;0;700;0;950
+●●|●●●●●|●●|●;Stone Free;26;250;Epic;400;0;0;300;950
+Stormy;Weather Report;28;600;Uncommon;200;0;0;150;950
+Weathersnake;Weather Report;28;600;Uncommon;200;0;0;150;950
+Mermaid;Diver Down;29;600;Uncommon;200;0;0;150;950
+Deep Sea Diver;Diver Down;29;600;Uncommon;200;0;0;150;950
+Heaven ACT 4;Tusk Act 4;35;900;Common;50;0;0;0;950
+Smelter Chariot;Silver Chariot;5;100;Uncommon;100;25;700;0;925
+Hierophant Frost;Hierophant Green;4;100;Common;50;12.5;700;37.5;900
+Tākoizu Dragon;Beach Boy;21;0;Epic;200;0;700;0;900
+Yuki Tsukumo;C-Moon;30;600;Legendary;300;0;0;0;900
+TWAU Over Heaven;The World Alternate Universe;36;150;Common;50;0;700;0;900
+Doodle Bop;Soft & Wet: Go Beyond;38;600;Legendary;300;0;0;0;900
+Undead Hand;The Hand;11;100;Common;32.5;0;700;24.375;856.875
+Shadow Killer Queen;Killer Queen;13;250;Legendary;600;0;0;0;850
+Elf Pistol;Sex Pistols;17;100;Common;50;0;700;0;850
+Comic Venom Spider-Man;Stone Free;26;250;Legendary;600;0;0;0;850
+Forged by Hell;Made in Heaven;31;800;Common;50;0;0;0;850
+Goku Black;King Crimson Requiem;43;500;Epic;200;0;0;150;850
+Pyro;Magician's Red;2;100;Epic;400;0;0;300;800
+SCP-049;Killer Queen: Bites the Dust;14;500;Legendary;300;0;0;0;800
+Casull;Sex Pistols;17;100;Epic;400;0;0;300;800
+Gummy Worm;Beach Boy;21;0;Uncommon;100;0;700;0;800
+Lord Boros;Gold Experience Requiem;25;500;Legendary;300;0;0;0;800
+Vela Nova;C-Moon;30;600;Epic;200;0;0;0;800
+The Control Devil;Chariot Requiem;24;350;Epic;400;0;0;0;750
+Scary Monsters: The World Alternate Universe;Scary Monsters;32;150;Legendary;600;0;0;0;750
+Hidden Leaf Hero;D4C;33;150;Legendary;600;0;0;0;750
+Neco Arc;D4C: Love Train;34;450;Legendary;300;0;0;0;750
+Deadeye Drifter;The World Alternate Universe;36;150;Legendary;600;0;0;0;750
+Spunch Bop;Soft & Wet;37;150;Legendary;600;0;0;0;750
+Luffy Gear 4;Star Platinum;1;250;Legendary;450;0;0;0;700
+Ace;Magician's Red;2;100;Legendary;600;0;0;0;700
+Mr. Tentacles;Hierophant Green;4;100;Legendary;600;0;0;0;700
+Elucidator & Dark Repulser;Anubis;6;100;Legendary;600;0;0;0;700
+Star Waifu: The World;Star Platinum: The World;9;500;Epic;200;0;0;0;700
+Digital Star Platinum;Star Platinum: The World;9;500;Epic;200;0;0;0;700
+Golden Frieza;Red Hot Chili Pepper;12;100;Legendary;600;0;0;0;700
+Charged Creeper Queen;Killer Queen: Bites the Dust;14;500;Epic;200;0;0;0;700
+King of The End;King Crimson;23;250;Legendary;450;0;0;0;700
+Sailor S&W;Soft & Wet: Go Beyond;38;600;Uncommon;100;0;0;0;700
+Deimos Crimson;King Crimson Requiem;43;500;Epic;200;0;0;0;700
+Anime WR;Weather Report;28;600;Common;50;0;0;37.5;687.5
+Manga WR;Weather Report;28;600;Common;50;0;0;37.5;687.5
+Bubblegum Diver Down;Diver Down;29;600;Common;50;0;0;37.5;687.5
+Manga Diver Down;Diver Down;29;600;Common;50;0;0;37.5;687.5
+The World's Greatest High;The World;8;250;Epic;400;0;0;0;650
+The Waifu v2;The World;8;250;Epic;400;0;0;0;650
+Venom;Stone Free;26;250;Epic;400;0;0;0;650
+Tsunate;Crazy Diamond;10;250;Uncommon;200;0;0;150;600
+Mr. Pekin;Mr. President;20;0;Legendary;600;0;0;0;600
+Hexed Spirit Requiem;Gold Experience Requiem;25;500;Uncommon;100;0;0;0;600
+Volcanic Spirit Requiem;Gold Experience Requiem;25;500;Uncommon;100;0;0;0;600
+Asuna;Silver Chariot;5;100;Legendary;450;0;0;0;550
+Thanos;The Hand;11;100;Legendary;450;0;0;0;550
+Biblically Accurate Experience;Gold Experience;15;250;Legendary;300;0;0;0;550
+Molted Chariot;Chariot Requiem;24;350;Uncommon;200;0;0;0;550
+Scary Monsters: Retro The World;Scary Monsters;32;150;Epic;400;0;0;0;550
+D4She;D4C;33;150;Epic;400;0;0;0;550
+Train To Hell;D4C: Love Train;34;450;Uncommon;100;0;0;0;550
+The Waifu Alternate Universe;The World Alternate Universe;36;150;Epic;400;0;0;0;550
+Pillage & Plunder;Soft & Wet;37;150;Epic;400;0;0;0;550
+Star Platinum: Stone Ocean;Star Platinum: The World;9;500;Common;25;0;0;0;525
+Magician's Red Over Heaven;Magician's Red;2;100;Epic;400;0;0;0;500
+Muffet;Hierophant Green;4;100;Epic;400;0;0;0;500
+Kanshou & Bakuya;Anubis;6;100;Epic;400;0;0;0;500
+Kikoku;Anubis;6;100;Epic;400;0;0;0;500
+Glock - 18 | Fade;Sex Pistols;17;100;Epic;400;0;0;0;500
+Devil Pepper;Chili Pepper Alternate Universe;42;450;Common;25;0;0;18.75;493.75
+The Plague Doctor;Chili Pepper Alternate Universe;42;450;Common;25;0;0;18.75;493.75
+OVA The World;The World;8;250;Uncommon;200;0;0;0;450
+Jade Peace;Crazy Diamond;10;250;Uncommon;200;0;0;0;450
+Deimos Queen;Killer Queen;13;250;Uncommon;200;0;0;0;450
+Creeper Queen;Killer Queen;13;250;Uncommon;200;0;0;0;450
+OVA Emperor;Sex Pistols;17;100;Uncommon;200;0;0;150;450
+Stone Platinum;Stone Free;26;250;Uncommon;200;0;0;0;450
+Deimos Snake;Whitesnake;27;250;Epic;200;0;0;0;450
+OVA Platinum;Star Platinum;1;250;Uncommon;150;0;0;0;400
+Baseball Platinum;Star Platinum;1;250;Uncommon;150;0;0;0;400
+Star Waifu;Star Platinum;1;250;Uncommon;150;0;0;0;400
+Misaka Mikoto;Red Hot Chili Pepper;12;100;Epic;300;0;0;0;400
+Yuji Itadori;Sticky Fingers;16;100;Legendary;300;0;0;0;400
+O5 Keycard;Mr. President;20;0;Epic;400;0;0;0;400
+Warhammer Titan;White Album;22;100;Legendary;300;0;0;0;400
+Manga Crimson;King Crimson;23;250;Uncommon;150;0;0;0;400
+Scarlet Queen;King Crimson;23;250;Uncommon;150;0;0;0;400
+Ghost Chariot;Chariot Requiem;24;350;Common;50;0;0;0;400
+Scary Monsters: The World;Scary Monsters;32;150;Uncommon;200;0;0;0;350
+Triangle Guard;D4C;33;150;Uncommon;200;0;0;0;350
+Neo WORLD;The World Alternate Universe;36;150;Uncommon;200;0;0;0;350
+Soft & Starry;Soft & Wet;37;150;Uncommon;200;0;0;0;350
+Sorcerer's Red;Magician's Red;2;100;Uncommon;200;0;0;0;300
+Eldritch Green;Hierophant Green;4;100;Uncommon;200;0;0;0;300
+Sasageyo;Anubis;6;100;Uncommon;200;0;0;0;300
+Nocturne;Cream;7;100;Epic;200;0;0;0;300
+The World 2;The World;8;250;Common;50;0;0;0;300
+Shining Ruby;Crazy Diamond;10;250;Common;50;0;0;0;300
+Killer Reveal;Killer Queen;13;250;Common;50;0;0;0;300
+Nerf Jolt;Sex Pistols;17;100;Uncommon;200;0;0;0;300
+Aerosmith Over Heaven;Aerosmith;18;100;Epic;200;0;0;0;300
+Rock Unleashed;Stone Free;26;250;Common;50;0;0;0;300
+Gold Platinum;Star Platinum;1;250;Common;32.5;0;0;0;282.5
+Action Figure Platinum;Star Platinum;1;250;Common;32.5;0;0;0;282.5
+Charmy Green;Star Platinum;1;250;Common;32.5;0;0;0;282.5
+Vinegar Crimson;King Crimson;23;250;Common;32.5;0;0;0;282.5
+Heaven Spirit;Gold Experience;15;250;Common;25;0;0;0;275
+All-Starsnake;Whitesnake;27;250;Common;25;0;0;0;275
+Mintsnake;Whitesnake;27;250;Common;25;0;0;0;275
+Uber Spy;Silver Chariot;5;100;Uncommon;150;0;0;0;250
+Chromo Hando;The Hand;11;100;Uncommon;150;0;0;0;250
+Female Hando;The Hand;11;100;Uncommon;150;0;0;0;250
+The World: Ultimate;The World Alternate Universe;36;150;Common;50;0;0;37.5;237.5
+Magellan;Purple Haze;19;100;Uncommon;100;0;0;0;200
+Mr. Joestar;Mr. President;20;0;Uncommon;200;0;0;0;200
+Reverse Monsters;Scary Monsters;31;150;Common;50;0;0;0;200
+Devil4C;D4C;33;150;Common;50;0;0;0;200
+Cracked WORLD;The World Alternate Universe;36;150;Common;50;0;0;0;200
+Golden & Wet;Soft & Wet;37;150;Common;50;0;0;0;200
+Emperor;Sex Pistols;17;100;Common;50;0;0;37.5;187.5
+Star Striped Eagle;Magician's Red;2;100;Common;50;0;0;0;150
+Anti Umbral;Hermit Purple;3;50;Uncommon;100;0;0;0;150
+Tentacle Purple;Hierophant Green;4;100;Common;50;0;0;0;150
+Tentacle Yellow;Hierophant Green;4;100;Common;50;0;0;0;150
+Tentacle Black;Hierophant Green;4;100;Common;50;0;0;0;150
+Linked Sword;Anubis;6;100;Common;50;0;0;0;150
+Glock-18;Sex Pistols;17;100;Common;50;0;0;0;150
+OVA Silver Chariot;Silver Chariot;5;100;Common;32.5;0;0;0;132.5
+The Other Hand;The Hand;11;100;Common;32.5;0;0;0;132.5
+Actually Red Hot Chili Pepper;Red Hot Chili Pepper;12;100;Common;32.5;0;0;0;132.5
+Vanilla Ice Cream;Cream;7;100;Common;25;0;0;0;125
+Toy Sticky Fingers;Sticky Fingers;16;100;Common;25;0;0;0;125
+Pinky Fingers;Sticky Fingers;16;100;Common;25;0;0;0;125
+Ms. Aerosmith;Aerosmith;18;100;Common;25;0;0;0;125
+Virus Vessel;Purple Haze;19;100;Common;25;0;0;0;125
+Frozone;White Album;22;100;Common;25;0;0;0;125
+Holly’s Sickness;Hermit Purple;3;50;Common;25;0;0;0;75
+Old President;Mr. President;20;0;Common;50;0;0;0;50
+Nonosama Bo;Beach Boy;21;0;Common;12.5;0;0;0;12.5
+]=]
+local function normalizeTierSkin(name)
+    return tostring(name or ""):lower():gsub("[^%w]", "")
+end
+local function tierForPoints(points)
+    points=tonumber(points) or 0
+    if points>=1762.5 then return "S+" end
+    if points>=1337.5 then return "S" end
+    if points>=925 then return "A" end
+    if points>=650 then return "B" end
+    if points>=450 then return "C" end
+    if points>=237.5 then return "D" end
+    return "F"
+end
+local skinTierEntries,skinTierByName={},{}
+for line in SKIN_TIER_DATA:gmatch("[^\\r\\n]+") do
+    local fields=string.split(line,";")
+    if #fields==10 and fields[1]~="" and fields[2]~="" then
+        local info={
+            name=fields[1],stand=fields[2],standNumber=tonumber(fields[3]) or nil,
+            standPoints=tonumber(fields[4]) or 0,rarity=fields[5]~="-" and fields[5] or "",
+            rarityValue=tonumber(fields[6]) or 0,eventBonus=tonumber(fields[7]) or 0,
+            limitedValue=tonumber(fields[8]) or 0,postV13Bonus=tonumber(fields[9]) or 0,
+            totalPoints=tonumber(fields[10]) or 0,
+        }
+        info.tier=tierForPoints(info.totalPoints)
+        local key=normalizeTierSkin(info.name)
+        if key~="" and not skinTierByName[key] then
+            skinTierEntries[#skinTierEntries+1]=info
+            skinTierByName[key]=info
+        end
+    end
+end
+assert(#skinTierEntries==255,"Official YBA tier catalog row count mismatch")
 local modules=nil
 Catalog.Online=OnlineCatalog
 function Catalog:Init(all) modules=all; OnlineCatalog:Init(all) end
@@ -764,10 +1059,33 @@ local function child(root,name)
  local ok,value=pcall(root.FindFirstChild,root,name); return ok and value or nil
 end
 function Catalog:GetStandForSkin(skinName)
- return OnlineCatalog:GetStandForSkin(skinName)
+ local info=self:GetSkinInfo(skinName)
+ return info and info.stand or OnlineCatalog:GetStandForSkin(skinName)
+end
+function Catalog:GetSkinInfo(skinName)
+ if type(skinName)~="string" then return nil end
+ return skinTierByName[normalizeTierSkin(skinName)]
+end
+function Catalog:GetSkinTier(skinName)
+ local info=self:GetSkinInfo(skinName)
+ return info and info.tier or nil
+end
+function Catalog:IsValuableSkin(skinName)
+ local info=self:GetSkinInfo(skinName)
+ if not info then return nil end
+ return info.tier=="A" or info.tier=="S" or info.tier=="S+"
+end
+function Catalog:GetSkinDisplayName(skinName)
+ local info=self:GetSkinInfo(skinName)
+ if not info then return tostring(skinName).." [Unranked]" end
+ return tostring(skinName).." ["..info.tier.." | "..tostring(info.totalPoints).." pts]"
+end
+function Catalog:GetTierCatalogInfo()
+ return {version="v1.81",count=#skinTierEntries,valuableFloor=925}
 end
 function Catalog:GetSkins(saved)
  local names=self:Names(skinNames,saved)
+ for _,info in ipairs(skinTierEntries) do names[#names+1]=info.name end
  if modules then names=self:Names(names,OnlineCatalog:GetNames()) end
  if modules and modules.StandFarm then
   local ok,value=pcall(modules.StandFarm.GetStatus,modules.StandFarm)
