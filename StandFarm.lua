@@ -2360,7 +2360,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R25-AUTO-DESUMMON-ON-ROLL; Auto Restock reports rejected transfer reasons")
+    log("INFO","Build STAND-FARM-20261201-R27-ARROWSMITH-FALLBACK-CONTINUE; failed Requiem purchases fall back to normal rolls")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
