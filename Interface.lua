@@ -867,7 +867,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R5-PILOT-GUARD"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R6-CONSOLE-REPORT"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -3117,161 +3117,157 @@ function UI:Create()
         return value
     end
 
-    local function buildFullReport()
-        local parts = {}
-        local function add(text) parts[#parts + 1] = text end
-        local function heading(title)
-            add("")
-            add(title)
-            add(string.rep("=", 40))
+    local function isWhiteSpyLogEntry(entry)
+        local moduleName=tostring(entry and entry.Module or ""):lower()
+        local message=tostring(entry and entry.Message or ""):lower()
+        if moduleName=="remoteaudit" or moduleName:find("remoteaudit",1,true) then return true end
+        if message:find("[white spy]",1,true) or message:find("[remoteaudit]",1,true) then return true end
+        for _,category in ipairs(entry and entry.Categories or {}) do
+            if tostring(category):upper()=="WHITE SPY" then return true end
+        end
+        return false
+    end
+
+    local function buildConsoleReport()
+        local parts={}
+        local function add(value) parts[#parts+1]=tostring(value or "") end
+        local function probe(label,fn)
+            local ok,value=pcall(fn)
+            add(label..": "..(ok and tostring(value) or ("unavailable ("..tostring(value)..")")))
+        end
+        local generated="?"
+        pcall(function() generated=os.date("%Y-%m-%d %H:%M:%S") end)
+
+        add("WHITE HUB V5 - CONSOLE REPORT")
+        add(string.rep("=",36))
+        add("Generated: "..generated)
+        add("UI build: "..tostring(UI_BUILD))
+        add("Runtime ID: "..tostring(_runtimeLog and _runtimeLog.RuntimeId or "unknown"))
+        add("PlaceId: "..tostring(game.PlaceId))
+        add("JobId: "..tostring(game.JobId))
+        add("Player: "..tostring(Player and Player.Name or "unknown"))
+        add("Executor: "..executorName())
+        add("")
+        add("PLAYER STATE")
+        for _,name in ipairs({"Level","Prestige","Stand","Spec"}) do
+            add(name..": "..readPlayerStat(name))
         end
 
-        local generated = "?"
-        pcall(function() generated = os.date("%Y-%m-%d %H:%M:%S") end)
-        add("WHITE HUB V5 - FULL REPORT")
-        add(string.rep("=", 40))
-        add("Generated: " .. generated)
-        add("UI build: " .. tostring(UI_BUILD))
-
-        heading("1. RUNTIME")
-        add("Runtime ID: " .. tostring(_runtimeLog and _runtimeLog.RuntimeId or "unknown"))
-        add("PlaceId: " .. tostring(game.PlaceId))
-        add("JobId: " .. tostring(game.JobId))
-        add("Player: " .. tostring(Player and Player.Name or "unknown"))
-        add("Executor: " .. executorName())
-
-        heading("2. STATE")
-        for _, name in ipairs({"Level", "Prestige", "Stand", "Spec"}) do
-            add(name .. ": " .. readPlayerStat(name))
+        add("")
+        add("FEATURE STATE")
+        if _farm and type(_farm.IsRunning)=="function" then
+            probe("Item Farm",function() return _farm:IsRunning() end)
         end
-        local function probe(label, fn)
-            local ok, value = pcall(fn)
-            add(label .. ": " .. (ok and tostring(value) or ("unavailable (" .. tostring(value) .. ")")))
+        if _combatFarm and type(_combatFarm.IsRunning)=="function" then
+            probe("Combat Farm",function() return _combatFarm:IsRunning() end)
         end
-        if _farm and type(_farm.IsRunning) == "function" then probe("Item Farm running", function() return _farm:IsRunning() end) end
-        if _farm and type(_farm.IsBusy) == "function" then probe("Item Farm busy", function() return _farm:IsBusy() end) end
-        if _combatFarm and type(_combatFarm.IsRunning) == "function" then probe("Combat farm running", function() return _combatFarm:IsRunning() end) end
-        if _standFarm and type(_standFarm.IsRunning) == "function" then probe("Stand Farm running", function() return _standFarm:IsRunning() end) end
-        if _prestigeRuntime and type(_prestigeRuntime.GetStatus) == "function" then
-            probe("Auto Prestige", function()
-                local status = _prestigeRuntime:GetStatus()
-                return ("running=%s busy=%s reason=%s pending=%s tasks=%s"):format(
-                    tostring(status.running), tostring(status.busy), tostring(status.reason),
-                    tostring(status.pending), tostring(status.tasks))
+        if _standFarm and type(_standFarm.IsRunning)=="function" then
+            probe("Stand Farm",function() return _standFarm:IsRunning() end)
+        end
+        if _prestigeRuntime and type(_prestigeRuntime.GetStatus)=="function" then
+            probe("Auto Prestige",function()
+                local status=_prestigeRuntime:GetStatus()
+                return ("running=%s busy=%s reason=%s pending=%s"):format(
+                    tostring(status.running),tostring(status.busy),
+                    tostring(status.reason),tostring(status.pending))
             end)
         end
-        if _config then
-            for _, key in ipairs({"FarmEnabled", "EventItemsFarmEnabled", "QuestFarmEnabled", "NPCFarmEnabled", "AutoPrestige"}) do
-                probe("Config " .. key, function() return _config:Get(key) end)
+
+        add("")
+        add("LOG SUMMARY")
+        local logLines={}
+        if _runtimeLog then
+            local stats=_runtimeLog:GetStats()
+            add(("Written=%d | Retained=%d | INFO=%d | WARN=%d | ERROR=%d | Lost=%d"):format(
+                tonumber(stats.Written) or tonumber(stats.Total) or 0,
+                tonumber(stats.Total) or 0,tonumber(stats.INFO) or 0,
+                tonumber(stats.WARN) or 0,tonumber(stats.ERROR) or 0,
+                tonumber(stats.Lost) or 0))
+
+            local entries={}
+            if type(_runtimeLog.GetEntryRefs)=="function" then
+                local ok,result=pcall(function() return _runtimeLog:GetEntryRefs("KEY",160) end)
+                if ok and type(result)=="table" then entries=result end
             end
-        end
-
-        heading("3. LOG STATISTICS")
-        if _runtimeLog then
-            local stats = _runtimeLog:GetStats()
-            add(("Written: %d | Retained: %d | INFO: %d | WARN: %d | ERROR: %d"):format(
-                stats.Written or stats.Total or 0, stats.Total or 0,
-                stats.INFO or 0, stats.WARN or 0, stats.ERROR or 0))
-            add(("ALL ring: %s | KEY summaries: %s | Routine retained: %s"):format(
-                tostring(stats.Stored), tostring(stats.Key), tostring(stats.Routine)))
-            add(("Lines that aged out of every buffer: %s"):format(tostring(stats.Lost or 0)))
-            add(("Auto Prestige: %d | Sales: %d | WHITE SPY: %d"):format(
-                stats["AUTO PRESTIGE"] or 0, stats.SALES or 0, stats["WHITE SPY"] or 0))
-        else
-            add("RuntimeLog unavailable.")
-        end
-
-        heading("4. WARNINGS AND ERRORS (latest 40 retained rows/groups; full text is in section 7)")
-        local issueCount = 0
-        if _runtimeLog then
-            local ok, entries = pcall(function() return _runtimeLog:GetEntries() end)
-            if ok and type(entries) == "table" then
-                local issues = {}
-                for _, entry in ipairs(entries) do
-                    if entry.Level == "WARN" or entry.Level == "ERROR" then issues[#issues + 1] = entry end
+            if #entries==0 and type(_runtimeLog.GetEntries)=="function" then
+                local ok,result=pcall(function() return _runtimeLog:GetEntries() end)
+                if ok and type(result)=="table" then
+                    local first=math.max(1,#result-159)
+                    for index=first,#result do entries[#entries+1]=result[index] end
                 end
-                for index = math.max(1, #issues - 39), #issues do
-                    local entry = issues[index]
-                    issueCount = issueCount + math.max(1, tonumber(entry.Repeat) or 1)
-                    if _runtimeLog and type(_runtimeLog.FormatEntry) == "function" then
-                        local formatted, line = pcall(function()
-                            return _runtimeLog:FormatEntry(entry, {showRepeat = true, noTrace = true})
-                        end)
-                        if formatted and type(line) == "string" then
-                            add(line)
-                        else
-                            add(("[%s] [%s] [%s] %s"):format(tostring(entry.Time or "?"),
-                                tostring(entry.Level), tostring(entry.Module), tostring(entry.Message)))
+            end
+
+            for _,entry in ipairs(entries) do
+                if not isWhiteSpyLogEntry(entry) then
+                    local formatted,line=pcall(function()
+                        if type(_runtimeLog.FormatEntry)=="function" then
+                            return _runtimeLog:FormatEntry(entry,{showRepeat=true,noTrace=true})
                         end
-                    else
-                        add(("[%s] [%s] [%s] %s"):format(tostring(entry.Time or "?"),
-                            tostring(entry.Level), tostring(entry.Module), tostring(entry.Message)))
+                        return ("[%s] [%s] [%s] %s"):format(
+                            tostring(entry.Time or "?"),tostring(entry.Level or "INFO"),
+                            tostring(entry.Module or "General"),tostring(entry.Message or ""))
+                    end)
+                    if formatted and type(line)=="string" and line~="" then
+                        if #line>1100 then line=line:sub(1,1100).." ...[line shortened]" end
+                        logLines[#logLines+1]=line
                     end
                 end
             end
-        end
-        if issueCount == 0 then add("None recorded.") end
-
-        heading("5. WHITE SPY")
-        add(buildSpyReportText(true, 1000))
-
-        heading("6. AUTO SELL DIAGNOSTICS")
-        add(buildSaleRuntimeLog())
-
-        heading("7. RUNTIME LOG - COMPLETE (lines starting with ~ are routine and hidden in the KEY view)")
-        if _runtimeLog and type(_runtimeLog.GetLogSection) == "function" then
-            local reportLimit = 700000
-            local prefix = table.concat(parts, "\n")
-            -- Reserve space for the retained/omitted summary and separators before asking
-            -- RuntimeLog for its log section. This makes the cap apply to the whole report.
-            local logBudget = math.max(0, reportLimit - #prefix - 256)
-            local logText, total, omitted = _runtimeLog:GetLogSection(logBudget)
-            local summary = ("Log occurrences retained: %d%s"):format(total, omitted > 0
-                and (" | %d log occurrence(s) omitted by the report size limit"):format(omitted) or "")
-            add(summary)
-            add(logText)
-        elseif _runtimeLog then
-            add(_runtimeLog:GetText("ALL"))
         else
             add("RuntimeLog unavailable.")
         end
 
-        local report = table.concat(parts, "\n")
-        local REPORT_LIMIT = 700000
-        if #report > REPORT_LIMIT then
-            -- Defensive final guard for an unusually large non-log section (for example,
-            -- oversized captured remote arguments). The omission is always disclosed.
-            local notice = "\n[REPORT TRUNCATED: additional content omitted to stay within 700000 bytes.]"
-            local keep = math.max(0, REPORT_LIMIT - #notice)
-            local head = report:sub(1, keep)
-            local lastNewline = head:match(".*()\n")
-            if lastNewline then head = head:sub(1, lastNewline - 1) end
-            report = head .. notice
+        add("")
+        add("RECENT KEY EVENTS (WHITE SPY / RemoteAudit excluded)")
+        local MAX_REPORT_CHARS=18000
+        local prefix=table.concat(parts,"\n")
+        local budget=math.max(500,MAX_REPORT_CHARS-#prefix-180)
+        local totalChars=0
+        for _,line in ipairs(logLines) do totalChars=totalChars+#line+1 end
+        local omitted=0
+        while totalChars>budget and #logLines>1 do
+            totalChars=totalChars-#logLines[1]-1
+            table.remove(logLines,1)
+            omitted=omitted+1
+        end
+        if #logLines==0 then
+            add("No non-WHITE-SPY key events retained.")
+        else
+            if omitted>0 then
+                add(("[Older events omitted to keep this report compact: %d]"):format(omitted))
+            end
+            for _,line in ipairs(logLines) do add(line) end
+        end
+
+        local report=table.concat(parts,"\n")
+        if #report>MAX_REPORT_CHARS then
+            local notice="\n[REPORT SHORTENED TO 18000 CHARACTERS]"
+            report=report:sub(1,MAX_REPORT_CHARS-#notice)..notice
         end
         return report
     end
 
-    local function copyFullReport(button, idleText)
-        local ok, report = pcall(buildFullReport)
+    local function copyGeneratedReport(button, idleText, builder, reportKind)
+        local ok,report=pcall(builder)
         if not ok then
-            runtimeLog("ERROR", "Full report generation failed: " .. tostring(report))
-            report = "WHITE HUB V5 - FULL REPORT FAILED\n" .. tostring(report)
+            runtimeLog("ERROR",tostring(reportKind or "Report").." generation failed: "..tostring(report))
+            report="WHITE HUB V5 - "..string.upper(tostring(reportKind or "REPORT")).." FAILED\n"..tostring(report)
         end
         if copyToClipboard(report) then
-            button.Text = "COPIED!"
-            runtimeLog("INFO", ("Full report copied to clipboard (%d characters)."):format(#report))
+            button.Text="COPIED!"
+            runtimeLog("INFO",("%s report copied to clipboard (%d characters)."):format(tostring(reportKind or "Report"),#report))
         else
-            button.Text = "NO CLIPBOARD"
-            runtimeLog("WARN", "Clipboard API unavailable; full report printed to the executor console.")
+            button.Text="NO CLIPBOARD"
+            runtimeLog("WARN",tostring(reportKind or "Report").." clipboard API unavailable; report printed to the executor console.")
             print(report)
         end
-        task.delay(2, function()
-            if button and button.Parent then button.Text = idleText end
+        task.delay(2,function()
+            if button and button.Parent then button.Text=idleText end
         end)
     end
 
     copyFullBtn.MouseButton1Click:Connect(function()
-        copyFullReport(copyFullBtn, "COPY FULL REPORT")
+        copyGeneratedReport(copyFullBtn, "COPY FULL REPORT", buildConsoleReport, "Console")
     end)
     followLogBtn.MouseButton1Click:Connect(function()
         followConsole = not followConsole
@@ -3379,7 +3375,7 @@ function UI:Create()
     spyControls.Parent = WhiteSpyPage
 
     local spyCaptureBtn = makeConsoleButton(spyControls, "CAPTURE: ON", 0.00, 0.34, false)
-    local spyCopyFullBtn = makeConsoleButton(spyControls, "COPY FULL REPORT", 0.34, 0.66, true)
+    local spyCopyFullBtn = makeConsoleButton(spyControls, "COPY SPY REPORT", 0.34, 0.66, true)
 
     refreshWhiteSpy = function()
         if not _remoteAudit then
@@ -3419,7 +3415,7 @@ function UI:Create()
     end)
 
     spyCopyFullBtn.MouseButton1Click:Connect(function()
-        copyFullReport(spyCopyFullBtn, "COPY FULL REPORT")
+        copyGeneratedReport(spyCopyFullBtn, "COPY SPY REPORT", function() return buildSpyReportText(true, 180) end, "WHITE SPY")
     end)
 
     if _remoteAudit and type(_remoteAudit.Subscribe) == "function" then
