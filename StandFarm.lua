@@ -1291,9 +1291,12 @@ local function ensureSelectedConsumable(token)
 end
 
 local function loop(token, mode)
-    log("INFO", "Stand Farm running without a Stand/skin wishlist; consumables: "
-        .. table.concat(activeConsumables, ", ")
-        .. "; Keep Valuable Skin=" .. tostring(config:Get("StandFarmKeepValuableSkin")))
+    log("INFO", "Stand Farm started; Stand targets="
+        .. (#activeTargets > 0 and table.concat(activeTargets, ", ") or "Any")
+        .. "; skin targets=" .. (#activeSkins > 0 and table.concat(activeSkins, ", ") or "Any")
+        .. "; consumables=" .. table.concat(activeConsumables, ", "))
+    log("INFO", "Keep Valuable Skin=" .. tostring(config:Get("StandFarmKeepValuableSkin"))
+        .. "; Keep Any Shiny=" .. tostring(config:Get("StandFarmKeepAnyShiny")))
     log("INFO", "Auto-restock=" .. tostring(config:Get("StandFarmAutoRestock"))
         .. "; pity limit=" .. tostring(config:Get("StandFarmPityLimit")))
     local unavailableSince, outcome
@@ -1475,23 +1478,34 @@ function StandFarm:Start(resumeRecord)
     end
     if pending then return false, "Previous item result unresolved; verify manually before reloading" end
     if manualStorageBusy then return false, "Manual storage verification is still running" end
-    if manualStorageCheckpoint and config:Get("StandFarmKeepValuableSkin") ~= true then
-        log("WARN", "Keep Valuable Skin was explicitly disabled; clearing its manual-storage checkpoint")
+    if manualStorageCheckpoint
+        and config:Get("StandFarmKeepValuableSkin") ~= true
+        and config:Get("StandFarmKeepAnyShiny") ~= true then
+        log("WARN", "Skin protection was disabled; clearing its manual-storage checkpoint")
         manualStorageCheckpoint = nil
     end
     if manualStorageCheckpoint then
-        return false, ("Manual storage required: move %s + %s into Slot 1, 2 or 3 and verify it below")
-            :format(tostring(manualStorageCheckpoint.stand), tostring(manualStorageCheckpoint.skin))
+        local verified, verifyReason = self:ConfirmManualStorage()
+        if not verified then
+            return false, ("Store %s + %s in Slot 1, 2 or 3; automatic verification failed: %s")
+                :format(tostring(manualStorageCheckpoint.stand), tostring(manualStorageCheckpoint.skin),
+                    tostring(verifyReason))
+        end
     end
     if dialogueGui() then return false, "Close existing dialogue before starting Stand Farm" end
 
     local consumables, selectionReason = consumableSelection()
     if not consumables then return false, selectionReason end
+    local targets, targetReason = targetSelection()
+    if not targets then return false, targetReason end
+    local skins, skinReason = skinSelection()
+    if not skins then return false, skinReason end
     if config:Get("FarmEnabled") or config:Get("QuestFarmEnabled")
         or config:Get("NPCFarmEnabled") or config:Get("AutoPrestige") then
         return false, "Disable Item/Quest/NPC Farm and Auto Prestige first"
     end
 
+    activeTargets, activeSkins = copyNames(targets), copyNames(skins)
     local startToken = runToken
     local stand = readStand()
     if not stand then return false, "PlayerStats.Stand unavailable" end
@@ -1512,14 +1526,22 @@ function StandFarm:Start(resumeRecord)
 
     if runToken ~= startToken or running then return false, "Start cancelled" end
     local currentConsumables, currentReason = consumableSelection()
+    local currentTargets, currentTargetReason = targetSelection()
+    local currentSkins, currentSkinReason = skinSelection()
     if not currentConsumables or not sameOrderedNames(currentConsumables, consumables) then
         return false, currentReason or "Consumable selection changed during skin check; Start cancelled"
+    end
+    if not currentTargets or not sameNameSet(currentTargets, targets)
+        or not currentSkins or not sameNameSet(currentSkins, skins) then
+        return false, currentTargetReason or currentSkinReason or "Stand/skin targets changed during skin check; Start cancelled"
     end
     if resumeRecord then
         local expectedConsumables = resumeRecord.consumables or {resumeRecord.source}
         if not sameOrderedNames(consumables, expectedConsumables)
-            or not table.find(consumables, resumeRecord.source) then
-            return false, "Consumable rotation changed during transfer; automatic resume cancelled"
+            or not table.find(consumables, resumeRecord.source)
+            or not sameNameSet(targets, resumeRecord.targets or {})
+            or not sameNameSet(skins, resumeRecord.skins or {}) then
+            return false, "Consumable/target selection changed during transfer; automatic resume cancelled"
         end
         if (resumeRecord.source == "Lucky Arrow" and config:Get("StandFarmUseLuckyArrow") ~= true)
             or os.time() >= resumeRecord.expires or readStand() ~= resumeRecord.stand
@@ -1536,6 +1558,7 @@ function StandFarm:Start(resumeRecord)
     local token = runToken
     running, stoppedOn = true, nil
     activeMode = "stand"
+    activeTargets, activeSkins = copyNames(targets), copyNames(skins)
     activeConsumables = copyNames(consumables)
     activeConsumable = resumeRecord and resumeRecord.source or activeConsumables[1]
     clearTransfer()
