@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R14-SKIN-AWARE-EVOLUTIONS
+-- SILVER-V5-PUBLIC-20261201-UX-R15-AUTO-REQUiem-NO-SELECTION
 local Bundle = {}
 
 do
@@ -2096,13 +2096,6 @@ function UI:Create()
     end)
 
     MakeSection(FarmPage, "EVOLUTIONS")
-    local standardRequiemTargets = {
-        "Star Platinum: The World",
-        "Killer Queen: Bites the Dust",
-        "Gold Experience Requiem",
-        "Chariot Requiem",
-        "King Crimson Requiem",
-    }
     local function hasSelectedEvolutionTarget(name)
         local selectedStands = selectedStandTargets()
         if table.find(selectedStands, name) then return true end
@@ -2116,27 +2109,14 @@ function UI:Create()
         end
         return false
     end
-    local function hasAnyRequiemTarget()
-        for _, name in ipairs(standardRequiemTargets) do
-            if hasSelectedEvolutionTarget(name) then return true end
-        end
-        return false
-    end
-
     local requiemInfo = UI:AddLabel(FarmPage,
-        "Auto Requiem supports five direct evolutions. Select the evolved Stand or a skin whose online catalog category maps to that evolved Stand. Complete Rin's SBR unlock manually; the race is not automated.")
+        "Auto Requiem detects your equipped Stand automatically and uses the Requiem Arrow for supported base Stands. No Stand or skin target selection is required. Complete Rin's SBR unlock manually; the race is not automated.")
     requiemInfo.TextWrapped = true
     requiemInfo.Size = UDim2.new(1, -4, 0, 42)
     requiemInfo.TextYAlignment = Enum.TextYAlignment.Top
     MakeToggle(FarmPage, "Auto Requiem",
         _config and _config:Get("StandFarmAutoRequiem") == true, function(enabled)
             stopStandFarmForSettingsChange()
-            if enabled and not hasAnyRequiemTarget() then
-                if _config then _config:Set("StandFarmAutoRequiem", false) end
-                UI:SetToggleValue("Auto Requiem", false)
-                UI:ShowPopup("Select an evolved Requiem Stand or one of its catalog-mapped skins first. If the skin catalog is still syncing, select the Stand target.", 6)
-                return
-            end
             if _config then _config:Set("StandFarmAutoRequiem", enabled) end
         end)
 
