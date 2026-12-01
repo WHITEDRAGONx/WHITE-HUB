@@ -840,7 +840,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261129-R18-DIALOGUE-OBJECTIVE-RECOVERY'
+local AP_RUNTIME_BUILD='AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1592,8 +1592,9 @@ function Context:Consume(name)
     local limit=tonumber(modules.Config:Get('StandFarmPityLimit')) or 0
     local pity=tonumber(stat('PityCount'))
     if not pity or (limit>0 and pity>=limit) then error('AP_PITY_PROTECTED_OR_UNKNOWN',0) end
-    local bag=p:FindFirstChild('Backpack'); local tool=(bag and bag:FindFirstChild(name)) or (oldChar and oldChar:FindFirstChild(name))
+    local tool,actualToolName=modules.Inventory:FindConsumableTool(name)
     if not tool then error('AP_ITEM_MISSING:'..name,0) end
+    log('INFO','Using '..tostring(actualToolName or name)..' as '..name..' (normal/Redeemed alias)')
     if name=='Mysterious Arrow' and self.worthy~=oldChar then
         self:Invoke(oldChar:FindFirstChild('RemoteFunction'),'LearnSkill',{Skill='Worthiness',SkillTreeType='Character'})
         self.worthy=oldChar
@@ -1836,7 +1837,7 @@ function Runtime:Init(all)
             log('WARN','[SessionResume] Transfer arrived but Config could not be saved; AutoPrestige remains dependent on the existing config file.')
         end
     end
-    log('INFO','Build AP-COMPAT-20261128-R12-TRISH-L11-CHECKPOINT; confirm Trish #11 handoff (checkpoints are now scoped per Prestige cycle, see R13)')
+    log('INFO','Build AP-COMPAT-20261201-R20-REDEEMED-CONSUMABLE-ALIASES; redeemed Rokakaka/Arrow variants are usable')
     log('INFO','Build '..AP_RUNTIME_BUILD..'; Storyline checkpoint is scoped to the current Prestige cycle and restarts at every Prestige')
 end
 function Runtime:Register(callback) registered=callback end
