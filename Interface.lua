@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R11-GLOBAL-TELEPORTS-MANDATORY-CLEANHOP
+-- SILVER-V5-PUBLIC-20261201-UX-R12-STAND-EVOLUTIONS
 local Bundle = {}
 
 do
@@ -864,7 +864,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R11-GLOBAL-TELEPORTS-MANDATORY-CLEANHOP"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R12-STAND-EVOLUTIONS"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2094,6 +2094,60 @@ function UI:Create()
             end
         end
     end)
+
+    MakeSection(FarmPage, "EVOLUTIONS")
+    local standardRequiemTargets = {
+        "Star Platinum: The World",
+        "Killer Queen: Bites the Dust",
+        "Gold Experience Requiem",
+        "Chariot Requiem",
+        "King Crimson Requiem",
+    }
+    local function hasSelectedEvolutionTarget(name)
+        local selectedStands = selectedStandTargets()
+        if table.find(selectedStands, name) then return true end
+        local selectedSkins = _config and _config:Get("StandFarmSkinTargets")
+        return type(selectedSkins) == "table" and table.find(selectedSkins, name) ~= nil
+    end
+    local function hasAnyRequiemTarget()
+        for _, name in ipairs(standardRequiemTargets) do
+            if hasSelectedEvolutionTarget(name) then return true end
+        end
+        return false
+    end
+
+    UI:AddLabel(FarmPage,
+        "Auto Requiem uses the arrow only for the five supported Stand evolutions selected above. First complete Rin's SBR unlock manually; the race itself is not automated.")
+        .TextWrapped = true
+    MakeToggle(FarmPage, "Auto Requiem",
+        _config and _config:Get("StandFarmAutoRequiem") == true, function(enabled)
+            stopStandFarmForSettingsChange()
+            if enabled and not hasAnyRequiemTarget() then
+                if _config then _config:Set("StandFarmAutoRequiem", false) end
+                UI:SetToggleValue("Auto Requiem", false)
+                UI:ShowPopup("Select one of the five Requiem evolutions in Stand Targets first.", 6)
+                return
+            end
+            if _config then _config:Set("StandFarmAutoRequiem", enabled) end
+        end)
+
+    UI:AddLabel(FarmPage,
+        "Auto MIH preserves Whitesnake/C-Moon, runs Pucci's Green Baby quest, then Heaven's Plan. You must have the four Saint's Corpse parts; the script lists any missing parts before entering Heaven Dimension.")
+        .TextWrapped = true
+    MakeToggle(FarmPage, "Auto MIH",
+        _config and _config:Get("StandFarmAutoMIH") == true, function(enabled)
+            stopStandFarmForSettingsChange()
+            if enabled and not hasSelectedEvolutionTarget("Made in Heaven") then
+                if _config then _config:Set("StandFarmAutoMIH", false) end
+                UI:SetToggleValue("Auto MIH", false)
+                UI:ShowPopup("Select Made in Heaven in Stand Targets or Skin Targets first.", 6)
+                return
+            end
+            if _config then _config:Set("StandFarmAutoMIH", enabled) end
+        end)
+    UI:AddLabel(FarmPage,
+        "Note: Crazy Diamond Requiem has a separate Suno quest (healing, criminals, villain-Stand players and Yoshikage Kira). Auto Requiem will not spend an arrow on that path.")
+        .TextWrapped = true
 
     MakeSection(FarmPage, "PROTECTION")
     MakeToggle(FarmPage, "Keep Valuable Skin",
