@@ -126,7 +126,10 @@ local function matchesInventoryAlias(actualName, canonicalName)
     local actual, canonical = compactItemName(actualName), compactItemName(canonicalName)
     if actual == canonical then return true end
     if actual == "redeemed" .. canonical or actual == canonical .. "redeemed" then return true end
-    if canonicalName == "Mysterious Arrow" and actual == "standarrow" then return true end
+    if canonicalName == "Mysterious Arrow"
+        and (actual == "standarrow" or actual == "redeemedstandarrow" or actual == "standarrowredeemed") then
+        return true
+    end
     return false
 end
 
