@@ -1,5 +1,8 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R15-OFFICIAL-TIERLIST-UNICODE-KEY-FALLBACK
+-- GAMEFEATURES-20261201-R16-OFFICIAL-TIERLIST-COUNTED-ROWS
+-- OFFICIAL-TIERLIST-20261201-V1.81: all 255 PDF skin rows indexed by original Stand, rarity, points and tier.
+-- LEGACY-COMPAT: GAMEFEATURES-20261201-R15-OFFICIAL-TIERLIST-UNICODE-KEY-FALLBACK
+-- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 -- OFFICIAL-TIERLIST-20261201-V1.81: all 255 PDF skin rows indexed by original Stand, rarity, points and tier.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
 local Bundle = {}
@@ -1000,8 +1003,19 @@ Holly’s Sickness;Hermit Purple;3;50;Common;25;0;0;0;75
 Old President;Mr. President;20;0;Common;50;0;0;0;50
 Nonosama Bo;Beach Boy;21;0;Common;12.5;0;0;0;12.5
 ]=]
+-- One normalization for catalog construction AND every later lookup. "%w" is
+-- ASCII-only in Luau, so a name made only of symbols (the "●●|●●●●●|●●|●" skin)
+-- normalizes to "". Such names fall back to their lowercase whitespace-free raw
+-- bytes under a "raw:" prefix, which no alphanumeric key can ever equal. The
+-- parentheses keep gsub's second return value (the count) out of the result.
 local function normalizeTierSkin(name)
-    return tostring(name or ""):lower():gsub("[^%w]", "")
+    local raw=tostring(name or "")
+    local key=(raw:lower():gsub("[^%w]",""))
+    if key=="" then
+        local rawKey=(raw:lower():gsub("%s+",""))
+        if rawKey~="" then key="raw:"..rawKey end
+    end
+    return key
 end
 local function tierForPoints(points)
     points=tonumber(points) or 0
@@ -1014,28 +1028,67 @@ local function tierForPoints(points)
     return "F"
 end
 local skinTierEntries,skinTierByName={},{}
+-- EXPECTED_TIER_ROWS is the size of the official v1.81 PDF table. It is checked
+-- against rows actually parsed and indexed, never against the raw text alone.
+local EXPECTED_TIER_ROWS=255
+local tierRows={rawLines=0,parsed=0,malformed=0,duplicate=0,emptyKey=0}
+local tierProblems={}
+local function noteTierProblem(kind,lineNo,detail)
+    if #tierProblems<5 then
+        tierProblems[#tierProblems+1]=kind.."@"..tostring(lineNo)..":"..string.sub(tostring(detail),1,48)
+    end
+end
 for line in SKIN_TIER_DATA:gmatch("[^\r\n]+") do
+    tierRows.rawLines=tierRows.rawLines+1
+    local lineNo=tierRows.rawLines
     local fields=string.split(line,";")
-    if #fields==10 and fields[1]~="" and fields[2]~="" then
-        local info={
-            name=fields[1],stand=fields[2],standNumber=tonumber(fields[3]) or nil,
-            standPoints=tonumber(fields[4]) or 0,rarity=fields[5]~="-" and fields[5] or "",
-            rarityValue=tonumber(fields[6]) or 0,eventBonus=tonumber(fields[7]) or 0,
-            limitedValue=tonumber(fields[8]) or 0,postV13Bonus=tonumber(fields[9]) or 0,
-            totalPoints=tonumber(fields[10]) or 0,
-        }
-        info.tier=tierForPoints(info.totalPoints)
-        local key=normalizeTierSkin(info.name)
-        -- Symbol-only official skin names normalize to an empty ASCII key; preserve
-        -- their lowercase raw name (without spaces) so they remain in the catalog.
-        if key=="" then key=string.lower(info.name):gsub("%s+","") end
-        if key~="" and not skinTierByName[key] then
+    if #fields~=10 or fields[1]=="" or fields[2]=="" then
+        tierRows.malformed=tierRows.malformed+1
+        noteTierProblem("malformed("..tostring(#fields).." fields)",lineNo,line)
+    else
+        local key=normalizeTierSkin(fields[1])
+        if key=="" then
+            tierRows.emptyKey=tierRows.emptyKey+1
+            noteTierProblem("emptyKey",lineNo,fields[1])
+        elseif skinTierByName[key] then
+            tierRows.duplicate=tierRows.duplicate+1
+            noteTierProblem("duplicate",lineNo,fields[1])
+        else
+            local info={
+                name=fields[1],stand=fields[2],standNumber=tonumber(fields[3]) or nil,
+                standPoints=tonumber(fields[4]) or 0,rarity=fields[5]~="-" and fields[5] or "",
+                rarityValue=tonumber(fields[6]) or 0,eventBonus=tonumber(fields[7]) or 0,
+                limitedValue=tonumber(fields[8]) or 0,postV13Bonus=tonumber(fields[9]) or 0,
+                totalPoints=tonumber(fields[10]) or 0,
+            }
+            info.tier=tierForPoints(info.totalPoints)
             skinTierEntries[#skinTierEntries+1]=info
             skinTierByName[key]=info
+            tierRows.parsed=tierRows.parsed+1
         end
     end
 end
-assert(#skinTierEntries==255,"Official YBA tier catalog row count mismatch")
+do
+    local indexed,unreachable=0,0
+    for _ in pairs(skinTierByName) do indexed=indexed+1 end
+    for _,info in ipairs(skinTierEntries) do
+        if skinTierByName[normalizeTierSkin(info.name)]~=info then unreachable=unreachable+1 end
+    end
+    local summary=("rawLines=%d parsed=%d malformed=%d duplicate=%d emptyKey=%d entries=%d indexed=%d unreachable=%d expected=%d%s")
+        :format(tierRows.rawLines,tierRows.parsed,tierRows.malformed,tierRows.duplicate,tierRows.emptyKey,
+            #skinTierEntries,indexed,unreachable,EXPECTED_TIER_ROWS,
+            #tierProblems>0 and (" first="..table.concat(tierProblems,"|")) or "")
+    -- Every non-empty raw line must become exactly one entry that the public
+    -- lookup can find again; any silent drop or build/lookup mismatch is fatal.
+    if tierRows.malformed>0 or tierRows.duplicate>0 or tierRows.emptyKey>0
+        or tierRows.parsed~=tierRows.rawLines or #skinTierEntries~=tierRows.parsed
+        or indexed~=#skinTierEntries or unreachable>0 then
+        error("Official YBA tier catalog rows were dropped or unreachable: "..summary)
+    end
+    if tierRows.parsed~=EXPECTED_TIER_ROWS then
+        error("Official YBA tier catalog row count mismatch: "..summary)
+    end
+end
 local modules=nil
 Catalog.Online=OnlineCatalog
 function Catalog:Init(all) modules=all; OnlineCatalog:Init(all) end
