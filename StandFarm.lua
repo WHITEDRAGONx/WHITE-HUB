@@ -1417,6 +1417,10 @@ function StandFarm:Start(resumeRecord)
     end
     if pending then return false, "Previous item result unresolved; verify manually before reloading" end
     if manualStorageBusy then return false, "Manual storage verification is still running" end
+    if manualStorageCheckpoint and config:Get("StandFarmKeepValuableSkin") ~= true then
+        log("WARN", "Keep Valuable Skin was explicitly disabled; clearing its manual-storage checkpoint")
+        manualStorageCheckpoint = nil
+    end
     if manualStorageCheckpoint then
         return false, ("Manual storage required: move %s + %s into Slot 1, 2 or 3 and verify it below")
             :format(tostring(manualStorageCheckpoint.stand), tostring(manualStorageCheckpoint.skin))
