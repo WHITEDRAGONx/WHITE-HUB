@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R26-PUCCI-REMOTE-ALL-STAGES
+-- COMBAT-STANDFARM-20261201-R27-GLOBAL-NPC-RETARGET
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R26-PUCCI-REMOTE-ALL-STAGES
+-- COMBAT-STANDFARM-20261201-R27-GLOBAL-NPC-RETARGET
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -414,7 +414,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R26-PUCCI-REMOTE-ALL-STAGES; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R27-GLOBAL-NPC-RETARGET; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -542,7 +542,7 @@ local function normalizeCombatName(value)
         :gsub("[^%w]", "")
 end
 
-local function getClosestNPCByAliases(names)
+local function getClosestNPCByAliases(names, excludeTarget)
     local wanted = {}
     if type(names) == "string" then names = {names} end
     for _, name in ipairs(names or {}) do
@@ -553,7 +553,7 @@ local function getClosestNPCByAliases(names)
     local living = workspace:FindFirstChild("Living")
     if not hrp or not living then return nil end
     for _, npc in ipairs(living:GetChildren()) do
-        if isNPCAlive(npc) and wanted[normalizeCombatName(npc.Name)] then
+        if npc~=excludeTarget and isNPCAlive(npc) and wanted[normalizeCombatName(npc.Name)] then
             local root = npc:FindFirstChild("HumanoidRootPart")
             if root then
                 local distance = (hrp.Position - root.Position).Magnitude
@@ -1048,7 +1048,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         local beforeMax = tonumber(questMaxBefore)
         local credited = false
         if beforeProgress ~= nil and type(readQuestState) == "function" then
-            local creditDeadline = tick() + 2.75
+            local creditDeadline = tick() + 0.90
             repeat
                 local progress, maxProgress = readQuestState()
                 progress = tonumber(progress)
@@ -1079,7 +1079,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         -- Confirm the server-side quest credit, but do NOT wait for an automatic
         -- DialogueGui here. DialogueAnalyzer/logs proved Dio/Jotaro's completion
         -- page is created only after interacting with the quest NPC again.
-        local settleDeadline = tick() + 1.50
+        local settleDeadline = tick() + 0.65
         while tick() < settleDeadline and isTokenActive(token, "Quest") do
             local progress, maxProgress = readQuestState()
             local credited = progress ~= questProgressBefore
@@ -2064,11 +2064,11 @@ local function runQuestFarm(token)
                     consecutiveUncreditedKills = 0
                 else
                     consecutiveUncreditedKills = consecutiveUncreditedKills + 1
-                    moduleLog("WARN", ("[CombatFarm][QuestSwitch] %s kill not credited to %s (%d/2); checking dialogue again if repeated.")
+                    moduleLog("WARN", ("[CombatFarm][QuestSwitch] %s spawn was not credited to %s (%d/5); skipping it and immediately searching another alive spawn.")
                         :format(tostring(data.enemy), tostring(currentQuest), consecutiveUncreditedKills))
-                    if consecutiveUncreditedKills >= 2 then
+                    if consecutiveUncreditedKills >= 5 then
                         sessionQuestName = nil
-                        moduleLog("WARN", "[CombatFarm][QuestSwitch] Quest objective did not credit two confirmed kills. Reopening selected quest instead of endlessly attacking.")
+                        moduleLog("WARN", "[CombatFarm][QuestSwitch] Five uncredited spawns observed; revalidating the selected quest dialogue.")
                         return false
                     end
                 end
@@ -2111,8 +2111,11 @@ local function farmLoop(token)
             if ok then
                 moduleLog("INFO", "[CombatFarm] NPC killed. Looking for another alive spawn...")
                 local selectedNPC = _config:Get("SelectedNPC")
-                if not selectedNPC or selectedNPC == "" or not getClosestNPC(selectedNPC) then
+                local nextAlive = selectedNPC and selectedNPC~="" and getClosestNPC(selectedNPC) or nil
+                if not nextAlive then
                     goToSafeSpot("All selected NPC spawns are currently dead")
+                else
+                    moduleLog("INFO","[CombatFarm][NPCFarm] Switching immediately to another alive "..tostring(selectedNPC).." spawn.")
                 end
                 if not waitCancelable(0.02, token) then break end
             else
@@ -2676,7 +2679,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
                         break
                     end
                     local credited=false
-                    local creditDeadline=tick()+4
+                    local creditDeadline=tick()+0.85
                     repeat
                         local nextP,nextM=readQuestState()
                         nextP,nextM=tonumber(nextP) or 0,tonumber(nextM) or 0
@@ -2686,11 +2689,17 @@ function CombatFarm:RunPucciGreenBabyQuest()
                                 :format(targetName,tostring(nextP),tostring(nextM)))
                             break
                         end
-                        task.wait(0.05)
+                        task.wait(0.04)
                     until tick()>=creditDeadline or not isTokenActive(token,"StandFarm")
                     if not credited then
-                        failure="NPC died but Pucci quest progress did not change; stopping to avoid wrong-target farming"
-                        break
+                        local replacement=getClosestNPCByAliases({targetName},target)
+                        moduleLog("WARN",replacement
+                            and ("[CombatFarm][StandFarm][Pucci] %s was killed without quest credit; another live spawn exists, switching immediately.")
+                                :format(targetName)
+                            or ("[CombatFarm][StandFarm][Pucci] %s was killed without quest credit; skipping it and waiting for the next live spawn.")
+                                :format(targetName))
+                        task.wait(replacement and 0.01 or 0.10)
+                        continue
                     end
                 end
             end
