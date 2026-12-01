@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R76-ARROWSMITH-AUTO-REQUIEM-FALLBACK")
+LOG("BOOT", "Main loader build MAIN-20261201-R77-PUCCI-REMOTE-MIH-OWNERSHIP")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1317,7 +1317,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R17-MIH-AUTO-START",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R18-MIH-RETRY-STATUS",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1328,12 +1328,12 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R24-ARROWSMITH-REMOTE-PURCHASE",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R25-PUCCI-REMOTE-MIH-OWNERSHIP",
     },
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R27-ARROWSMITH-FALLBACK-CONTINUE",
+        expectedMarker = "STAND-FARM-20261201-R28-MIH-RETRY-PRESERVE-STAND",
     },
     {
         key = "GameFeatures",
