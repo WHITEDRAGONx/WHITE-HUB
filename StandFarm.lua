@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R17-RESTOCK-TRANSFER-SOURCE-SEPARATION
+-- STAND-FARM-20261201-R18-REQUiem-MIH-AUTOMATION
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -7,7 +7,7 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 local StandFarm = {}
 
-local config, inventory, logger, movement, itemFarm, webhook
+local config, inventory, logger, movement, itemFarm, webhook, combatFarm
 local notifiedToken
 local running, runToken = false, 0
 local status = "Idle"
@@ -33,7 +33,7 @@ local preparedCharacter, respawnFrom, worthinessCharacter
 local cleanupDialogue, prepareCharacter
 
 local function newMetrics()
-    return {attempts=0,arrows=0,luckyArrows=0,ribs=0,rokas=0,rolls=0,restocks=0,elapsed=0,lastStand="",lastSkin=""}
+    return {attempts=0,arrows=0,luckyArrows=0,ribs=0,rokas=0,requiems=0,greenBabies=0,rolls=0,restocks=0,elapsed=0,lastStand="",lastSkin=""}
 end
 local function metricSnapshot()
     local out={}
@@ -52,6 +52,14 @@ local ALLOWED_CONSUMABLES = {
     ["Mysterious Arrow"] = true,
     ["Rib Cage of The Saint's Corpse"] = true,
     ["Lucky Arrow"] = true,
+}
+
+local REQUIEM_EVOLUTIONS = {
+    ["Star Platinum"] = "Star Platinum: The World",
+    ["Killer Queen"] = "Killer Queen: Bites The Dust",
+    ["Gold Experience"] = "Gold Experience Requiem",
+    ["Silver Chariot"] = "Chariot Requiem",
+    ["King Crimson"] = "King Crimson Requiem",
 }
 
 local function consumableSelection()
@@ -602,6 +610,50 @@ local function skinSelection()
     return cleanTargetSelection("StandFarmSkinTargets")
 end
 
+local function selectedTarget(name)
+    return containsName(activeTargets, name) or containsName(activeSkins, name)
+end
+
+local function selectedRequiemTargetForBase(stand)
+    if not config or config:Get("StandFarmAutoRequiem") ~= true then return nil end
+    local evolved = REQUIEM_EVOLUTIONS[stand]
+    if evolved and selectedTarget(evolved) then return evolved end
+    if stand == "Crazy Diamond" and selectedTarget("Crazy Diamond Requiem") then
+        return "Crazy Diamond Requiem"
+    end
+    return nil
+end
+
+local function selectedMIHTarget()
+    return config and config:Get("StandFarmAutoMIH") == true
+        and selectedTarget("Made in Heaven")
+end
+
+local function progressionTargetsValid(targets, skins)
+    activeTargets, activeSkins = targets or {}, skins or {}
+    local hasRequiemTarget = false
+    for _, evolved in pairs(REQUIEM_EVOLUTIONS) do
+        if containsName(activeTargets, evolved) or containsName(activeSkins, evolved) then
+            hasRequiemTarget = true
+            break
+        end
+    end
+    if containsName(activeTargets, "Crazy Diamond Requiem")
+        or containsName(activeSkins, "Crazy Diamond Requiem") then
+        hasRequiemTarget = true
+    end
+
+    if config:Get("StandFarmAutoRequiem") == true and not hasRequiemTarget then
+        return false, "Auto Requiem requires one supported evolved Stand target to be selected"
+    end
+    if config:Get("StandFarmAutoMIH") == true
+        and not containsName(activeTargets, "Made in Heaven")
+        and not containsName(activeSkins, "Made in Heaven") then
+        return false, "Auto MIH requires Made in Heaven in the Stand or skin target list"
+    end
+    return true
+end
+
 local function shouldReplace(stand, char, token)
     if stand == nil then return false, "PlayerStats.Stand unavailable" end
     if stand == "None" then return false, nil end
@@ -616,6 +668,14 @@ local function shouldReplace(stand, char, token)
     end
 
     if skin ~= "None" then metrics.lastSkin = skin:sub(1,100) end
+
+    local requiemTarget = selectedRequiemTargetForBase(stand)
+    if requiemTarget then
+        return false, nil, {kind="requiem_pending",stand=stand,target=requiemTarget,skin=skin}
+    end
+    if selectedMIHTarget() and (stand=="Whitesnake" or stand=="C-Moon") then
+        return false, nil, {kind="mih_pending",stand=stand,target="Made in Heaven",skin=skin}
+    end
 
     -- Optional filters only define what the user is hunting for. Leaving both
     -- empty means every Stand/skin is eligible unless a protection rule stops it.
@@ -888,6 +948,13 @@ local function resultConfirmed(name)
     local stand = readStand()
     local record = pending
     if not stand or not record then return false end
+    if record.expectedStand ~= nil then
+        if stand ~= record.expectedStand then return false end
+        if record.countBefore ~= nil and inventory and inventory:Count(name) >= record.countBefore then
+            return false
+        end
+        return true
+    end
     if record.beforeStand ~= nil and name ~= "Rokakaka" and stand == record.beforeStand then
         return false
     end
@@ -905,7 +972,7 @@ local function clearConfirmedPending()
     end
 end
 
-local function interact(token, name)
+local function interact(token, name, expectedBefore, expectedAfter)
     if not active(token) then return false, "Stopped" end
     if interactionBusy or pending or dialogueGui() then
         return false, "Existing dialogue or pending result; close and verify it manually"
@@ -913,7 +980,22 @@ local function interact(token, name)
     local char, humanoid = getCharacter()
     if not char or not humanoid then return false, "Character unavailable" end
     local before = readStand()
-    if before == nil or (name ~= "Rokakaka" and before ~= "None")
+    local evolutionUse = expectedBefore ~= nil or expectedAfter ~= nil
+    if evolutionUse then
+        if (name ~= "Requiem Arrow" and name ~= "Green Baby")
+            or type(expectedBefore) ~= "string" or type(expectedAfter) ~= "string" then
+            return false, "Invalid evolution item request; nothing consumed"
+        end
+        if before ~= expectedBefore then
+            return false, "Expected " .. tostring(expectedBefore) .. " but current Stand is " .. tostring(before)
+        end
+        if name == "Requiem Arrow" and REQUIEM_EVOLUTIONS[expectedBefore] ~= expectedAfter then
+            return false, "Requiem Arrow target is not one of the verified base/evolved pairs"
+        end
+        if name == "Green Baby" and not (expectedBefore == "Whitesnake" and expectedAfter == "C-Moon") then
+            return false, "Green Baby can only be used for Whitesnake to C-Moon"
+        end
+    elseif before == nil or (name ~= "Rokakaka" and before ~= "None")
         or (name == "Rokakaka" and before == "None") then
         return false, "Stand state changed before " .. name
     end
@@ -942,6 +1024,7 @@ local function interact(token, name)
     pending = {
         name = name,
         beforeStand = before,
+        expectedStand = expectedAfter,
         countBefore = inventory and inventory:Count(name) or nil,
         character = char,
         startedAt = os.clock(),
@@ -995,7 +1078,9 @@ local function interact(token, name)
             if not dialogueGui() then
                 local counter = name=="Rokakaka" and "rokas"
                     or (name=="Mysterious Arrow" and "arrows"
-                    or (name=="Lucky Arrow" and "luckyArrows" or "ribs"))
+                    or (name=="Lucky Arrow" and "luckyArrows"
+                    or (name=="Requiem Arrow" and "requiems"
+                    or (name=="Green Baby" and "greenBabies" or "ribs"))))
                 metrics[counter]=(metrics[counter] or 0)+1
                 log("INFO", name .. " confirmed by PlayerStats.Stand; clicks=" .. clicks)
                 log("INFO", ("%s timing: inputs=%.2fs; stat=%.2fs; closed=%.2fs; after-input=%.2fs")
@@ -1774,6 +1859,135 @@ local function loop(token, mode)
             break
         end
 
+        local requiemTarget = selectedRequiemTargetForBase(stand)
+        if requiemTarget == "Crazy Diamond Requiem" then
+            stoppedOn = "Crazy Diamond Requiem uses Suno's separate four-stage quest (3,000 healing, 40 criminals, 25 villain-Stand players, then Yoshikage Kira). The quest is not auto-completed; no Requiem Arrow was used."
+            log("WARN", stoppedOn)
+            break
+        end
+
+        if requiemTarget then
+            if not combatFarm or type(combatFarm.ExchangeRequiemArrow)~="function" then
+                stoppedOn = "CombatFarm progression service unavailable; Requiem Arrow not used"
+                log("WARN", stoppedOn)
+                break
+            end
+
+            if inventory:Count("Requiem Arrow") < 1 then
+                if inventory:Count("Mysterious Arrow") < 1 then
+                    local stocked, stockReason, changed = ensureItem(token, "Mysterious Arrow")
+                    if not active(token) then break end
+                    if not stocked then
+                        stoppedOn = "Requiem exchange needs a Mysterious Arrow: " .. tostring(stockReason)
+                        log("WARN", stoppedOn)
+                        break
+                    end
+                    if changed then continue end
+                end
+
+                local obtained, exchangeReason = combatFarm:ExchangeRequiemArrow()
+                if not active(token) then break end
+                if not obtained or inventory:Count("Requiem Arrow") < 1 then
+                    stoppedOn = "Could not obtain another Requiem Arrow: " .. tostring(exchangeReason)
+                    log("WARN", stoppedOn)
+                    break
+                end
+            end
+
+            local skillReady, skillReason = prepareWorthiness(token)
+            if not active(token) then break end
+            if not skillReady then
+                stoppedOn = "Requiem Arrow prerequisite: " .. tostring(skillReason)
+                log("WARN", stoppedOn)
+                break
+            end
+
+            local used, useReason = interact(token, "Requiem Arrow", stand, requiemTarget)
+            if not active(token) then break end
+            if not used then
+                if pending then
+                    log("WARN", "Requiem Arrow result is unresolved; waiting without a second activation")
+                    if not waitPendingResolution(token, useReason) then break end
+                    if readStand() == requiemTarget then continue end
+                end
+                stoppedOn = "Requiem Arrow evolution was not confirmed; no retry sent: " .. tostring(useReason)
+                log("WARN", stoppedOn)
+                break
+            end
+            if readStand() ~= requiemTarget then
+                stoppedOn = "Requiem Arrow was consumed but the expected Stand was not confirmed; item remains locked from retry"
+                log("WARN", stoppedOn)
+                break
+            end
+            log("INFO", "Requiem evolution confirmed: " .. stand .. " -> " .. requiemTarget)
+            continue
+        end
+
+        if selectedMIHTarget() and stand == "Whitesnake" then
+            if not combatFarm or type(combatFarm.RunPucciGreenBabyQuest)~="function" then
+                stoppedOn = "Auto MIH requires the shared Pucci quest controller; Green Baby was not used"
+                log("WARN", stoppedOn)
+                break
+            end
+
+            if inventory:Count("Green Baby") < 1 then
+                log("INFO", "Auto MIH: opening Pucci's Green Baby quest; Whitesnake is being preserved")
+                local babyReady, babyReason = combatFarm:RunPucciGreenBabyQuest()
+                if not active(token) then break end
+                if not babyReady or inventory:Count("Green Baby") < 1 then
+                    stoppedOn = "Pucci Green Baby quest did not complete: " .. tostring(babyReason)
+                    log("WARN", stoppedOn)
+                    break
+                end
+            end
+
+            local skillReady, skillReason = prepareWorthiness(token)
+            if not active(token) then break end
+            if not skillReady then
+                stoppedOn = "Green Baby prerequisite: " .. tostring(skillReason)
+                log("WARN", stoppedOn)
+                break
+            end
+
+            local evolved, evolveReason = interact(token, "Green Baby", "Whitesnake", "C-Moon")
+            if not active(token) then break end
+            if not evolved then
+                if pending then
+                    log("WARN", "Green Baby evolution is unresolved; waiting without a second activation")
+                    if not waitPendingResolution(token, evolveReason) then break end
+                    if readStand() == "C-Moon" then continue end
+                end
+                stoppedOn = "Green Baby was not confirmed as Whitesnake -> C-Moon: " .. tostring(evolveReason)
+                log("WARN", stoppedOn)
+                break
+            end
+            if readStand() ~= "C-Moon" then
+                stoppedOn = "Green Baby result was consumed but C-Moon was not confirmed; no retry sent"
+                log("WARN", stoppedOn)
+                break
+            end
+            log("INFO", "Green Baby evolution confirmed: Whitesnake -> C-Moon")
+            continue
+        end
+
+        if selectedMIHTarget() and stand == "C-Moon" then
+            if not combatFarm or type(combatFarm.RunMIHFinal)~="function" then
+                stoppedOn = "Auto MIH final quest controller is unavailable"
+                log("WARN", stoppedOn)
+                break
+            end
+            log("INFO", "Auto MIH: C-Moon preserved; starting the Heaven's Plan boss sequence")
+            local made, mihReason = combatFarm:RunMIHFinal()
+            if not active(token) then break end
+            if not made or readStand() ~= "Made in Heaven" then
+                stoppedOn = "Heaven's Plan did not confirm Made in Heaven: " .. tostring(mihReason)
+                log("WARN", stoppedOn)
+                break
+            end
+            log("INFO", "Made in Heaven confirmed; target achieved")
+            continue
+        end
+
         local replace, reason, result = shouldReplace(stand, char, token)
         if not active(token) then break end
         if reason then
@@ -1903,6 +2117,7 @@ function StandFarm:Init(modules)
     config, inventory, logger, movement = modules.Config, modules.Inventory, modules.RuntimeLog, modules.Movement
     webhook, notifiedToken = modules.Webhook, nil
     itemFarm = modules.Farm
+    combatFarm = modules.CombatFarm
     serverHop = modules.ServerHop
     transfer=modules.StandTransfer
     metrics,metricClock,chain=newMetrics(),nil, {hops=0,visited={}}
@@ -1916,7 +2131,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R17-RESTOCK-TRANSFER-SOURCE-SEPARATION; early hop excludes Lucky Arrow and resumes Roka restocks")
+    log("INFO","Build STAND-FARM-20261201-R18-REQUiem-MIH-AUTOMATION; early hop excludes Lucky Arrow and resumes Roka restocks")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -1974,6 +2189,8 @@ function StandFarm:Start(resumeRecord)
     end
 
     activeTargets, activeSkins = copyNames(targets), copyNames(skins)
+    local progressionValid, progressionReason = progressionTargetsValid(activeTargets, activeSkins)
+    if not progressionValid then return false, progressionReason end
     local startToken = runToken
     local stand = readStand()
     if not stand then return false, "PlayerStats.Stand unavailable" end
@@ -2293,6 +2510,12 @@ function StandFarm:Stop()
     claimedResume=nil
     cleanupDialogue(true)
     if config then config:Set("StandFarmEnabled", false); config:Set("StandFarmRestockPendingItem", "") end
+    if combatFarm and type(combatFarm.IsRunning)=="function" then
+        local combatRunning, combatMode = combatFarm:IsRunning()
+        if combatRunning and combatMode=="StandFarm" then
+            pcall(function() combatFarm:Stop() end)
+        end
+    end
     stoppedOn = "Stopped by user"
     log("INFO", "Stand Farm stopped by user")
     return true
@@ -2324,6 +2547,8 @@ function StandFarm:GetStatus()
         metrics=counters,recovering=recovering,awaiting_transfer=awaitingTransfer,
         consumables = copyNames(activeConsumables),
         keep_valuable_skin = config and config:Get("StandFarmKeepValuableSkin") == true,
+        auto_requiem = config and config:Get("StandFarmAutoRequiem") == true,
+        auto_mih = config and config:Get("StandFarmAutoMIH") == true,
         pending_item = pending and pending.name or nil,
         manual_storage_required = manualStorageCheckpoint ~= nil,
         manual_storage_stand = manualStorageCheckpoint and manualStorageCheckpoint.stand or nil,
