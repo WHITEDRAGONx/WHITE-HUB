@@ -22,8 +22,10 @@ local _modules = nil
 
 local SpawnedItems    = {}
 local ItemSpawnFolder = nil
-local NO_ITEM_TIMEOUT = 20 -- Normal cadence and Stand Farm's no-inventory-progress transfer deadline.
-local WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER = 120 -- Hop only after two minutes with no valid spawn of the required item.
+local STAND_NO_SPAWN_HOP_AFTER = 7 -- Stand Auto Restock changes server quickly when a required roll item is absent.
+local STAND_NO_PROGRESS_HOP_AFTER = 12 -- Also hop if the required spawn exists but cannot produce confirmed inventory progress.
+local STAND_HOP_RETRY_INTERVAL = 12 -- On failed/unavailable transfer, stay here and retry at this interval.
+local WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER = 120 -- Auto Prestige keeps its separate two-minute no-spawn policy.
 local detectionEpoch = 0
 local lastItemTime    = tick()
 
@@ -602,7 +604,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
     restockBusy = true
     if prestige and not prestigeRestockModeLogged then
         prestigeRestockModeLogged=true
-        moduleLog("INFO","[Farm][PrestigeRestock] Using the original stable CollectItem path; Fast Pickup is bypassed for Auto Prestige.")
+        moduleLog("INFO","[Farm][PrestigeRestock] Using the shared CollectItem path and Fast Pickup policy.")
     end
     local epoch, char, movementUsed = restockEpoch, Player.Character, false
     local function permitted()
@@ -626,6 +628,34 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
         local lastFailureLogAt=0
         local lastMatchingSpawnAt=startedAt
         local nextHopAttemptAt=startedAt+WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER
+        local nextStandHopAttemptAt=startedAt+STAND_NO_SPAWN_HOP_AFTER
+
+        local function requestStandHop(trigger,now)
+            if ownerKind~="stand" or now<nextStandHopAttemptAt then return nil end
+            local finalCount=itemCount()
+            if finalCount>=required then return "STOCK_CONFIRMED" end
+            nextStandHopAttemptAt=now+STAND_HOP_RETRY_INTERVAL
+            if type(onDry)~="function" then
+                moduleLog("WARN","[Farm][StandRestock] "..tostring(trigger).."; ServerHop callback unavailable. Staying here and retrying.")
+                lastProgressAt=now
+                return "STAND_HOP_RETRY"
+            end
+            moduleLog("WARN",("[Farm][StandRestock] %s for %s (%d/%d); requesting an early shared ServerHop.")
+                :format(tostring(trigger),tostring(name),finalCount,required))
+            local callbackOk,callbackResult,callbackReason=pcall(onDry,finalCount,required,now-startedAt)
+            if callbackOk and callbackResult=="STOCK_CONFIRMED" then return "STOCK_CONFIRMED" end
+            if callbackOk and callbackResult=="STAND_TRANSFER_REQUESTED" then return "STAND_TRANSFER_REQUESTED" end
+            -- No destination, queue support, private-server guard or callback
+            -- failure must not stop the owner. Continue using this server and
+            -- retry the shared ServerHop on the next interval.
+            lastProgressAt=now
+            if not callbackOk then
+                moduleLog("WARN","[Farm][StandRestock] ServerHop callback failed; staying in this server: "..tostring(callbackResult))
+            else
+                moduleLog("WARN","[Farm][StandRestock] ServerHop not accepted; staying in this server: "..tostring(callbackReason or callbackResult or "unknown reason"))
+            end
+            return "STAND_HOP_RETRY"
+        end
 
         while permitted() do
             local currentCount=itemCount()
@@ -704,25 +734,21 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode)
                 end
             end
 
-            if ownerKind=="stand" and now-lastProgressAt>=NO_ITEM_TIMEOUT then
-                local finalCount=itemCount()
-                if finalCount>=required then
-                    moduleLog("INFO",("[Farm][StandRestock] Stock confirmed during dry-server check: %s %d/%d")
-                        :format(tostring(name),finalCount,required))
-                    return true,"Stock confirmed"
-                end
-                moduleLog("WARN",("[Farm][StandRestock] No confirmed inventory progress for %ds: %s %d/%d; handing off to shared ServerHop.")
-                    :format(NO_ITEM_TIMEOUT,tostring(name),finalCount,required))
-                if type(onDry)~="function" then
-                    return false,"Stand restock server dry; transfer callback unavailable"
-                end
-                local callbackOk,callbackResult,callbackReason=pcall(onDry,finalCount,required,now-startedAt)
-                if not callbackOk then
-                    return false,"Stand restock transfer callback failed: "..tostring(callbackResult)
-                end
-                if callbackResult=="STOCK_CONFIRMED" then return true,"Stock confirmed" end
-                if callbackResult=="STAND_TRANSFER_REQUESTED" then return false,"STAND_TRANSFER_REQUESTED" end
-                return false,callbackReason or "No collectible stock found; Stand Farm stopped safely"
+            if ownerKind=="stand" and ItemSpawnFolder
+                and now-lastMatchingSpawnAt>=STAND_NO_SPAWN_HOP_AFTER
+                and now>=nextStandHopAttemptAt then
+                local action=requestStandHop(
+                    ("no valid %s spawn for %.0fs"):format(tostring(name),now-lastMatchingSpawnAt),now)
+                if action=="STOCK_CONFIRMED" then return true,"Stock confirmed" end
+                if action=="STAND_TRANSFER_REQUESTED" then return false,"STAND_TRANSFER_REQUESTED" end
+            end
+
+            if ownerKind=="stand" and now-lastProgressAt>=STAND_NO_PROGRESS_HOP_AFTER
+                and now>=nextStandHopAttemptAt then
+                local action=requestStandHop(
+                    ("no confirmed inventory progress for %.0fs"):format(now-lastProgressAt),now)
+                if action=="STOCK_CONFIRMED" then return true,"Stock confirmed" end
+                if action=="STAND_TRANSFER_REQUESTED" then return false,"STAND_TRANSFER_REQUESTED" end
             end
 
             if prestige and now-lastMatchingSpawnAt>=WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER
