@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R60-PIN-FALLBACK-TO-MAIN")
+LOG("BOOT", "Main loader build MAIN-20261201-R61-MAIN-RETRY-LOCAL-CACHE")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1013,12 +1013,64 @@ end
 -- ============================================================
 -- MODULE DOWNLOAD / COMPILE / EXECUTE / VALIDATE
 -- ============================================================
-local function fetchSource(file, revision)
-    -- Pin critical standalone sources to immutable commits when requested.
-    -- Other modules continue following main with a per-runtime cache-buster.
-    local sourceBase = revision and ("https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/" .. revision .. "/") or BASE_URL
-    local url = sourceBase .. file .. "?whv3=" .. tostring(runtimeId)
-    LOG("DOWNLOAD", "Fetching " .. file .. (revision and (" @ " .. revision:sub(1, 7)) or ""))
+local RETRY_DELAYS = {0.5, 1, 2}
+local CACHE_DIRECTORY = "WhiteHub/cache/"
+
+local function cacheFunctionsAvailable()
+    return type(isfile) == "function"
+        and type(readfile) == "function"
+        and type(writefile) == "function"
+end
+
+local function ensureCacheDirectory()
+    if not cacheFunctionsAvailable() then return false end
+    if type(makefolder) == "function" then
+        local function ensureFolder(path)
+            local exists = false
+            if type(isfolder) == "function" then
+                local checkOk, checkResult = pcall(isfolder, path)
+                exists = checkOk and checkResult == true
+            end
+            if not exists then
+                pcall(makefolder, path)
+            end
+        end
+        ensureFolder("WhiteHub")
+        ensureFolder("WhiteHub/cache")
+    end
+    return true
+end
+
+local function readCachedSource(file, expectedMarker)
+    if not expectedMarker or not cacheFunctionsAvailable() then return nil end
+    local path = CACHE_DIRECTORY .. file
+    local ok, source = pcall(function()
+        if not isfile(path) then return nil end
+        return readfile(path)
+    end)
+    if not ok or type(source) ~= "string" or source == "" then return nil end
+    if not source:find(expectedMarker, 1, true) then return nil end
+    local prefix = source:sub(1, 512):lower()
+    if prefix:find("<!doctype html", 1, true) or prefix:find("<html", 1, true) then
+        return nil
+    end
+    return source
+end
+
+local function saveValidatedSource(file, source)
+    if type(source) ~= "string" or source == "" or not cacheFunctionsAvailable() then return false end
+    ensureCacheDirectory()
+    local path = CACHE_DIRECTORY .. file
+    local ok = pcall(function()
+        writefile(path, source)
+    end)
+    return ok
+end
+
+local function fetchSource(file, attempt)
+    local cacheKey = tostring(runtimeId) .. "-" .. tostring(attempt)
+    local url = BASE_URL .. file .. "?whv3=" .. cacheKey
+    LOG("DOWNLOAD", ("Attempt %d/3: fetching %s"):format(attempt, file))
 
     local response, fetchError, done = nil, nil, false
     task.spawn(function()
@@ -1049,12 +1101,79 @@ local function fetchSource(file, revision)
     if not response then
         return nil, (fetchError or "Download failed") .. "\nURL: " .. url
     end
-    if response:find("<!DOCTYPE", 1, true) or response:sub(1, 3) == "404" then
+
+    local prefix = response:sub(1, 512):lower()
+    if prefix:find("<!doctype html", 1, true)
+        or prefix:find("<html", 1, true)
+        or prefix:find("<head", 1, true)
+        or prefix:find("404: not found", 1, true)
+        or response:sub(1, 3) == "404" then
         return nil, "Remote file was not found or returned an HTML/404 response\nURL: " .. url
     end
 
-    LOG("DOWNLOAD", ("%s downloaded (%d bytes)"):format(file, #response))
+    LOG("DOWNLOAD", ("%s downloaded (%d bytes) on attempt %d/3"):format(file, #response, attempt))
     return response
+end
+
+local function fetchSourceWithRetry(file, expectedMarker)
+    local lastError = "Download failed"
+    local lastStage = "DOWNLOAD"
+
+    for attempt = 1, 3 do
+        if env.__WhiteHubRuntimeId ~= runtimeId then
+            local reason = "Runtime was replaced before the next module download attempt"
+            return nil, {stage = "DOWNLOAD", reason = reason, trace = reason}
+        end
+
+        if attempt > 1 then
+            task.wait(RETRY_DELAYS[attempt - 1])
+            if env.__WhiteHubRuntimeId ~= runtimeId then
+                local reason = "Runtime was replaced while waiting to retry the module download"
+                return nil, {stage = "DOWNLOAD", reason = reason, trace = reason}
+            end
+        end
+
+        local source, fetchError = fetchSource(file, attempt)
+        if source then
+            if not expectedMarker or source:find(expectedMarker, 1, true) then
+                return source, nil, false
+            end
+
+            lastStage = "VERSION CHECK"
+            lastError = ("Downloaded %s does not contain expected build marker: %s")
+                :format(tostring(file), tostring(expectedMarker))
+            LOG("DOWNLOAD", ("%s marker mismatch on attempt %d/3; retrying with a new cache key")
+                :format(file, attempt))
+        else
+            lastStage = "DOWNLOAD"
+            lastError = tostring(fetchError or "Download failed")
+        end
+    end
+
+    if env.__WhiteHubRuntimeId ~= runtimeId then
+        local reason = "Runtime was replaced before local module cache fallback"
+        return nil, {stage = "DOWNLOAD", reason = reason, trace = reason}
+    end
+
+    -- The final 2-second backoff is retained before falling back to disk.
+    task.wait(RETRY_DELAYS[3])
+    if env.__WhiteHubRuntimeId ~= runtimeId then
+        local reason = "Runtime was replaced while waiting for local module cache fallback"
+        return nil, {stage = "DOWNLOAD", reason = reason, trace = reason}
+    end
+
+    local cachedSource = readCachedSource(file, expectedMarker)
+    if cachedSource then
+        LOG("DOWNLOAD", "usando cópia local de " .. file)
+        LOG("DOWNLOAD", "AVISO: a versão local de " .. file .. " pode estar desatualizada.")
+        return cachedSource, nil, true
+    end
+
+    return nil, {
+        stage = lastStage,
+        reason = lastError,
+        trace = lastError,
+    }
 end
 
 local moduleRequirements = {
@@ -1092,22 +1211,15 @@ local function validateModule(moduleName, result)
 end
 
 local function loadModule(entry)
-    -- Critical beta modules may use an immutable commit to avoid stale raw/main CDN responses.
-    local source, fetchErr = fetchSource(entry.file, entry.revision)
-    -- A pinned commit can disappear (force-push, squash, deleted branch, typo in the SHA).
-    -- Fall back to main; the expectedMarker check below still guarantees the right build.
-    if entry.revision and (not source or (entry.expectedMarker and not source:find(entry.expectedMarker, 1, true))) then
-        LOG("DOWNLOAD", (entry.file .. " pin @ " .. entry.revision:sub(1, 7) .. " unusable (" ..
-            tostring(fetchErr or "marker mismatch"):match("^[^\n]+") .. "); falling back to main"))
-        source, fetchErr = fetchSource(entry.file, nil)
-    end
+    local source, fetchFailure = fetchSourceWithRetry(entry.file, entry.expectedMarker)
     if not source then
-        return nil, {
+        return nil, fetchFailure or {
             stage = "DOWNLOAD",
-            reason = fetchErr,
-            trace = fetchErr,
+            reason = "Module download failed without a diagnostic.",
+            trace = "Module download failed without a diagnostic.",
         }
     end
+
     if entry.expectedMarker and not source:find(entry.expectedMarker, 1, true) then
         local reason = ("Downloaded %s does not contain expected build marker: %s")
             :format(tostring(entry.file), tostring(entry.expectedMarker))
@@ -1179,6 +1291,8 @@ local function loadModule(entry)
         }
     end
 
+    -- Cache only after the marker, compilation, execution, and export validation pass.
+    saveValidatedSource(entry.file, source)
     LOG("LOAD", entry.key .. " loaded and validated")
     return result
 end
@@ -1198,12 +1312,14 @@ local moduleFiles = {
         expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R11-GLOBAL-TELEPORTS-MANDATORY-CLEANHOP",
         exports = {"UIComponents", "Settings", "UI"},
     },
-    { key = "Inventory", file = "Inventory.lua" },
+    {
+        key = "Inventory",
+        file = "Inventory.lua",
+        expectedMarker = "SALE-20261201-R2-ZERO-DELAY-UNPACED",
+    },
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        -- R10 restored Hamon charging; R11 refreshes the L bind whenever Prestige changes.
-        revision = "00cdae252c16b5f113998172bf0702d51433952c",
         expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE",
     },
     {
@@ -1220,7 +1336,11 @@ local moduleFiles = {
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
         expectedMarker = "AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES",
     },
-    { key = "Farm", file = "Farm.lua" },
+    {
+        key = "Farm",
+        file = "Farm.lua",
+        expectedMarker = "PICKUP-TUNE-20261201-R3-STAND-EARLY-HOP",
+    },
 }
 
 local earlySettingsInitialized = false
@@ -1267,19 +1387,24 @@ end
 
 -- AutoPrestige is a standalone worker rather than a table module. Download and
 -- compile it during boot so a missing/broken file aborts before the main UI starts.
-local AUTO_PRESTIGE_REVISION = nil -- Follow main; avoid stale immutable pins during beta updates.
-local EXPECTED_AUTO_PRESTIGE_BUILD = "Build AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD"
-local autoPrestigeSource, autoPrestigeFetchErr = fetchSource("AutoPrestige.lua", AUTO_PRESTIGE_REVISION)
+local EXPECTED_AUTO_PRESTIGE_BUILD = "AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD"
+local autoPrestigeSource, autoPrestigeFetchFailure =
+    fetchSourceWithRetry("AutoPrestige.lua", EXPECTED_AUTO_PRESTIGE_BUILD)
 if not autoPrestigeSource then
-    abortBoot("AutoPrestige", "DOWNLOAD", autoPrestigeFetchErr, autoPrestigeFetchErr)
+    local failure = autoPrestigeFetchFailure or {
+        stage = "DOWNLOAD",
+        reason = "AutoPrestige download failed without a diagnostic.",
+        trace = "AutoPrestige download failed without a diagnostic.",
+    }
+    abortBoot("AutoPrestige", failure.stage, failure.reason, failure.trace)
     return
 end
 if not autoPrestigeSource:find(EXPECTED_AUTO_PRESTIGE_BUILD, 1, true) then
-    local reason = "AutoPrestige source does not match the expected R18 no-LearnSkill/storyline-recovery build; refusing stale source."
+    local reason = "AutoPrestige source does not contain the expected build marker; refusing stale source."
     abortBoot("AutoPrestige", "VERSION CHECK", reason, reason)
     return
 end
-LOG("DOWNLOAD", "AutoPrestige build marker verified: " .. EXPECTED_AUTO_PRESTIGE_BUILD:gsub("^Build ", ""))
+LOG("DOWNLOAD", "AutoPrestige build marker verified: " .. EXPECTED_AUTO_PRESTIGE_BUILD)
 
 local compiler = loadstring or load
 if type(compiler) ~= "function" then
@@ -1292,6 +1417,7 @@ if not autoPrestigeFunc then
     abortBoot("AutoPrestige", "COMPILE", tostring(autoPrestigeCompileErr), tostring(autoPrestigeCompileErr))
     return
 end
+saveValidatedSource("AutoPrestige.lua", autoPrestigeSource)
 LOG("COMPILE", "AutoPrestige.lua compiled successfully")
 
 -- ============================================================
