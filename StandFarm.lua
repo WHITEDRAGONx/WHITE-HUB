@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R28-MIH-RETRY-PRESERVE-STAND
+-- STAND-FARM-20261201-R29-MIH-SHOP-PURCHASE-MONEY-FARM
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -2189,20 +2189,8 @@ local function loop(token, mode)
                 continue
             end
 
-            local ribCageName="Rib Cage of The Saint's Corpse"
-            if inventory:Count(ribCageName)<1 and config:Get("StandFarmAutoRestock")==true then
-                log("INFO","Auto MIH: using shared Item Farm restock for the missing Rib Cage")
-                local stocked,stockReason,changed=ensureItem(token,ribCageName)
-                if not active(token) then break end
-                if not stocked then
-                    if awaitingTransfer then break end
-                    deferMIHRetry("Could not restock the Rib Cage required for Heaven Dimension: "..tostring(stockReason),15)
-                    continue
-                end
-                if changed then continue end
-            end
-
-            log("INFO","Auto MIH: C-Moon preserved; starting Heaven's Plan boss sequence")
+            log("INFO","Auto MIH: C-Moon preserved; the shared MIH shop/money stage will buy every missing Saint's Corpse part")
+            log("INFO","Auto MIH: starting Heaven's Plan progression")
             local made,mihReason=combatFarm:RunMIHFinal()
             if not active(token) then break end
             if not made or readStand()~="Made in Heaven" then
@@ -2385,7 +2373,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R28-MIH-RETRY-PRESERVE-STAND; Auto MIH retries without stopping Stand Farm")
+    log("INFO","Build STAND-FARM-20261201-R29-MIH-SHOP-PURCHASE-MONEY-FARM; Auto MIH retries without stopping Stand Farm")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
