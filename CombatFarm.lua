@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R32-MIH-DIO-QUEST-AUTHORITATIVE
+-- COMBAT-STANDFARM-20261201-R33-MIH-DIMENSION-SESSION-CHECKPOINT
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -57,6 +57,7 @@ end
 
 local activeMode = nil
 local mihShopRetryAfter = {}
+local mihDimensionEnteredRuntime = false
 local isRunning = false
 local stopRequested = false
 local runId = 0
@@ -425,8 +426,9 @@ local function goToSafeSpot(reason, preserveCamera, forceTeleport)
 end
 
 function CombatFarm:Init(Modules)
+    mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R32-MIH-DIO-QUEST-AUTHORITATIVE; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R33-MIH-DIMENSION-SESSION-CHECKPOINT; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -3146,8 +3148,8 @@ function CombatFarm:RunMIHFinal()
     end
 
     local function enterHeavenDimension()
-        if _config:Get("StandFarmMIHDimensionEntered")==true then
-            return true,"Heaven Dimension entry already confirmed for this progression"
+        if mihDimensionEnteredRuntime then
+            return true,"Heaven Dimension entry already confirmed in this runtime"
         end
         local moved,moveInfo=community:TeleportToPreset("Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
         if not moved then
@@ -3158,9 +3160,9 @@ function CombatFarm:RunMIHFinal()
         if not entered then
             return false,"Jotaro Tallest Peak Path to Heaven dialogue did not complete: "..tostring(entryInfo)
         end
-        _config:Set("StandFarmMIHDimensionEntered",true)
+        mihDimensionEnteredRuntime=true
         _config:Set("StandFarmMIHDioQuestAccepted",false)
-        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro Tallest Peak handoff completed; Heaven Dimension entry checkpoint saved")
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro Tallest Peak handoff completed; session-only Heaven Dimension checkpoint saved")
         return true,entryInfo
     end
 
@@ -3398,7 +3400,7 @@ function CombatFarm:RunMIHFinal()
         _config:Set("StandFarmMIHGateAccepted",false)
         _config:Set("StandFarmMIHDiscStarted",false)
         _config:Set("StandFarmMIHBoneStarted",false)
-        _config:Set("StandFarmMIHDimensionEntered",false)
+        mihDimensionEnteredRuntime=false
         _config:Set("StandFarmMIHDioQuestAccepted",false)
         _config:Set("StandFarmMIHBaseBoneCount",nil)
         _config:Set("StandFarmMIHBaseDiscCount",nil)
