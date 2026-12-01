@@ -839,6 +839,7 @@ function RemoteAudit:SetEnabled(value)
     if self._enabled and changed then
         local ok, stats = pcall(self.Scan, self)
         if not ok then
+            self._enabled = false
             self:_write("WARN", "RemoteAudit", "Capture enabled but remote scan failed: " .. tostring(stats))
             return false
         end
@@ -874,10 +875,9 @@ function RemoteAudit:Init(Modules)
     if player then
         local function watchCharacter(character)
             if character then
+                -- DescendantAdded keeps the character map current. Do not launch
+                -- a full ReplicatedStorage scan on every respawn.
                 self:_watchRoot(character)
-                task.defer(function()
-                    if self._running then self:Scan() end
-                end)
             end
         end
         if player.Character then watchCharacter(player.Character) end
