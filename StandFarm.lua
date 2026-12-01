@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R29-MIH-SHOP-PURCHASE-MONEY-FARM
+-- STAND-FARM-20261201-R30-OFFICIAL-TIERLIST-V181-PROTECTION
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -105,287 +105,13 @@ local function sameOrderedNames(a, b)
     return true
 end
 
-local function normalizedSkinName(value)
-    return tostring(value or ""):lower():gsub("[^%w]", "")
-end
-
--- Community trading-value snapshot: MrGuider's YBA V1.83 chart, updated
--- 2026-11-26. "Valuable" means A-tier or above (901+ points).
--- Unlisted names are not assumed cheap; they are protected conservatively.
-local VALUABLE_SKINS = [[
-Crazy Overseer Requiem
-Wendigo
-Made in Christmas Future
-Go/Jo
-Mirage of Phantoms
-Bride’s Requiem
-Revenant Diamond
-The Waifu
-Shadow The World
-Aang
-SCP-106
-Candy Cane World
-The Bunny Devil
-Ghostface
-Horseman of Heaven
-The Waifu Over Heaven
-Fused Zamasu
-Crazy Overseer
-Chopper
-Crazy Idol Requiem
-Fury Nautilodaunt
-Xenoraptor
-Bloodthirster
-The Doorman
-Nah I’d Win
-Booette
-Scarecrow
-Snake of Christmas Past
-The Grinch
-Light Bringer
-Mecha Diamond
-Diamondhead
-Grim Reaper
-Haunted Jack-O-Platinum
-Nether Report
-Korra
-Zeus (GOW)
-Bondrewd
-Diva Down
-Scary TWAU
-Buggy D. Clown
-Shadow The Waifu
-Snow Golem
-Sheared Snow Golem
-Roasted Turkey
-Helsing’s Crossbow
-Retro The World Over Heaven
-Ghost World
-Devil’s Moon
-Merry & Sweet
-Wispy Willow
-Tomb Crypt Tusk
-Jack-o-Platinum
-Pilgrim Platinum
-Festive World
-Festive Platinum
-FrostBite
-Crazy Sapphire Requiem
-Gilded Diamond
-Bell Pepper
-Electric Turkey
-Shanks
-Mr Jukes Angels
-The World Under Hell
-Killer Queen: Bites the Ice
-King Peppermint
-Tyrant Crimson
-Jester Crimson
-Pumpkin Patch
-Festive Free
-King Krampus
-Moon of Christmas Present
-Spirit Bomb Sword
-Arlong
-Neon Ascension Diamond
-Weather Reporter
-Zeus (OP)
-Nautilodaunt
-Cthulhu
-Tusk Dark Determination
-Hollow Ace
-The Noob Over Heaven
-Spearmint Chariot
-Sumo World
-The Gifter
-Vexus Crimson
-One Above All
-Jade Serenity
-Volcanic Diamond
-Undead Flare
-Blade of The Exile
-Joe’s Pride
-Headhunter
-Whisper
-Aerosleigh
-STW Alternate
-Sumo Platinum
-Cornsnake
-Polar President
-Golden Retribution
-The Nutcracker
-Holiday Tangle
-Astral Enigma
-Sukuna
-Rouge Ninja
-Ice Cold Chilli Pepper
-Cursed Aero Platinum
-Made in Pibble
-Dead Experience
-Crimson Mist
-Zenitsu
-Killua
-Autumn Vines
-Cream Nog
-Crazy Idol
-Elizabeth Liones
-Sakara
-Glacier Trackstar
-Stormy
-Weathersnake
-Mermaid
-Deep Sea Diver
-Heaven ACT 4
-Smelter Chariot
-]]
-
-local KNOWN_NONVALUABLE_SKINS = [[
-Hierophant Frost
-Tākoizu Dragon
-Yuki Tsukumo
-TWAU Over Heaven
-Doodle Bop
-Undead Hand
-Shadow Killer Queen
-Elf Pistol
-Comic Venom Spider-Man
-Forged by Hell
-Goku Black
-Pyro
-SCP-049
-Casull
-Gummy Worm
-Lord Boros
-Vela Nova
-The Control Devil
-Scary Monsters: The World Alternate Universe
-Hidden Leaf Hero
-Neco Arc
-Deadeye Drifter
-Spunch Bop
-Luffy Gear 4
-Ace
-Mr. Tentacles
-Elucidator & Dark Repulser
-Star Waifu: The World
-Digital Star Platinum
-Golden Frieza
-Charged Creeper Queen
-King of The End
-Sailor S&W
-Deimos Crimson
-Anime WR
-Manga WR
-Bubblegum Diver Down
-Manga Diver Down
-The World’s Greatest High
-The Waifu v2
-Megumin
-MCU Spider-Man
-Venom
-Tsunate
-Mr. Pekin
-Hexed Spirit Requiem
-Volcanic Spirit Requiem
-Asuna
-Thanos
-Biblically Accurate Experience
-Molted Chariot
-Scary Monsters: Retro The World
-D4She
-Train To Hell
-The Waifu Alternate Universe
-Pillage & Plunder
-Star Platinum: Stone Ocean
-Magician’s Red Over Heaven
-Muffet
-Kanshou & Bakuya
-Kikoku
-Devil Pepper
-The Plague Doctor
-OVA The World
-Jade Peace
-Deimos Queen
-Creeper Queen
-OVA Emperor
-Stone Platinum
-Deimos Snake
-OVA Platinum
-Baseball Platinum
-Star Waifu
-Misaka Mikoto
-Yuji Itadori
-O5 Keycard
-Warhammer Titan
-Manga Crimson
-Scarlet Queen
-Ghost Chariot
-Scary Monsters: The World
-Triangle Guard
-Neo WORLD
-Soft & Starry
-Sorcerer’s Red
-Eldritch Green
-Sasageyo
-Nocturne
-The World 2
-Shining Ruby
-Killer Reveal
-Nerf Jolt
-Aerosmith Over Heaven
-Rock Unleashed
-Gold Platinum
-Action Figure Platinum
-Charmy Green
-Vinegar Crimson
-Heaven Spirit
-All-Starsnake
-Mintsnake
-Uber Spy
-Chromo Hando
-Female Hando
-The World: Ultimate
-Magellan
-Mr. Joestar
-Reverse Monsters
-Devil4C
-Cracked WORLD
-Golden & Wet
-Emperor
-Star Striped Eagle
-Anti Umbral
-Tentacle Purple
-Tentacle Yellow
-Tentacle Black
-Linked Sword
-Glock-18
-OVA Silver Chariot
-The Other Hand
-Actually Red Hot Chili Pepper
-Vanilla Ice Cream
-Toy Sticky Fingers
-Pinky Fingers
-Ms. Aerosmith
-Virus Vessel
-Frozone
-Holly’s Sickness
-Old President
-Nonosama Bo
-]]
-
-local valuableSkinNames, knownNonvaluableSkinNames = {}, {}
-for name in VALUABLE_SKINS:gmatch("[^\r\n]+") do
-    valuableSkinNames[normalizedSkinName(name)] = true
-end
-for name in KNOWN_NONVALUABLE_SKINS:gmatch("[^\r\n]+") do
-    knownNonvaluableSkinNames[normalizedSkinName(name)] = true
-end
-
+-- Official Trading Tier List v1.81 is the source of truth for Stand Farm protection.
+-- Unlisted skins return nil and remain conservatively protected when Keep Valuable Skin is ON.
 local function valuableSkinClass(skin)
-    local key = normalizedSkinName(skin)
-    if valuableSkinNames[key] then return true end
-    if knownNonvaluableSkinNames[key] then return false end
-    return nil -- unknown skins must not be discarded when protection is enabled
+    if not catalog or type(catalog.IsValuableSkin)~="function" then return nil end
+    local ok,value=pcall(catalog.IsValuableSkin,catalog,skin)
+    if not ok then return nil end
+    return value
 end
 
 local function log(level, message)
@@ -2373,7 +2099,16 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R29-MIH-SHOP-PURCHASE-MONEY-FARM; Auto MIH retries without stopping Stand Farm")
+    log("INFO","Build STAND-FARM-20261201-R30-OFFICIAL-TIERLIST-V181-PROTECTION; Keep Valuable Skin uses the official 255-skin points catalog")
+    local tierInfo=nil
+    if catalog and type(catalog.GetTierCatalogInfo)=="function" then
+        local ok,value=pcall(catalog.GetTierCatalogInfo,catalog)
+        if ok then tierInfo=value end
+    end
+    if tierInfo then
+        log("INFO",("Official YBA Trading Tier List %s loaded: %d skins; A-tier+ protection starts at %s points")
+            :format(tostring(tierInfo.version),tonumber(tierInfo.count) or 0,tostring(tierInfo.valuableFloor or 925)))
+    end
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
