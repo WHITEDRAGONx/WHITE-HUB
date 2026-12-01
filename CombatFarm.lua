@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R25-PUCCI-REMOTE-MIH-OWNERSHIP
+-- COMBAT-STANDFARM-20261201-R26-PUCCI-REMOTE-ALL-STAGES
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R25-PUCCI-REMOTE-MIH-OWNERSHIP
+-- COMBAT-STANDFARM-20261201-R26-PUCCI-REMOTE-ALL-STAGES
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -414,7 +414,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R25-PUCCI-REMOTE-MIH-OWNERSHIP; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R26-PUCCI-REMOTE-ALL-STAGES; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2835,16 +2835,26 @@ function CombatFarm:RunMIHFinal()
         _config:Set("StandFarmMIHBaseDiscCount",baselineDisc)
     end
 
+    local function triggerPucciDialogue()
+        local character=Player.Character
+        local remote=character and character:FindFirstChild("RemoteEvent")
+        local dialogueRoot=ReplicatedStorage:FindFirstChild("Dialogue")
+        local pucciDialogue=dialogueRoot and dialogueRoot:FindFirstChild("Pucci")
+        if not remote or not remote:IsA("RemoteEvent") then return false end
+        if not pucciDialogue then return false end
+        auditedFire(remote,"PromptTriggered",pucciDialogue)
+        return true
+    end
+
     local function talk(prompt,promptName,label)
-        local moved,moveInfo=false,"Community live-NPC teleport is unavailable"
-        if tostring(promptName):lower():find("pucci",1,true) then
-            moved,moveInfo=community:TeleportToNPC("Enrico Pucci (Heaven's Plan)",true,"StandFarmAutoMIH")
-            if moved then
-                task.wait(0.15)
-                prompt=standFarmPrompt("Enrico Pucci (Heaven's Plan)")
-                    or standFarmPrompt("Pucci [Lvl. 40+]")
-                    or standFarmPrompt("Enrico Pucci")
-            end
+        local isPucci=tostring(promptName):lower():find("pucci",1,true)~=nil
+        local triggerCallback=nil
+        local moved,moveInfo=true,""
+        if isPucci then
+            -- The live Pucci NPC has no reliable streamed world anchor in this
+            -- server. Use the exact PromptTriggered remote observed in SimpleSpy.
+            prompt=nil
+            triggerCallback=triggerPucciDialogue
         elseif tostring(promptName):lower():find("jotaro",1,true) then
             moved,moveInfo=community:TeleportToPreset("Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
             if moved then
@@ -2855,16 +2865,16 @@ function CombatFarm:RunMIHFinal()
         if not moved then
             return false,"Could not reach "..tostring(promptName)..": "..tostring(moveInfo)
         end
-        if not prompt or not prompt.Parent then
+        if not triggerCallback and (not prompt or not prompt.Parent) then
             return false,"Live "..tostring(promptName).." quest prompt is not streamed after reaching the NPC"
         end
         local intentTerms
-        if tostring(promptName):lower():find("pucci",1,true) then
+        if isPucci then
             intentTerms={"heaven","made in heaven","jotaro's disc","dio's bone"}
         elseif tostring(promptName):lower():find("jotaro",1,true) then
             intentTerms={"heaven","jotaro","joe","dio","bone","corpse"}
         end
-        return runPromptDialogueFast(prompt,token,nil,5.0,label,"StandFarm",intentTerms)
+        return runPromptDialogueFast(prompt,token,nil,5.0,label,"StandFarm",intentTerms,triggerCallback)
     end
 
     local function missingCorpseParts()
