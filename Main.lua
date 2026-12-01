@@ -1203,7 +1203,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R3-MULTI-CONSUMABLE-KEEP-VALUABLE",
+        expectedMarker = "STAND-FARM-20261201-R4-WORTHINESS-ALL-CONSUMABLES-NO-TELEPORT",
     },
     {
         key = "GameFeatures",
