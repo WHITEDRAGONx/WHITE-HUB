@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R23-AUTO-REQUiem-TARGET-FILTER
+-- STAND-FARM-20261201-R24-CLEANHOP-TRANSFER-REASONS
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1559,7 +1559,12 @@ local function restockHop(token, name)
     end
 
     local function destination(id)
-        if transferFailed or not guarded() then return false end
+        if transferFailed then
+            return false,"TeleportInitFailed was already reported for this attempt"
+        end
+        if not guarded() then
+            return false,"Stand/skin/ownership guard no longer allows the restock transfer"
+        end
         local visited={}
         for i,job in ipairs(baseVisited) do visited[i]=job end
         visited[#visited+1]=tostring(game.JobId)
@@ -1581,8 +1586,19 @@ local function restockHop(token, name)
             pityLimit=tonumber(config:Get("StandFarmPityLimit")) or 0,
             stand=standValue,pity=readPity(),metrics=metricSnapshot()
         }
-        if not transfer:Issue(issuedRecord) then return false end
-        return guarded()
+        local issued,issueReason=transfer:Issue(issuedRecord)
+        if not issued then
+            return false,"StandTransfer refused the resume record: "..tostring(issueReason)
+        end
+        if not guarded() then
+            local invalidated,clearOk=pcall(function() return transfer:Invalidate() end)
+            local reason="Stand/skin/ownership guard changed while the resume record was issued"
+            if not invalidated or clearOk~=true then
+                reason=reason.."; unused transfer record could not be invalidated"
+            end
+            return false,reason
+        end
+        return true
     end
 
     config:Set("StandFarmRestockPendingItem",name)
@@ -2159,7 +2175,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R23-AUTO-REQUiem-TARGET-FILTER; evolved Stands obey the regular target list")
+    log("INFO","Build STAND-FARM-20261201-R24-CLEANHOP-TRANSFER-REASONS; Auto Restock reports rejected transfer reasons")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
