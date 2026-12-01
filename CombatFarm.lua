@@ -1,5 +1,6 @@
 -- =====================
 -- CombatFarm.lua
+-- COMBAT-STANDFARM-20261201-R13-REQUiem-MIH-PROGRESSION
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -9,6 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
+-- COMBAT-STANDFARM-20261201-R13-REQUiem-MIH-PROGRESSION
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -290,6 +292,8 @@ local function ensureStandSummoned(character)
         return isRunning and not stopRequested and token==runId and Player.Character==character
             and (not _config or (activeMode=="NPC" and _config:Get("NPCFarmEnabled")==true)
                 or (activeMode=="Quest" and _config:Get("QuestFarmEnabled")==true)
+                or (activeMode=="StandFarm" and _config:Get("StandFarmEnabled")==true
+                    and (_config:Get("StandFarmAutoRequiem")==true or _config:Get("StandFarmAutoMIH")==true))
                 or (activeMode=="AutoPrestige" and _config:Get("AutoPrestige")==true
                     and env.AutoPrestigeEnabled==true))
     end
@@ -404,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] Build COMBAT-AUTOPRESTIGE-20261129-R11-PRESTIGE-REBIND; Hamon bind refreshed per Prestige, NPC M1 pacing unchanged")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R13-REQUiem-MIH-PROGRESSION; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -527,6 +531,35 @@ local function getClosestNPC(npcName, excludeTarget)
     return closest
 end
 
+local function normalizeCombatName(value)
+    return tostring(value or ""):lower():gsub("%s*%[lvl%.?%s*%d+%+?%]%s*", "")
+        :gsub("[^%w]", "")
+end
+
+local function getClosestNPCByAliases(names)
+    local wanted = {}
+    if type(names) == "string" then names = {names} end
+    for _, name in ipairs(names or {}) do
+        wanted[normalizeCombatName(name)] = true
+    end
+    local closest, closestDist = nil, math.huge
+    local hrp = _movement and _movement:GetCharacter("HumanoidRootPart")
+    local living = workspace:FindFirstChild("Living")
+    if not hrp or not living then return nil end
+    for _, npc in ipairs(living:GetChildren()) do
+        if isNPCAlive(npc) and wanted[normalizeCombatName(npc.Name)] then
+            local root = npc:FindFirstChild("HumanoidRootPart")
+            if root then
+                local distance = (hrp.Position - root.Position).Magnitude
+                if distance < closestDist then
+                    closest, closestDist = npc, distance
+                end
+            end
+        end
+    end
+    return closest
+end
+
 local function isTokenActive(token, expectedMode)
     if stopRequested or token ~= runId then return false end
     if expectedMode and activeMode ~= expectedMode then return false end
@@ -539,6 +572,16 @@ local function isTokenActive(token, expectedMode)
         end
         if activeMode == "Quest" and _config:Get("QuestFarmEnabled") ~= true then
             return false
+        end
+        if activeMode == "StandFarm" then
+            if _config:Get("StandFarmEnabled")~=true
+                or (_config:Get("StandFarmAutoRequiem")~=true and _config:Get("StandFarmAutoMIH")~=true)
+                or _config:Get("FarmEnabled")==true
+                or _config:Get("NPCFarmEnabled")==true
+                or _config:Get("QuestFarmEnabled")==true
+                or _config:Get("AutoPrestige")==true then
+                return false
+            end
         end
         if activeMode == "AutoPrestige" then
             local env=getgenv and getgenv() or _G
@@ -593,7 +636,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local questProgressBefore, questMaxBefore = nil, nil
     local isAutoPrestigeVampire = activeMode == "AutoPrestige" and targetName == "Vampire"
     local isAutoPrestigeNPCCombat = activeMode == "AutoPrestige" and targetKind ~= "Player"
-    if activeMode == "Quest" or isAutoPrestigeVampire then
+    if activeMode == "Quest" or activeMode == "StandFarm" or isAutoPrestigeVampire then
         questProgressBefore, questMaxBefore = readQuestState()
     end
 
@@ -1057,12 +1100,13 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
     local chainedToNext = false
     local questFinishedNow = false
-    if killed and (activeMode == "Quest" or isAutoPrestigeVampire) then
+    if killed and (activeMode == "Quest" or activeMode == "StandFarm" or isAutoPrestigeVampire) then
         local progress, maxProgress = readQuestState()
         questFinishedNow = ((maxProgress or 0) > 0 and (progress or 0) >= (maxProgress or 0))
     end
 
-    if killed and targetKind ~= "Player" and token == runId and isTokenActive(token) and not questFinishedNow then
+    if killed and targetKind ~= "Player" and activeMode ~= "StandFarm"
+        and token == runId and isTokenActive(token) and not questFinishedNow then
         local nextTarget = getClosestNPC(targetName, target)
         local nextHRP = nextTarget and nextTarget:FindFirstChild("HumanoidRootPart")
         if nextTarget and nextHRP and hrp and hrp.Parent then
@@ -1404,7 +1448,7 @@ local function findQuestPrompt(questName)
     return bestScore > 0 and best or nil
 end
 
-local function acceptQuest(questName, token)
+local function acceptQuest(questName, token, expectedMode)
     if questOnCooldown and tick() < cooldownUntil then
         local remaining = math.ceil(cooldownUntil - tick())
         moduleLog("INFO", "[CombatFarm] Quest on cooldown, waiting " .. remaining .. " seconds.")
@@ -1444,7 +1488,7 @@ local function acceptQuest(questName, token)
         local hold = nil
         pcall(function() hold = _movement:Freeze() end)
 
-        local okTurn, turnInfo = runPromptDialogueFast(prompt, token, nil, 4.00, "Quest turn-in")
+        local okTurn, turnInfo = runPromptDialogueFast(prompt, token, nil, 4.00, "Quest turn-in", expectedMode or "Quest")
 
         if hold then
             pcall(function() _movement:Unfreeze(hold) end)
@@ -1468,7 +1512,7 @@ local function acceptQuest(questName, token)
                 return true
             end
             task.wait(0.005)
-        until tick() >= settleUntil or not isTokenActive(token, "Quest")
+        until tick() >= settleUntil or not isTokenActive(token, expectedMode or "Quest")
 
         beforeProgress, beforeMax = readQuestState()
         previousCompleted = (beforeMax or 0) > 0 and (beforeProgress or 0) >= (beforeMax or 0)
@@ -1492,7 +1536,7 @@ local function acceptQuest(questName, token)
             end
         end
         local okFast, fastInfo = runPromptDialogueFast(
-            prompt, token, completionCheck, 4.00, "Quest accept")
+            prompt, token, completionCheck, 4.00, "Quest accept", expectedMode or "Quest")
 
         if okFast then
             local p, m = readQuestState()
@@ -1526,7 +1570,7 @@ local function acceptQuest(questName, token)
     local internalStages = 0
     local fallbackClicks = 0
 
-    while tick() < deadline and isTokenActive(token, "Quest") do
+    while tick() < deadline and isTokenActive(token, expectedMode or "Quest") do
         local progress, maxProgress = readQuestState()
         local nowActive = (maxProgress or 0) > 0 and (progress or 0) < (maxProgress or 0)
         if nowActive and (not isQuestSwitch or internalStages > 0 or fallbackClicks > 0) then
@@ -1637,7 +1681,7 @@ end
 -- objective is complete. DialogueAnalyzer mapped Dio/Jotaro's final page as
 -- Option1 = "Very well." using the same ClientFunctions:2063 callback used by
 -- Merchant and quest acceptance. Hide and clear it before re-taking the quest.
-runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label)
+runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, expectedMode)
     if not prompt then return false, "missing ProximityPrompt" end
 
     waitTimeout = math.max(0.75, tonumber(waitTimeout) or 3.50)
@@ -1741,7 +1785,7 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label)
         local optionAdvances = 0
         local continueAdvances = 0
 
-        while tick() < deadline and isTokenActive(token, "Quest") do
+        while tick() < deadline and isTokenActive(token, expectedMode or "Quest") do
             if type(isComplete) == "function" then
                 local okDone, done = pcall(isComplete)
                 if okDone and done == true then
@@ -1860,7 +1904,7 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label)
     end
 
     local appearDeadline = tick() + math.min(waitTimeout, 3.50)
-    while not gui and tick() < appearDeadline and isTokenActive(token, "Quest") do
+    while not gui and tick() < appearDeadline and isTokenActive(token, expectedMode or "Quest") do
         if type(isComplete) == "function" then
             local okDone, done = pcall(isComplete)
             if okDone and done == true then
@@ -2330,6 +2374,558 @@ function CombatFarm:DefeatTarget(targetName,onStep)
     return false,"Target not defeated yet"
 end
 
+
+local function standFarmModeActive()
+    return _config and _config:Get("StandFarmEnabled")==true
+        and (_config:Get("StandFarmAutoRequiem")==true or _config:Get("StandFarmAutoMIH")==true)
+end
+
+local function startStandFarmCombat(label)
+    if not standFarmModeActive() then return nil, "Stand Farm progression is disabled" end
+    if isRunning or activeMode~=nil or outstandingTasks>0 then
+        return nil, ("CombatFarm busy (mode=%s running=%s tasks=%s)")
+            :format(tostring(activeMode),tostring(isRunning),tostring(outstandingTasks))
+    end
+    runId=runId+1
+    local token=runId
+    stopRequested=false
+    activeMode="StandFarm"
+    isRunning=true
+    pauseItemFarmForCombat()
+    moduleLog("INFO","[CombatFarm][StandFarm] "..tostring(label))
+    return token
+end
+
+local function finishStandFarmCombat(token, reason)
+    if token~=runId then return end
+    isRunning=false
+    activeMode=nil
+    stopRequested=false
+    if _movement then
+        pcall(function() _movement:SetNoclip(false) end)
+        pcall(function() _movement:ClearFocus() end)
+        pcall(function() _movement:FixCamera() end)
+    end
+    resumeItemFarmAfterCombat()
+    if reason and reason~="" then
+        moduleLog("INFO","[CombatFarm][StandFarm] "..tostring(reason))
+    end
+end
+
+local function standFarmPrompt(promptName)
+    local prompt=findQuestPrompt(promptName)
+    if prompt then return prompt end
+    -- Exact NPC-name fallback for models whose prompt ancestry omits the level suffix.
+    local dialogues=workspace:FindFirstChild("Dialogues")
+    if not dialogues then return nil end
+    local wanted=normalizeCombatName(promptName)
+    local best,bestScore=nil,-1
+    for _,instance in ipairs(dialogues:GetDescendants()) do
+        if instance:IsA("ProximityPrompt") then
+            local ancestry=normalizeCombatName(instance:GetFullName())
+            local objectText=normalizeCombatName(instance.ObjectText)
+            local score=0
+            if ancestry:find(wanted,1,true) then score=score+100 end
+            if objectText==wanted then score=score+80 end
+            if objectText~="" and wanted:find(objectText,1,true) then score=score+30 end
+            if score>bestScore then best,bestScore=instance,score end
+        end
+    end
+    return bestScore>0 and best or nil
+end
+
+local function runStandFarmDialogue(promptName,label)
+    local token,reason=startStandFarmCombat(label)
+    if not token then return false,reason end
+    local ok,result=false,"NPC prompt not found: "..tostring(promptName)
+    local prompt=standFarmPrompt(promptName)
+    if prompt and isTokenActive(token,"StandFarm") then
+        ok,result=runPromptDialogueFast(prompt,token,nil,5.0,label or promptName,"StandFarm")
+    end
+    if token==runId then finishStandFarmCombat(token,ok and "NPC dialogue completed" or tostring(result)) end
+    return ok,result
+end
+
+local function readPucciObjectiveText()
+    local gui=Player:FindFirstChild("PlayerGui")
+    local hud=gui and (gui:FindFirstChild("HUD") or gui)
+    local parts={}
+    for _,obj in ipairs(hud and hud:GetDescendants() or {}) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Visible then
+            local value=tostring(obj.Text or "")
+            if value~="" and #value<500 then parts[#parts+1]=value:lower() end
+        end
+    end
+    return table.concat(parts," | ")
+end
+
+local function pucciTargetForState(progress,maxProgress)
+    local text=readPucciObjectiveText()
+    if text:find("alpha thug",1,true) then return "Alpha Thug" end
+    if text:find("corrupt police",1,true) then return "Corrupt Police" end
+    if text:find("zombie henchman",1,true) then return "Zombie Henchman" end
+    if text:find("vampire",1,true) then return "Vampire" end
+    if text:find("thug",1,true) then return "Thug" end
+    local fixed={
+        [30]="Thug", [25]="Alpha Thug", [20]="Corrupt Police",
+        [15]="Zombie Henchman", [10]="Vampire",
+    }
+    if fixed[maxProgress] then return fixed[maxProgress] end
+    if maxProgress==100 then
+        if progress<30 then return "Thug" end
+        if progress<55 then return "Alpha Thug" end
+        if progress<75 then return "Corrupt Police" end
+        if progress<90 then return "Zombie Henchman" end
+        if progress<100 then return "Vampire" end
+    end
+    return nil
+end
+
+function CombatFarm:RunPucciGreenBabyQuest()
+    if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
+        return false,"Auto MIH is disabled"
+    end
+    if _inventory:Count("Green Baby")>0 then return true,"Green Baby already in inventory" end
+    local stats=Player:FindFirstChild("PlayerStats")
+    local level=stats and stats:FindFirstChild("Level")
+    local levelValue=level and tonumber(level.Value) or 0
+    if levelValue<40 then return false,"Pucci's first quest requires Level 40; current Level="..tostring(levelValue) end
+    if _inventory:Count("Dio's Diary")<1 then return false,"Missing DIO's Diary; Pucci will not start the Green Baby quest" end
+
+    local token,reason=startStandFarmCombat("Pucci Green Baby chain — shared Quest/NPC combat")
+    if not token then return false,reason end
+    local success=false
+    local failure=nil
+    local QUEST_NAME="Pucci [Lvl. 40+]"
+    local prompt=standFarmPrompt(QUEST_NAME)
+    if not prompt then
+        failure="Pucci's live quest prompt is not streamed; no guessed prompt was used"
+    else
+        local progress,maxProgress=readQuestState()
+        progress,maxProgress=tonumber(progress) or 0,tonumber(maxProgress) or 0
+        local activeIncomplete=maxProgress>0 and progress<maxProgress
+        local hudText=readPucciObjectiveText()
+        local objectiveKnown=pucciTargetForState(progress,maxProgress)~=nil
+        if activeIncomplete and sessionQuestName~=QUEST_NAME
+            and not objectiveKnown and not hudText:find("sinner",1,true) then
+            failure=("Another quest appears active (%s/%s); finish or turn it in before Auto MIH")
+                :format(tostring(progress),tostring(maxProgress))
+        else
+            if not activeIncomplete then
+                moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Opening Pucci's Green Baby quest; DIO's Diary is present")
+                local accepted,acceptInfo=runPromptDialogueFast(prompt,token,function()
+                    local p,m=readQuestState()
+                    return (tonumber(m) or 0)>0 and (tonumber(p) or 0)<(tonumber(m) or 0)
+                end,5.0,"Pucci Green Baby quest accept","StandFarm")
+                if not accepted then
+                    failure="Pucci quest acceptance was not confirmed: "..tostring(acceptInfo)
+                else
+                    sessionQuestName=QUEST_NAME
+                    questCompleted=false
+                end
+            else
+                sessionQuestName=QUEST_NAME
+            end
+
+            local stageTurns=0
+            while not failure and isTokenActive(token,"StandFarm") do
+                if _inventory:Count("Green Baby")>0 then
+                    success=true
+                    break
+                end
+                local p,m=readQuestState()
+                p,m=tonumber(p) or 0,tonumber(m) or 0
+                if m<=0 then
+                    failure="Pucci quest progress is not active; refusing to attack without an objective"
+                    break
+                end
+                if p>=m then
+                    stageTurns=stageTurns+1
+                    if stageTurns>7 then
+                        failure="Pucci progression did not advance after 7 verified turn-ins"
+                        break
+                    end
+                    local beforeP,beforeM=p,m
+                    moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] Objective complete (%d/%d); returning to Pucci")
+                        :format(p,m))
+                    local turned,turnInfo=runPromptDialogueFast(prompt,token,nil,5.0,"Pucci objective turn-in","StandFarm")
+                    if not turned then
+                        failure="Pucci turn-in dialogue did not complete: "..tostring(turnInfo)
+                        break
+                    end
+                    local changed=false
+                    local deadline=tick()+6
+                    repeat
+                        if _inventory:Count("Green Baby")>0 then
+                            success=true
+                            break
+                        end
+                        local nextP,nextM=readQuestState()
+                        nextP,nextM=tonumber(nextP) or 0,tonumber(nextM) or 0
+                        if nextM~=beforeM or nextP~=beforeP then
+                            changed=true
+                            break
+                        end
+                        task.wait(0.1)
+                    until tick()>=deadline or not isTokenActive(token,"StandFarm")
+                    if success then break end
+                    if not changed then
+                        failure="Pucci dialogue closed but the next objective/Green Baby was not confirmed; no repeated dialogue"
+                        break
+                    end
+                    sessionQuestName=QUEST_NAME
+                else
+                    local targetName=pucciTargetForState(p,m)
+                    if not targetName then
+                        failure=("Unknown Pucci objective progress %d/%d; no NPC target was guessed"):format(p,m)
+                        break
+                    end
+                    local target=getClosestNPC(targetName)
+                    local spawnDeadline=tick()+90
+                    local nextLog=tick()+20
+                    while isTokenActive(token,"StandFarm") and not target and tick()<spawnDeadline do
+                        if tick()>=nextLog then
+                            nextLog=tick()+20
+                            moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Waiting for exact NPC spawn: "..targetName)
+                        end
+                        task.wait(0.25)
+                        target=getClosestNPC(targetName)
+                    end
+                    if not isTokenActive(token,"StandFarm") then break end
+                    if not target then
+                        failure="Timed out waiting for Pucci objective NPC: "..targetName
+                        break
+                    end
+                    moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] XenonLock target=%s | progress=%d/%d")
+                        :format(targetName,p,m))
+                    local killedOk,killed=pcall(killTarget,targetName,token,nil,target)
+                    if not killedOk or killed~=true then
+                        failure="Shared NPC combat did not confirm "..targetName..": "..tostring(killed)
+                        break
+                    end
+                    local credited=false
+                    local creditDeadline=tick()+4
+                    repeat
+                        local nextP,nextM=readQuestState()
+                        nextP,nextM=tonumber(nextP) or 0,tonumber(nextM) or 0
+                        if nextP>p or nextM~=m or (nextM>0 and nextP>=nextM) then
+                            credited=true
+                            moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] Kill credit confirmed | %s -> %s/%s")
+                                :format(targetName,tostring(nextP),tostring(nextM)))
+                            break
+                        end
+                        task.wait(0.05)
+                    until tick()>=creditDeadline or not isTokenActive(token,"StandFarm")
+                    if not credited then
+                        failure="NPC died but Pucci quest progress did not change; stopping to avoid wrong-target farming"
+                        break
+                    end
+                end
+            end
+            if not success and not failure then failure="Stopped while running the Pucci Green Baby quest" end
+        end
+    end
+    if token==runId then finishStandFarmCombat(token,success and "Green Baby obtained" or tostring(failure or "Stopped")) end
+    return success,failure or (success and "Green Baby obtained" or "Pucci quest incomplete")
+end
+
+local function defeatOneStandFarmTarget(token,aliases,label,timeout)
+    local deadline=tick()+(tonumber(timeout) or 90)
+    local nextLog=tick()+20
+    local target=getClosestNPCByAliases(aliases)
+    while isTokenActive(token,"StandFarm") and not target and tick()<deadline do
+        if tick()>=nextLog then
+            nextLog=tick()+20
+            moduleLog("INFO","[CombatFarm][StandFarm] Waiting for boss/NPC: "..tostring(label))
+        end
+        task.wait(0.25)
+        target=getClosestNPCByAliases(aliases)
+    end
+    if not isTokenActive(token,"StandFarm") then return false,"Stopped" end
+    if not target then return false,"No live model matched the documented target: "..tostring(label) end
+    local exactName=tostring(target.Name)
+    moduleLog("INFO","[CombatFarm][StandFarm] XenonLock boss target confirmed: "..exactName)
+    local ok,result=pcall(killTarget,exactName,token,nil,target)
+    if not ok then return false,tostring(result) end
+    if result~=true then return false,"Shared XenonLock did not confirm the defeat of "..exactName end
+    return true
+end
+
+function CombatFarm:DefeatStandFarmTarget(aliases,label)
+    if type(aliases)=="string" then aliases={aliases} end
+    if type(aliases)~="table" or #aliases==0 then return false,"No exact target aliases supplied" end
+    local token,reason=startStandFarmCombat("One-target progression fight: "..tostring(label or aliases[1]))
+    if not token then return false,reason end
+    local ok,result=defeatOneStandFarmTarget(token,aliases,label or aliases[1],90)
+    if token==runId then finishStandFarmCombat(token,ok and "Target defeated" or tostring(result)) end
+    return ok,result
+end
+
+function CombatFarm:RunStandFarmDialogue(promptName,label)
+    return runStandFarmDialogue(promptName,label or promptName)
+end
+
+function CombatFarm:ExchangeRequiemArrow()
+    if not standFarmModeActive() or _config:Get("StandFarmAutoRequiem")~=true then
+        return false,"Auto Requiem is disabled"
+    end
+    local stats=Player:FindFirstChild("PlayerStats")
+    local prestige=stats and stats:FindFirstChild("Prestige")
+    local prestigeValue=prestige and tonumber(prestige.Value) or 0
+    if prestigeValue<1 then return false,"Requiem Arrow requires Prestige I" end
+    if _inventory:Count("Requiem Arrow")>0 then return true,"Requiem Arrow already available" end
+    if _inventory:Count("Mysterious Arrow")<1 then return false,"Need one Mysterious Arrow for Isabelle's exchange" end
+    if _inventory:GetMoney()<7500 then return false,"Need $7,500 for Isabelle's Requiem Arrow exchange" end
+
+    local token,reason=startStandFarmCombat("Isabelle Requiem Arrow exchange")
+    if not token then return false,reason end
+    local beforeReq=_inventory:Count("Requiem Arrow")
+    local beforeArrow=_inventory:Count("Mysterious Arrow")
+    local beforeMoney=_inventory:GetMoney()
+    local prompt=standFarmPrompt("Isabelle")
+    local ok,info=false,"Isabelle's prompt is not streamed"
+    if prompt then
+        ok,info=runPromptDialogueFast(prompt,token,function()
+            return _inventory:Count("Requiem Arrow")>beforeReq
+        end,6.0,"Isabelle Requiem Arrow exchange","StandFarm")
+    end
+    local deadline=tick()+5
+    while isTokenActive(token,"StandFarm") and tick()<deadline
+        and _inventory:Count("Requiem Arrow")<=beforeReq do
+        task.wait(0.1)
+    end
+    local obtained=_inventory:Count("Requiem Arrow")>beforeReq
+    local spentArrow=_inventory:Count("Mysterious Arrow")<beforeArrow
+    local spentMoney=(beforeMoney-_inventory:GetMoney())>=7500
+    if token==runId then
+        finishStandFarmCombat(token,obtained and "Requiem Arrow trade confirmed" or "Isabelle trade was not available")
+    end
+    if obtained then
+        moduleLog("INFO","[CombatFarm][StandFarm][Requiem] Isabelle trade confirmed; arrow count increased")
+        return true
+    end
+    return false,"Isabelle did not award a Requiem Arrow. Complete Rin's SBR top-3 quest first, then return with $7,500 + Mysterious Arrow. Dialogue="..tostring(info)
+end
+
+function CombatFarm:SummonStandForStandFarm()
+    if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
+        return false,"Auto MIH is disabled"
+    end
+    local currentStand=stats and nil
+    local playerStats=Player:FindFirstChild("PlayerStats")
+    local standValue=playerStats and playerStats:FindFirstChild("Stand")
+    if not standValue or tostring(standValue.Value)~="C-Moon" then
+        return false,"C-Moon must be equipped at Tallest Peak before summoning"
+    end
+    local token,reason=startStandFarmCombat("Summon C-Moon for final Made in Heaven evolution")
+    if not token then return false,reason end
+    local character=_movement:GetCharacter()
+    local ready=false
+    local deadline=tick()+8
+    while isTokenActive(token,"StandFarm") and tick()<deadline do
+        if character and Player.Character==character then
+            local summoned,requested=ensureStandSummoned(character)
+            if summoned then ready=true; break end
+        end
+        task.wait(0.1)
+    end
+    if token==runId then finishStandFarmCombat(token,ready and "C-Moon summon confirmed" or "C-Moon summon not confirmed") end
+    if not ready then return false,"C-Moon summon could not be confirmed; no duplicate ToggleStand request was sent" end
+    local verifyDeadline=tick()+20
+    repeat
+        local latest=playerStats and playerStats:FindFirstChild("Stand")
+        if latest and tostring(latest.Value)=="Made in Heaven" then
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH] PlayerStats.Stand confirmed Made in Heaven")
+            return true
+        end
+        task.wait(0.1)
+    until tick()>=verifyDeadline
+    return false,"C-Moon was summoned, but PlayerStats.Stand did not change to Made in Heaven"
+end
+
+function CombatFarm:RunMIHFinal()
+    if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
+        return false,"Auto MIH is disabled"
+    end
+    local statsFolder=Player:FindFirstChild("PlayerStats")
+    local standValue=statsFolder and statsFolder:FindFirstChild("Stand")
+    if not standValue or tostring(standValue.Value)~="C-Moon" then
+        return false,"Equip C-Moon to start Heaven's Plan"
+    end
+    local modules=_G.WhiteHubModules
+    local community=modules and modules.CommunityFeatures
+    if not community or type(community.TeleportToPreset)~="function" then
+        return false,"Community teleport service is unavailable"
+    end
+
+    local token,reason=startStandFarmCombat("Made in Heaven — Heaven's Plan progression")
+    if not token then return false,reason end
+    local success=false
+    local failure=nil
+    local pucciPrompt=standFarmPrompt("Pucci [Lvl. 40+]")
+    local jotaroPrompt=standFarmPrompt("Jotaro (Tallest Peak)")
+    local baselineBone=tonumber(_config:Get("StandFarmMIHBaseBoneCount"))
+    local baselineDisc=tonumber(_config:Get("StandFarmMIHBaseDiscCount"))
+    if baselineBone==nil then
+        baselineBone=_inventory:Count("Dio's Bone")
+        _config:Set("StandFarmMIHBaseBoneCount",baselineBone)
+    end
+    if baselineDisc==nil then
+        baselineDisc=_inventory:Count("Jotaro's Disc")
+        _config:Set("StandFarmMIHBaseDiscCount",baselineDisc)
+    end
+
+    local function talk(prompt,promptName,label)
+        if not prompt or not prompt.Parent then
+            return false,"Live "..tostring(promptName).." quest prompt is not streamed"
+        end
+        return runPromptDialogueFast(prompt,token,nil,5.0,label,"StandFarm")
+    end
+
+    local function missingCorpseParts()
+        local requirements={
+            {"Rib Cage of The Saint's Corpse","Ribcage of the Saint's Corpse"},
+            {"Heart of The Saint's Corpse","Heart of the Saint's Corpse"},
+            {"Pelvis of The Saint's Corpse","Pelvis of the Saint's Corpse"},
+            {"Left Arm of The Saint's Corpse","Left Arm of the Saint's Corpse"},
+        }
+        local missing={}
+        for _,row in ipairs(requirements) do
+            if _inventory:Count(row[1])<1 and _inventory:Count(row[2])<1 then
+                missing[#missing+1]=row[1]
+            end
+        end
+        return missing
+    end
+
+    if _config:Get("StandFarmMIHHeavenStarted")~=true then
+        if not pucciPrompt then failure="Pucci prompt is not streamed; cannot start Heaven's Plan" end
+        if not failure then
+            local ok,info=talk(pucciPrompt,"Pucci","Pucci Heaven's Plan start")
+            if not ok then failure="Pucci Heaven's Plan dialogue not confirmed: "..tostring(info)
+            else
+                _config:Set("StandFarmMIHHeavenStarted",true)
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] C-Moon branch dialogue started")
+            end
+        end
+    end
+
+    if not failure and _config:Get("StandFarmMIHGateAccepted")~=true then
+        if not jotaroPrompt then failure="Jotaro (Tallest Peak) prompt is not streamed"
+        else
+            local ok,info=talk(jotaroPrompt,"Jotaro (Tallest Peak)","Jotaro Heaven Dimension gate")
+            if not ok then failure="Jotaro gate dialogue not confirmed: "..tostring(info)
+            else
+                _config:Set("StandFarmMIHGateAccepted",true)
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro's four-part gate accepted")
+            end
+        end
+    end
+
+    if not failure and _inventory:Count("Dio's Bone")<=baselineBone then
+        local missing=missingCorpseParts()
+        if #missing>0 then
+            failure="Heaven Dimension is locked. Missing Saint's Corpse parts: "..table.concat(missing,", ")
+        else
+            local attempts=0
+            while isTokenActive(token,"StandFarm") and _inventory:Count("Dio's Bone")<=baselineBone do
+                attempts=attempts+1
+                if attempts>100 then failure="Stopped after 100 Heaven Ascension DIO attempts without a new DIO's Bone"; break end
+                if not jotaroPrompt then failure="Jotaro gate prompt is not streamed for Heaven Dimension entry"; break end
+                local entered,entryInfo=talk(jotaroPrompt,"Jotaro (Tallest Peak)","Enter Heaven Dimension")
+                if not entered then failure="Could not confirm Heaven Dimension entry: "..tostring(entryInfo); break end
+                local beforeBone=_inventory:Count("Dio's Bone")
+                local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
+                    "Heaven Ascension DIO","Heaven Ascended DIO","DIO (Heaven Ascended)","DIO Heaven Ascension"
+                },"Heaven Ascension DIO",90)
+                if not defeated then failure=defeatInfo; break end
+                local dropDeadline=tick()+4
+                while isTokenActive(token,"StandFarm") and tick()<dropDeadline
+                    and _inventory:Count("Dio's Bone")<=beforeBone do
+                    task.wait(0.1)
+                end
+                if _inventory:Count("Dio's Bone")<=beforeBone then
+                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Heaven Ascension DIO defeated; DIO's Bone did not drop, re-entering")
+                end
+            end
+        end
+    end
+
+    if not failure and isTokenActive(token,"StandFarm") then
+        local pucciTurned,turnInfo=talk(pucciPrompt,"Pucci","Pucci DIO's Bone turn-in")
+        if not pucciTurned then failure="Pucci did not accept the DIO's Bone progression: "..tostring(turnInfo) end
+    end
+
+    if not failure and _inventory:Count("Jotaro's Disc")<=baselineDisc then
+        local attempts=0
+        while isTokenActive(token,"StandFarm") and _inventory:Count("Jotaro's Disc")<=baselineDisc do
+            attempts=attempts+1
+            if attempts>100 then failure="Stopped after 100 Jotaro [6] attempts without a new Jotaro's Disc"; break end
+            local beforeDisc=_inventory:Count("Jotaro's Disc")
+            local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
+                "Jotaro Kujo [6]","Jotaro Kujo (6)","Jotaro [6]","Jotaro Part 6"
+            },"Jotaro Kujo [6]",90)
+            if not defeated then failure=defeatInfo; break end
+            local dropDeadline=tick()+4
+            while isTokenActive(token,"StandFarm") and tick()<dropDeadline
+                and _inventory:Count("Jotaro's Disc")<=beforeDisc do
+                task.wait(0.1)
+            end
+            if _inventory:Count("Jotaro's Disc")<=beforeDisc then
+                moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro [6] defeated; no Disc drop yet, retrying")
+            end
+        end
+    end
+
+    if not failure and isTokenActive(token,"StandFarm") then
+        local pucciFinal,finalInfo=talk(pucciPrompt,"Pucci","Pucci Made in Heaven final instruction")
+        if not pucciFinal then failure="Pucci final instruction did not complete: "..tostring(finalInfo) end
+    end
+
+    if not failure and isTokenActive(token,"StandFarm") then
+        local teleported,teleportInfo=community:TeleportToPreset("Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
+        if not teleported then
+            failure="Tallest Peak teleport failed: "..tostring(teleportInfo)
+        else
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH] At Tallest Peak; summoning C-Moon with quest items")
+            local character=_movement:GetCharacter()
+            local summoned=false
+            local summonDeadline=tick()+8
+            while isTokenActive(token,"StandFarm") and tick()<summonDeadline do
+                if character and Player.Character==character then
+                    local okSummon=ensureStandSummoned(character)
+                    if okSummon then summoned=true; break end
+                end
+                task.wait(0.1)
+            end
+            if not summoned then failure="C-Moon summon was not confirmed at Tallest Peak"
+            else
+                local verifyDeadline=tick()+25
+                repeat
+                    local current=statsFolder and statsFolder:FindFirstChild("Stand")
+                    if current and tostring(current.Value)=="Made in Heaven" then
+                        success=true
+                        break
+                    end
+                    task.wait(0.1)
+                until tick()>=verifyDeadline or not isTokenActive(token,"StandFarm")
+                if not success then failure="C-Moon was summoned, but the server did not confirm Made in Heaven"
+                else
+                    _config:Set("StandFarmMIHHeavenStarted",false)
+                    _config:Set("StandFarmMIHGateAccepted",false)
+                    _config:Set("StandFarmMIHBaseBoneCount",nil)
+                    _config:Set("StandFarmMIHBaseDiscCount",nil)
+                    moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven confirmed")
+                end
+            end
+        end
+    end
+
+    if token==runId then finishStandFarmCombat(token,success and "Made in Heaven obtained" or tostring(failure or "Stopped")) end
+    return success,failure or (success and "Made in Heaven obtained" or "Stopped")
+end
+
+
 function CombatFarm:Stop()
     local previousMode = activeMode
     runId = runId + 1
@@ -2343,6 +2939,8 @@ function CombatFarm:Stop()
     _movement:FixCamera()
     if previousMode == "NPC" or previousMode == "Quest" then
         goToSafeSpot(tostring(previousMode) .. " Farm disabled")
+    elseif previousMode == "StandFarm" then
+        goToSafeSpot("Stand Farm progression combat stopped")
     elseif previousMode == "AutoPrestige" then
         -- Stop invalidates runId, so DefeatTarget's own cleanup is skipped. Recover the owner from
         -- the under-target position; forced so the 0.75s throttle cannot skip it. NPC/Quest unchanged.
@@ -2373,6 +2971,12 @@ assert(type(CombatFarm.StartNPC) == "function", "CombatFarm export missing Start
 assert(type(CombatFarm.StartQuest) == "function", "CombatFarm export missing StartQuest")
 assert(type(CombatFarm.DefeatTarget) == "function", "CombatFarm export missing DefeatTarget")
 assert(type(CombatFarm.StartPlayerTarget) == "function", "CombatFarm export missing StartPlayerTarget")
+assert(type(CombatFarm.RunPucciGreenBabyQuest) == "function", "CombatFarm export missing RunPucciGreenBabyQuest")
+assert(type(CombatFarm.DefeatStandFarmTarget) == "function", "CombatFarm export missing DefeatStandFarmTarget")
+assert(type(CombatFarm.RunStandFarmDialogue) == "function", "CombatFarm export missing RunStandFarmDialogue")
+assert(type(CombatFarm.ExchangeRequiemArrow) == "function", "CombatFarm export missing ExchangeRequiemArrow")
+assert(type(CombatFarm.RunMIHFinal) == "function", "CombatFarm export missing RunMIHFinal")
+assert(type(CombatFarm.SummonStandForStandFarm) == "function", "CombatFarm export missing SummonStandForStandFarm")
 assert(type(CombatFarm.Stop) == "function", "CombatFarm export missing Stop")
 assert(type(CombatFarm.IsRunning) == "function", "CombatFarm export missing IsRunning")
 
