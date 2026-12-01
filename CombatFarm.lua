@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R27-GLOBAL-NPC-RETARGET
+-- COMBAT-STANDFARM-20261201-R28-PUCCI-QUEST-RECOVERY
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -2502,13 +2502,69 @@ local function runStandFarmDialogue(promptName,label)
 end
 
 local function readPucciObjectiveText()
+    -- Quest trackers can live outside the legacy HUD container. Search every
+    -- PlayerGui descendant, including hidden quest panels that retain text.
     local gui=Player:FindFirstChild("PlayerGui")
-    local hud=gui and (gui:FindFirstChild("HUD") or gui)
-    local parts={}
-    for _,obj in ipairs(hud and hud:GetDescendants() or {}) do
-        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Visible then
-            local value=tostring(obj.Text or "")
-            if value~="" and #value<500 then parts[#parts+1]=value:lower() end
+    local parts,seen={},{}
+    local function add(value)
+        local clean=tostring(value or ""):gsub("%s+"," ")
+        if clean=="" or #clean>500 then return end
+        local key=clean:lower()
+        if seen[key] then return end
+        seen[key]=true
+        parts[#parts+1]=clean
+    end
+
+    if gui then
+        for _,obj in ipairs(gui:GetDescendants()) do
+            if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+                local value=tostring(obj.Text or "")
+                if value~="" and #value<500 then
+                    local path=""
+                    pcall(function() path=obj:GetFullName() end)
+                    local lower=value:lower():gsub("’","'")
+                    local pathLower=path:lower()
+                    local questPath=pathLower:find("quest",1,true)
+                        or pathLower:find("mission",1,true)
+                        or pathLower:find("objective",1,true)
+                    local relevant=questPath
+                        or lower:find("pucci",1,true)
+                        or lower:find("green baby",1,true)
+                        or lower:find("sinner",1,true)
+                        or lower:find("thug",1,true)
+                        or lower:find("vampire",1,true)
+                        or lower:find("corrupt police",1,true)
+                        or lower:find("zombie hench",1,true)
+                        or lower:find("defeat",1,true)
+                        or lower:find("kill",1,true)
+                        or lower:find("progress",1,true)
+                        or lower:match("%d+%s*/%s*%d+")
+                    if relevant then
+                        local visible=obj.Visible
+                        local parent=obj.Parent
+                        while parent and parent~=gui do
+                            if parent:IsA("GuiObject") and not parent.Visible then visible=false end
+                            if parent:IsA("ScreenGui") and not parent.Enabled then visible=false end
+                            parent=parent.Parent
+                        end
+                        if visible or questPath then
+                            add((questPath and (path..": ") or "")..value)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local stats=Player:FindFirstChild("PlayerStats")
+    if stats then
+        for _,obj in ipairs(stats:GetDescendants()) do
+            local name=tostring(obj.Name or ""):lower()
+            if (obj:IsA("StringValue") or obj:IsA("IntValue") or obj:IsA("NumberValue"))
+                and (name:find("quest",1,true) or name:find("mission",1,true)
+                    or name:find("objective",1,true)) then
+                add(obj.Name..": "..tostring(obj.Value))
+            end
         end
     end
     return table.concat(parts," | ")
@@ -2550,6 +2606,38 @@ local function pucciTargetForState(progress,maxProgress)
     return nil
 end
 
+local function identifyPucciGreenBabyQuest(progress,maxProgress,objectiveText)
+    progress=tonumber(progress) or 0
+    maxProgress=tonumber(maxProgress) or 0
+    local text=tostring(objectiveText or readPucciObjectiveText()):lower():gsub("’","'")
+    if text:find("pucci",1,true) or text:find("enrico",1,true)
+        or text:find("green baby",1,true) or text:find("sinner",1,true) then
+        return true,"quest tracker text explicitly identifies Pucci/Green Baby"
+    end
+
+    local target=pucciTargetForState(progress,maxProgress)
+    if target then
+        local targetText=target:lower()
+        if text:find(targetText,1,true) then
+            return true,"quest tracker objective matches "..target.." ("..progress.."/"..maxProgress..")"
+        end
+    end
+
+    -- The five Green Baby stages use a distinct objective-size sequence.
+    -- QuestProgress survives a rejoin, while sessionQuestName is runtime-only.
+    local pucciStageCounts={[30]=true,[25]=true,[20]=true,[15]=true,[10]=true}
+    local stats=Player:FindFirstChild("PlayerStats")
+    local standValue=stats and stats:FindFirstChild("Stand")
+    local levelValue=stats and stats:FindFirstChild("Level")
+    local standName=tostring(standValue and standValue.Value or "")
+    local level=tonumber(levelValue and levelValue.Value) or 0
+    if pucciStageCounts[maxProgress] and standName=="Whitesnake" and level>=40 then
+        return true,("Pucci stage signature recovered from objective size %d and Whitesnake at level %d")
+            :format(maxProgress,level)
+    end
+    return false,"no Pucci quest signature found in visible quest text or PlayerStats"
+end
+
 
 function CombatFarm:RunPucciGreenBabyQuest()
     if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
@@ -2578,14 +2666,21 @@ function CombatFarm:RunPucciGreenBabyQuest()
     local progress,maxProgress=readQuestState()
         progress,maxProgress=tonumber(progress) or 0,tonumber(maxProgress) or 0
         local activeIncomplete=maxProgress>0 and progress<maxProgress
-        local hudText=readPucciObjectiveText()
-        local pucciQuestIdentified = hudText:find("pucci",1,true)
-            or hudText:find("green baby",1,true)
-            or hudText:find("sinner",1,true)
-        if activeIncomplete and sessionQuestName~=QUEST_NAME and not pucciQuestIdentified then
-            failure=("Another quest appears active (%s/%s) and no Pucci/Green Baby objective is visible; finish it before Auto MIH")
-                :format(tostring(progress),tostring(maxProgress))
+        local questText=readPucciObjectiveText()
+        local pucciQuestIdentified,identityInfo=identifyPucciGreenBabyQuest(
+            progress,maxProgress,questText)
+        if sessionQuestName==QUEST_NAME then
+            pucciQuestIdentified=true
+            identityInfo="Pucci dialogue was confirmed during this runtime"
+        end
+        if activeIncomplete and not pucciQuestIdentified then
+            failure=("Another quest appears active (%s/%s) and Pucci could not be identified. Quest scan: %s")
+                :format(tostring(progress),tostring(maxProgress),string.sub(questText,1,220))
         else
+            if activeIncomplete and sessionQuestName~=QUEST_NAME then
+                moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Recovered active Green Baby quest after session loss: "
+                    ..tostring(identityInfo).." | progress="..tostring(progress).."/"..tostring(maxProgress))
+            end
             if not activeIncomplete then
                 moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Opening Enrico Pucci (Diver Down) Green Baby quest")
                 local accepted,acceptInfo=openPucciDialogue("Pucci Green Baby quest accept",function()
