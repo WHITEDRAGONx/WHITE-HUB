@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R2-XENON-V3-CONTROL-STAND
+-- GAMEFEATURES-20261201-R3-XENON-V3-RESTORE-GUARD
 local Bundle = {}
 
 do
@@ -1011,7 +1011,7 @@ function Community:StopPilot()
         pcall(function()
             if currentCharacter then
                 local destination=state.originalBodyCFrame
-                local standFrame=characterAlive and state.lastSafeStandCFrame or nil
+                local standFrame=characterAlive and state.bodyPositionChanged and state.lastSafeStandCFrame or nil
                 if standFrame then
                     local candidate=standFrame+Vector3.new(0,3,0)
                     local distance=(candidate.Position-state.originalBodyCFrame.Position).Magnitude
@@ -1174,7 +1174,7 @@ function Community:StartPilot()
         originalSubject=camera.CameraSubject,
         originalBodyCFrame=hrp.CFrame,originalBodyAnchored=hrp.Anchored,
         bodyHideOffset=bodyHideOffset,safeFloorY=safeFloorY,
-        lastSafeStandCFrame=root.CFrame,
+        bodyPositionChanged=false,lastSafeStandCFrame=root.CFrame,
     }
     pilot=state
     self._pilotStarting=false
@@ -1196,6 +1196,7 @@ function Community:StartPilot()
         hrp.AssemblyLinearVelocity=Vector3.zero
         hrp.AssemblyAngularVelocity=Vector3.zero
         hrp.CFrame=root.CFrame-Vector3.new(0,bodyHideOffset,0)
+        state.bodyPositionChanged=true
         root.AssemblyLinearVelocity=Vector3.zero
         focus.Value=controller
 
