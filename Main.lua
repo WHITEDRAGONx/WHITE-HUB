@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R85-MIH-DIMENSION-DIO-QUEST-LOOP")
+LOG("BOOT", "Main loader build MAIN-20261201-R86-MIH-DIO-QUEST-SESSION-CHECKPOINT")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1328,7 +1328,7 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R32-MIH-DIO-QUEST-AUTHORITATIVE",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R33-MIH-DIMENSION-SESSION-CHECKPOINT",
     },
     {
         key = "StandFarm",
