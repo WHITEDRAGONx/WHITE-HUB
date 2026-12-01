@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R49-XENON-AFK-PENDING-STANDFARM")
+LOG("BOOT", "Main loader build MAIN-20261201-R50-XENON-AFK-RESILIENT-STANDFARM")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1203,7 +1203,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R8-XENON-AFK-PENDING-RECONCILIATION",
+        expectedMarker = "STAND-FARM-20261201-R10-XENON-AFK-RESILIENT-WAITS",
     },
     {
         key = "GameFeatures",
