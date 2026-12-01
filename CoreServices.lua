@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R8-CLEANHOP-TRANSFER-VALIDATION
+-- CORE-SERVICES-20261201-R9-AUTOMATION-CONFIG-DEFAULTS
 local Bundle = {}
 
 do
@@ -41,6 +41,8 @@ local Defaults = {
     CommunityAntiAFK = false, -- Explicit opt-in; no kick/ban immunity claimed.
     -- Stand Farm starts OFF; an explicitly saved ON choice resumes through guarded startup.
     StandFarmEnabled = false,
+    StandFarmAutoRequiem = false,
+    StandFarmAutoMIH = false,
     StandFarmConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"},
     StandFarmUseLuckyArrow = false, -- Explicit opt-in; selected Lucky Arrows cannot be consumed without authorization.
     StandFarmKeepValuableSkin = true, -- Preserve A-tier+ community value skins; unknown names fail safe.
@@ -128,6 +130,8 @@ local function ApplyDefaults(data)
     if type(data.HalloweenRewardTarget) ~= "string" then data.HalloweenRewardTarget = "" end
     if type(data.AutoSkills) ~= "table" then data.AutoSkills = {} end
     if type(data.SellItems) ~= "table" then data.SellItems = {} end
+    if type(data.StandFarmAutoRequiem) ~= "boolean" then data.StandFarmAutoRequiem = false end
+    if type(data.StandFarmAutoMIH) ~= "boolean" then data.StandFarmAutoMIH = false end
     if type(data.StandFarmUseLuckyArrow) ~= "boolean" then data.StandFarmUseLuckyArrow = false end
     if type(data.StandFarmKeepValuableSkin) ~= "boolean" then data.StandFarmKeepValuableSkin = true end
     if type(data.StandFarmKeepAnyShiny) ~= "boolean" then data.StandFarmKeepAnyShiny = false end
