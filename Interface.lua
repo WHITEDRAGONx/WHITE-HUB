@@ -262,7 +262,7 @@ local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local Settings = {}
-local BUILD = "SETTINGS-YBA-20261129-R7-LOWGFX-RETRY"
+local BUILD = "SETTINGS-YBA-20261201-R8-LOWGFX-FIRST-BATCHED"
 local config, logger, ui, statusLabel, fpsLabel, overlayFpsLabel
 local alive, capOn, lowOn, blackOn, unlockOn = false, false, false, false, false
 local lowEpoch, lowConnections = 0, {}
@@ -646,8 +646,8 @@ local function setLow(enabled)
     nativeState,nativeMessage="pending","Waiting for native control"
     local epoch=lowEpoch
     requestNativeLow(epoch)
-    local roots={workspace,Lighting}
-    for _,root in ipairs(roots) do
+    local watchRoots={workspace,Lighting}
+    for _,root in ipairs(watchRoots) do
         local connected, connection=pcall(function()
             return root.DescendantAdded:Connect(function(object)
                 if alive and lowOn and epoch==lowEpoch then reduceEffect(object) end
@@ -655,17 +655,33 @@ local function setLow(enabled)
         end)
         if connected then lowConnections[#lowConnections+1]=connection end
     end
-    -- One initial scan, in small batches; no frame polling or geometry deletion.
-    task.spawn(function()
+
+    -- Existing effects are inspected lazily and in small DFS batches. Avoid
+    -- Workspace:GetDescendants(), which allocates a huge array during game entry.
+    task.delay(1.25,function()
+        if not alive or not lowOn or epoch~=lowEpoch then return end
+        local roots={Lighting}
+        local living=workspace:FindFirstChild("Living")
+        if living then roots[#roots+1]=living end
         for _,root in ipairs(roots) do
             if not alive or not lowOn or epoch~=lowEpoch then return end
-            local found, objects=pcall(function() return root:GetDescendants() end)
-            if found then
-                for index,object in ipairs(objects) do
-                    if not alive or not lowOn or epoch~=lowEpoch then return end
-                    reduceEffect(object)
-                    if index%120==0 then task.wait() end
+            local pending={}
+            local ok,children=pcall(function() return root:GetChildren() end)
+            if ok then
+                for index=#children,1,-1 do pending[#pending+1]=children[index] end
+            end
+            local processed=0
+            while #pending>0 do
+                if not alive or not lowOn or epoch~=lowEpoch then return end
+                local object=pending[#pending]
+                pending[#pending]=nil
+                reduceEffect(object)
+                local childOk,descendants=pcall(function() return object:GetChildren() end)
+                if childOk then
+                    for index=#descendants,1,-1 do pending[#pending+1]=descendants[index] end
                 end
+                processed=processed+1
+                if processed%80==0 then task.wait() end
             end
         end
         if not alive or not lowOn or epoch~=lowEpoch then return end
@@ -784,7 +800,7 @@ function Settings:Build(page,owner,makeToggle,theme)
     statusLabel=owner:AddLabel(page,"")
     statusLabel.Size=UDim2.new(1,-4,0,86); statusLabel.TextWrapped=true; statusLabel.TextSize=10
     statusLabel.TextColor3=theme.MUTED
-    local note=owner:AddLabel(page,"Graphics: includes one native YBA Low GFX request (one guarded retry if unconfirmed).\nNative changes may need a rejoin to undo.\nEnable Black screen manually each load.")
+    local note=owner:AddLabel(page,"Low graphics is auto-enabled before other modules start. Native YBA Low GFX uses one guarded request/retry.\nNative changes may need a rejoin to undo.\nEnable Black screen manually each load.")
     note.Size=UDim2.new(1,-4,0,52); note.TextWrapped=true; note.TextSize=10
     ui=owner; refresh()
 end
@@ -797,13 +813,22 @@ function Settings:Init(modules)
         config:Set("SettingsBlackScreen",false)
         log("INFO","Saved Black screen reset to OFF; enable the visual mode manually.")
     end
-    for _,key in ipairs({"SettingsUncapFPS","SettingsCapFPS30","SettingsLowGraphics"}) do
+
+    -- Low graphics is the first startup action and is always re-enabled on a new runtime.
+    local lowOk,lowReason=actions.SettingsLowGraphics(true)
+    if lowOk then
+        config:Set("SettingsLowGraphics",true)
+    else
+        log("WARN","Automatic Low Graphics could not be fully applied: "..tostring(lowReason))
+    end
+
+    for _,key in ipairs({"SettingsUncapFPS","SettingsCapFPS30"}) do
         if config:Get(key)==true then
             local ok,reason=actions[key](true)
             if not ok then log("WARN",tostring(reason)) end
         end
     end
-    log("INFO","Build "..BUILD.."; Black screen is visual only and starts OFF.")
+    log("INFO","Build "..BUILD.."; Low graphics auto-enabled first; Black screen remains OFF.")
 end
 function Settings:Destroy()
     alive=false; ui=nil; statusLabel=nil; fpsLabel=nil;overlayFpsLabel=nil
@@ -839,7 +864,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R6-CONSOLE-REPORT"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R7-LOWGFX-FIRST"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -3015,16 +3040,16 @@ function UI:Create()
     end
 
     -- WHITE SPY report. Only what RemoteAudit actually recorded or discovered is listed.
-    local lastSpyScanAt = -1e9
     local function ensureSpyMap(force)
         if not _remoteAudit then return nil end
         local stats = _remoteAudit._lastScanStats
-        if force or type(stats) ~= "table" or os.clock() - lastSpyScanAt > 120 then
+        -- The initial UI refresh must stay cheap. Scans happen only on explicit
+        -- COPY REPORT or when the user turns Capture ON.
+        if force then
             local ok, result = pcall(function() return _remoteAudit:Scan() end)
             if ok and type(result) == "table" then stats = result end
-            lastSpyScanAt = os.clock()
         end
-        return stats
+        return stats or {Events=0,Functions=0,Total=0,Scanned=0}
     end
 
     local function buildSpyReportText(forceScan, maxRecords)
