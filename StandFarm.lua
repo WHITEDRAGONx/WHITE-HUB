@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R19-REQUiem-MIH-TARGET-SYNC
+-- STAND-FARM-20261201-R20-MIH-RIBCAGE-RESTOCK
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1976,6 +1976,22 @@ local function loop(token, mode)
                 log("WARN", stoppedOn)
                 break
             end
+
+            local ribCageName = "Rib Cage of The Saint's Corpse"
+            if inventory:Count(ribCageName) < 1
+                and config:Get("StandFarmAutoRestock") == true then
+                log("INFO", "Auto MIH: using the shared Item Farm restock path for the missing Rib Cage")
+                local stocked, stockReason, changed = ensureItem(token, ribCageName)
+                if not active(token) then break end
+                if not stocked then
+                    if awaitingTransfer then break end
+                    stoppedOn = "Could not restock the Rib Cage required for Heaven Dimension: " .. tostring(stockReason)
+                    log("WARN", stoppedOn)
+                    break
+                end
+                if changed then continue end
+            end
+
             log("INFO", "Auto MIH: C-Moon preserved; starting the Heaven's Plan boss sequence")
             local made, mihReason = combatFarm:RunMIHFinal()
             if not active(token) then break end
@@ -2131,7 +2147,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R19-REQUiem-MIH-TARGET-SYNC; early hop excludes Lucky Arrow and resumes Roka restocks")
+    log("INFO","Build STAND-FARM-20261201-R20-MIH-RIBCAGE-RESTOCK; early hop excludes Lucky Arrow and resumes Roka restocks")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
