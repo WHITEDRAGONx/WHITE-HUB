@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R64-STAND-EVOLUTIONS-HEAVEN-GUARDS")
+LOG("BOOT", "Main loader build MAIN-20261201-R65-SKIN-AWARE-STAND-EVOLUTIONS")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1187,7 +1187,7 @@ local moduleRequirements = {
         "DefeatStandFarmTarget", "RunStandFarmDialogue", "ExchangeRequiemArrow", "RunMIHFinal"},
     StandFarm  = {"Init", "Start", "Stop", "IsRunning", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
     StandTransfer = {"Init", "Issue", "Claim", "Invalidate"},
-    GameCatalog = {"Init", "Names", "GetSkins", "GetQuests", "IsInfo", "Destroy"},
+    GameCatalog = {"Init", "Names", "GetSkins", "GetQuests", "GetStandForSkin", "IsInfo", "Destroy"},
     UIComponents = {"Init", "Destroy"},
     Settings = {"Init", "SetOption", "GetStatus", "Build", "Destroy"},
     AutoPrestigeRuntime = {"Init", "Start", "Stop", "IsBusy", "Register", "Watch", "GetStatus", "BuildStatus"},
@@ -1310,7 +1310,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R13-STAND-EVOLUTION-LAYOUT",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R14-SKIN-AWARE-EVOLUTIONS",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1326,12 +1326,12 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R20-MIH-RIBCAGE-RESTOCK",
+        expectedMarker = "STAND-FARM-20261201-R21-REQUiem-MIH-SKIN-ASSOCIATION",
     },
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R11-PUCCI-BRANCH-SPECIFIC-TELEPORTS",
+        expectedMarker = "GAMEFEATURES-20261201-R12-SKIN-STAND-CATALOG-MAP",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
