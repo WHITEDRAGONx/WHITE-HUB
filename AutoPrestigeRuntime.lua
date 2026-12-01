@@ -1633,19 +1633,24 @@ function Context:Consume(name)
     end
     return true
 end
-function Context:Collect(name,amount)
+function Context:Collect(name,amount,sellableOnly)
     local inventory=modules.Inventory
     if (tonumber(inventory:GetMax(name)) or 0)<=0 then error('AP_ITEM_NAME_UNSUPPORTED:'..name,0) end
     amount=math.min(amount or 1,inventory:GetMax(name))
+    local function count()
+        if sellableOnly==true then return inventory:CountSellable(name) end
+        return inventory:Count(name)
+    end
     for _=1,amount do
-        self:Check(); if inventory:Count(name)>=amount then return true end
-        local ok,reason=modules.Farm:Restock(name,function() return self:Active() end,'prestige',amount)
+        self:Check(); if count()>=amount then return true end
+        local ok,reason=modules.Farm:Restock(name,function() return self:Active() end,
+            'prestige',amount,nil,sellableOnly==true and 'sellable' or nil)
         if not ok then
             if reason=='AP_TRANSFER_REQUESTED' then error(CANCEL,0) end
             error('AP_RESTOCK:'..tostring(reason),0)
         end
     end
-    return inventory:Count(name)>=amount
+    return count()>=amount
 end
 function Context:Sell()
     self:Check()
