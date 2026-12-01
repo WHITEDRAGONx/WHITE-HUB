@@ -25,7 +25,7 @@ Settings persist in WhiteHubConfig.json when filesystem APIs are available.
 Tap Stands or Skins, search and check/uncheck names to edit your selection.
 The skin catalog reads recognized client containers and confirmed farm results,
 refreshes public Trello skin titles automatically and keeps a six-hour data cache.
-A fixed fallback combines 461 distinct Trello/Xenon names and aliases;
+A fixed fallback combines 482 distinct Trello/Xenon names and aliases, including the 21 Stand Skins introduced in v1.81-v1.83;
 entries do not guarantee current obtainability or Arrow/Rib eligibility. Every
 skin is protected, even when unselected. The Quest selector prioritizes names detected in the game, using documented
 extras when client dialogue objects are unavailable. Unmapped quests appear as INFO when their objectives are not mapped; these entries
