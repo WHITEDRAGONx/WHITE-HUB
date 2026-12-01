@@ -999,7 +999,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R18-MIH-RETRY-STATUS"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R19-RIGHT-SIDE-SELECTORS"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2106,56 +2106,65 @@ function UI:Create()
             return {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
         end
         local out = {}
-        for _, name in ipairs(saved) do out[#out + 1] = name end
+        for _, name in ipairs(saved) do
+            if type(name) == "string" then out[#out + 1] = name end
+        end
         return out
     end
 
-    local function setConsumableSelected(name, enabled)
-        if name == "Lucky Arrow" and enabled
-            and _config and _config:Get("StandFarmUseLuckyArrow") ~= true then
-            UI:SetToggleValue("Select Lucky Arrow", false)
-            UI:ShowPopup("Enable Lucky Arrow authorization before selecting it.", 5)
-            return
-        end
-        if not _config then return end
+    local luckyAllowed = (_config and _config:Get("StandFarmUseLuckyArrow")) == true
+    local function getConsumableOptions()
+        local options = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}
+        if luckyAllowed then options[#options + 1] = "Lucky Arrow" end
+        return options
+    end
+    local function getVisibleConsumableSelection()
         local selected = getSelectedConsumables()
-        local found = table.find(selected, name)
-        if enabled and not found then
-            selected[#selected + 1] = name
-        elseif not enabled and found then
-            table.remove(selected, found)
+        local options = getConsumableOptions()
+        local filtered = {}
+        for _, name in ipairs(selected) do
+            if table.find(options, name) then filtered[#filtered + 1] = name end
         end
-        stopStandFarmForSettingsChange()
+        return filtered
+    end
+    local function saveConsumableSelection(names)
+        if not _config or type(names) ~= "table" then return false end
+        local allowed = getConsumableOptions()
+        local selected, seen = {}, {}
+        for _, name in ipairs(names) do
+            if not table.find(allowed, name) then
+                UI:ShowPopup("This consumable is not authorized or available.", 5)
+                return false
+            end
+            if not seen[name] then
+                seen[name] = true
+                selected[#selected + 1] = name
+            end
+        end
         _config:Set("StandFarmConsumables", selected)
+        return true
     end
 
-    local savedConsumables = getSelectedConsumables()
-    local luckyAllowed = (_config and _config:Get("StandFarmUseLuckyArrow")) == true
-    MakeToggle(FarmPage, "Select Mysterious Arrow",
-        table.find(savedConsumables, "Mysterious Arrow") ~= nil, function(enabled)
-            setConsumableSelected("Mysterious Arrow", enabled)
-        end)
-    MakeToggle(FarmPage, "Select Rib Cage",
-        table.find(savedConsumables, "Rib Cage of The Saint's Corpse") ~= nil, function(enabled)
-            setConsumableSelected("Rib Cage of The Saint's Corpse", enabled)
-        end)
-    MakeToggle(FarmPage, "Select Lucky Arrow",
-        luckyAllowed and table.find(savedConsumables, "Lucky Arrow") ~= nil, function(enabled)
-            setConsumableSelected("Lucky Arrow", enabled)
-        end)
+    local _, refreshConsumablePicker = _choices:Build(FarmPage, "Consumables",
+        getConsumableOptions,
+        getVisibleConsumableSelection,
+        saveConsumableSelection,
+        stopStandFarmForSettingsChange, UI, THEME, trackConnection)
+
     MakeToggle(FarmPage, "Use Lucky Arrow (optional)", luckyAllowed, function(enabled)
         stopStandFarmForSettingsChange()
+        luckyAllowed = enabled == true
         if _config then
-            _config:Set("StandFarmUseLuckyArrow", enabled)
-            if not enabled then
+            _config:Set("StandFarmUseLuckyArrow", luckyAllowed)
+            if not luckyAllowed then
                 local selected = getSelectedConsumables()
                 for index = #selected, 1, -1 do
                     if selected[index] == "Lucky Arrow" then table.remove(selected, index) end
                 end
                 _config:Set("StandFarmConsumables", selected)
-                UI:SetToggleValue("Select Lucky Arrow", false)
             end
         end
+        if refreshConsumablePicker then refreshConsumablePicker() end
     end)
 
     MakeSection(FarmPage, "EVOLUTIONS")
