@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R71-CLEANHOP-TRANSFER-VALIDATION")
+LOG("BOOT", "Main loader build MAIN-20261201-R72-AUTO-MIH-LIVE-TOGGLE")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1302,7 +1302,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        expectedMarker = "CORE-SERVICES-20261201-R8-CLEANHOP-TRANSFER-VALIDATION",
+        expectedMarker = "CORE-SERVICES-20261201-R9-AUTOMATION-CONFIG-DEFAULTS",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
@@ -1310,7 +1310,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R15-AUTO-REQUiem-NO-SELECTION",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R16-AUTO-MIH-LIVE-TOGGLE",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
