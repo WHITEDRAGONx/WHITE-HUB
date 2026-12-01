@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R12-STAND-EVOLUTIONS
+-- SILVER-V5-PUBLIC-20261201-UX-R13-STAND-EVOLUTION-LAYOUT
 local Bundle = {}
 
 do
@@ -864,7 +864,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R12-STAND-EVOLUTIONS"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R13-STAND-EVOLUTION-LAYOUT"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -2116,24 +2116,28 @@ function UI:Create()
         return false
     end
 
-    UI:AddLabel(FarmPage,
-        "Auto Requiem uses the arrow only for the five supported Stand evolutions selected above. First complete Rin's SBR unlock manually; the race itself is not automated.")
-        .TextWrapped = true
+    local requiemInfo = UI:AddLabel(FarmPage,
+        "Auto Requiem supports five direct evolutions. Select the evolved Stand in Stand Targets, then optionally filter its skin. Complete Rin's SBR unlock manually; the race is not automated.")
+    requiemInfo.TextWrapped = true
+    requiemInfo.Size = UDim2.new(1, -4, 0, 42)
+    requiemInfo.TextYAlignment = Enum.TextYAlignment.Top
     MakeToggle(FarmPage, "Auto Requiem",
         _config and _config:Get("StandFarmAutoRequiem") == true, function(enabled)
             stopStandFarmForSettingsChange()
             if enabled and not hasAnyRequiemTarget() then
                 if _config then _config:Set("StandFarmAutoRequiem", false) end
                 UI:SetToggleValue("Auto Requiem", false)
-                UI:ShowPopup("Select one of the five Requiem evolutions in Stand Targets first.", 6)
+                UI:ShowPopup("Select one of the five Requiem evolutions in Stand Targets or Skin Targets first.", 6)
                 return
             end
             if _config then _config:Set("StandFarmAutoRequiem", enabled) end
         end)
 
-    UI:AddLabel(FarmPage,
-        "Auto MIH preserves Whitesnake/C-Moon, runs Pucci's Green Baby quest, then Heaven's Plan. You must have the four Saint's Corpse parts; the script lists any missing parts before entering Heaven Dimension.")
-        .TextWrapped = true
+    local mihInfo = UI:AddLabel(FarmPage,
+        "Auto MIH preserves Whitesnake/C-Moon and runs Pucci's quest plus the Heaven's Plan boss sequence. Keep C-Moon equipped for the final Pucci dialogue. Missing Corpse Parts are reported before the Heaven Dimension step.")
+    mihInfo.TextWrapped = true
+    mihInfo.Size = UDim2.new(1, -4, 0, 42)
+    mihInfo.TextYAlignment = Enum.TextYAlignment.Top
     MakeToggle(FarmPage, "Auto MIH",
         _config and _config:Get("StandFarmAutoMIH") == true, function(enabled)
             stopStandFarmForSettingsChange()
@@ -2145,9 +2149,11 @@ function UI:Create()
             end
             if _config then _config:Set("StandFarmAutoMIH", enabled) end
         end)
-    UI:AddLabel(FarmPage,
-        "Note: Crazy Diamond Requiem has a separate Suno quest (healing, criminals, villain-Stand players and Yoshikage Kira). Auto Requiem will not spend an arrow on that path.")
-        .TextWrapped = true
+    local requiemExceptionInfo = UI:AddLabel(FarmPage,
+        "Crazy Diamond Requiem has a separate Suno quest (healing, criminals, villain-Stand players and Yoshikage Kira). This automation will not consume an arrow for that path.")
+    requiemExceptionInfo.TextWrapped = true
+    requiemExceptionInfo.Size = UDim2.new(1, -4, 0, 42)
+    requiemExceptionInfo.TextYAlignment = Enum.TextYAlignment.Top
 
     MakeSection(FarmPage, "PROTECTION")
     MakeToggle(FarmPage, "Keep Valuable Skin",
