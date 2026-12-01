@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R31-MIH-DIMENSION-DIO-QUEST-LOOP
+-- COMBAT-STANDFARM-20261201-R32-MIH-DIO-QUEST-AUTHORITATIVE
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -426,7 +426,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R31-MIH-DIMENSION-DIO-QUEST-LOOP; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R32-MIH-DIO-QUEST-AUTHORITATIVE; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -3308,16 +3308,20 @@ function CombatFarm:RunMIHFinal()
             local questReady,questInfo=acceptDioOHQuest("Initial Heaven Ascension DIO quest")
             if not questReady then
                 failure=questInfo
-                _config:Set("StandFarmMIHDimensionEntered",false)
+                -- Keep the successful Path to Heaven checkpoint. Retry the
+                -- in-dimension Jotaro quest without sending the player back
+                -- to Tallest Peak on a transient dialogue failure.
             end
         end
     end
 
     local objective,objectiveText=detectMIHObjective()
-    if not failure and needBone and not objective then
+    if not failure and needBone then
+        -- This exact remote is the DIO OH quest giver, so it outranks stale
+        -- HUD text left behind by Pucci or the prior Jotaro interaction.
         objective="bone"
         objectiveText="Heaven Ascension DIO Quest accepted from Jotaro inside Heaven Dimension"
-        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Exact DIO OH quest remote confirms the Bone stage; HUD text is blank or delayed")
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Exact DIO OH quest remote is authoritative; targeting DIO OH regardless of stale HUD text")
     end
     if not failure and (not objective or (not needBone and not needDisc)) then
         if needBone or needDisc then
