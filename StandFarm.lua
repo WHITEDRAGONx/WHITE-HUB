@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R12-SERVERHOP-FAILURE-RESTART-RACE
+-- STAND-FARM-20261201-R13-SERVERHOP-ONE-SHOT-FAILURE-HANDLER
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1428,6 +1428,10 @@ local function restockHop(token, name)
             if who~=player or runToken~=token then return end
             transferFailed=true
             awaitingTransfer=false
+            if failureConnection then
+                pcall(function() failureConnection:Disconnect() end)
+                failureConnection=nil
+            end
             if transfer then transfer:Invalidate() end
             config:Set("StandFarmRestockPendingItem","")
             config:Set("StandFarmEnabled",true)
@@ -1856,7 +1860,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R12-SERVERHOP-FAILURE-RESTART-RACE; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R13-SERVERHOP-ONE-SHOT-FAILURE-HANDLER; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
