@@ -1037,7 +1037,8 @@ function StandFarm:Init(modules)
         log("INFO", "[SessionResume] Saved Stand Farm ON; waiting for guarded startup")
     end
     local waitingItem = config:Get("StandFarmRestockPendingItem")
-    if waitingItem == "Rokakaka" or waitingItem == "Mysterious Arrow" or waitingItem == "Rib Cage of The Saint's Corpse" then
+    if waitingItem == "Rokakaka" or waitingItem == "Mysterious Arrow"
+        or waitingItem == "Rib Cage of The Saint's Corpse" or waitingItem == "Lucky Arrow" then
         log("INFO", "Previous restock transfer wanted " .. waitingItem .. "; verify stock and enable beta manually")
     end
 end

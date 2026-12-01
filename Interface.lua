@@ -225,16 +225,16 @@ function StandV2UI:BuildStats(FarmPage,UI,_standFarm,trackConnection,styleAction
     local pityStats=UI:AddLabel(FarmPage,"")
     pityStats.TextScaled=false
     pityStats.TextWrapped=true
-    pityStats.Size=UDim2.new(1,-4,0,50)
+    pityStats.Size=UDim2.new(1,-4,0,62)
     pityStats.TextSize=10
     task.spawn(function()
         while pityStats.Parent do
             if _standFarm then
                 local state=_standFarm:GetStatus()
                 local m=state.metrics or {}
-                pityStats.Text=("Pity: %s | Remaining: %s | Delta: %s\nAttempts: %d | Arrow: %d | Rib: %d | Roka: %d\nRolls/h: %.1f | Restocks: %d | Chain hops: %d | Last skin: %s"):format(
+                pityStats.Text=("Pity: %s | Remaining: %s | Delta: %s\nAttempts: %d | M. Arrow: %d | Lucky: %d\nRib: %d | Roka: %d | Rolls/h: %.1f\nRestocks: %d | Chain hops: %d | Last skin: %s"):format(
                     tostring(state.pity or "?"),tostring(m.pity_remaining or "off"),tostring(m.pity_delta or "?"),
-                    m.attempts or 0,m.arrows or 0,m.ribs or 0,m.rokas or 0,m.rolls_per_hour or 0,
+                    m.attempts or 0,m.arrows or 0,m.luckyArrows or 0,m.ribs or 0,m.rokas or 0,m.rolls_per_hour or 0,
                     m.restocks or 0,m.hops or 0,tostring(m.lastSkin or ""))
             end
             task.wait(2)

@@ -1779,7 +1779,7 @@ local MARKER = "WHITE_HUB_STAND_TRANSFER_V1"
 local FIELDS = {id=true,created=true,expires=true,place=true,origin=true,destination=true,
     hops=true,maxHops=true,visited=true,mode=true,source=true,targets=true,skins=true,
     pityLimit=true,stand=true,pity=true,metrics=true}
-local METRICS = {attempts=true,arrows=true,ribs=true,rokas=true,rolls=true,restocks=true,
+local METRICS = {attempts=true,arrows=true,luckyArrows=true,ribs=true,rokas=true,rolls=true,restocks=true,
     elapsed=true,startPity=true,lastStand=true,lastSkin=true}
 
 local function integer(n, low, high)
@@ -1826,7 +1826,8 @@ function Transfer:Validate(value)
         or value.visited[#value.visited]~=value.origin then return false end
     for _,job in ipairs(value.visited) do if job==value.destination then return false end end
     if value.mode~="stand" and value.mode~="shiny" then return false end
-    if value.source~="Mysterious Arrow" and value.source~="Rib Cage of The Saint's Corpse" then return false end
+    if value.source~="Mysterious Arrow" and value.source~="Rib Cage of The Saint's Corpse"
+        and value.source~="Lucky Arrow" then return false end
     if not list(value.targets,25) or not list(value.skins,25) or (value.mode=="stand" and #value.targets==0)
         or not integer(value.pityLimit,0,125) or not name(value.stand,100)
         or not integer(value.pity,0,10000) or type(value.metrics)~="table" then return false end
