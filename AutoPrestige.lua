@@ -1,4 +1,5 @@
 -- WHITE HUB AutoPrestige compatibility header
+-- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
 -- Build AP-AFK-20261128-R10.20-NEWDIALOGUE-ZEPPELI-VAMPIRE
 -- WHITE HUB Auto Prestige compatibility beta. Existing progression branches retained.
