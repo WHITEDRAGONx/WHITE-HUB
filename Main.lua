@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R36-SUSPENDED-PLAYER-STAND-GROUND-PHYSICS")
+LOG("BOOT", "Main loader build MAIN-20261201-R37-STAND-FARM-AUTORESTOCK-EXACT-SKIN")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1180,8 +1180,8 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        revision = "1afcca3c022fbfe18beaff9aa7d22556859f8967",
-        expectedMarker = "WHITE-SPY-20261129-R3-GAME-FLOW-OBSERVER",
+        revision = "af7d51eab27598312b1c939ed91295d300af7f99",
+        expectedMarker = "CORE-SERVICES-20261201-R1-STANDFARM-CONFIG-CLEANUP",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     { key = "Inventory", file = "Inventory.lua" },
@@ -1192,7 +1192,11 @@ local moduleFiles = {
         revision = "00cdae252c16b5f113998172bf0702d51433952c",
         expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE",
     },
-    { key = "StandFarm", file = "StandFarm.lua" },
+    {
+        key = "StandFarm",
+        file = "StandFarm.lua",
+        expectedMarker = "STAND-FARM-20261201-R1-AUTORESTOCK-EXACT-SKIN",
+    },
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",

@@ -22,7 +22,7 @@ local _modules = nil
 
 local SpawnedItems    = {}
 local ItemSpawnFolder = nil
-local NO_ITEM_TIMEOUT = 20 -- Historical normal cadence; restock keeps its separate wait policy.
+local NO_ITEM_TIMEOUT = 20 -- Normal cadence and Stand Farm's no-inventory-progress transfer deadline.
 local WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER = 120 -- Hop only after two minutes with no valid spawn of the required item.
 local detectionEpoch = 0
 local lastItemTime    = tick()
@@ -576,9 +576,13 @@ end
 
 -- Synchronous handoff from StandFarm. It never enables the normal phases,
 -- sells/buys, changes persistent item filters, or hops with a result in flight.
-function Farm:Restock(name, ownerActive, ownerKind, required)
+function Farm:Restock(name, ownerActive, ownerKind, required, onDry)
     local allowedNames = { ["Rokakaka"]=true, ["Mysterious Arrow"]=true,
         ["Rib Cage of The Saint's Corpse"]=true }
+    if ownerKind=="stand" then allowedNames["Lucky Arrow"]=true end
+    if ownerKind=="stand" and onDry~=nil and type(onDry)~="function" then
+        return false,"Invalid Stand Farm dry-server callback"
+    end
     local prestige=ownerKind=="prestige"
     if prestige then allowedNames[name]=(_inventory:GetMax(name) or 0)>0 and name~="Lucky Arrow" and name~="Lucky Stone Mask" end
     required=prestige and math.min(tonumber(required) or 1,_inventory:GetMax(name) or 1) or 1
@@ -605,6 +609,7 @@ function Farm:Restock(name, ownerActive, ownerKind, required)
         -- the single owner of collection until the requested inventory amount
         -- is confirmed, or the owner/character/mode is explicitly cancelled.
         local startedAt=tick()
+        local lastProgressAt=startedAt
         local attempts,nextScan,nextStatusAt=0,0,startedAt+30
         local retryAfter={}
         local lastFailureLogAt=0
@@ -671,9 +676,11 @@ function Farm:Restock(name, ownerActive, ownerKind, required)
                             :format(tostring(name),afterCount,required))
                         return true,"Stock confirmed"
                     elseif afterCount>beforeCount then
+                        lastProgressAt=tick()
                         retryAfter[index]=nil
-                        moduleLog("INFO",("[Farm][PrestigeRestock] Partial stock: %s %d/%d")
-                            :format(tostring(name),afterCount,required))
+                        local restockTag=prestige and "PrestigeRestock" or "StandRestock"
+                        moduleLog("INFO",("[Farm][%s] Partial stock: %s %d/%d")
+                            :format(restockTag,tostring(name),afterCount,required))
                     else
                         -- Keep trying indefinitely, but cool down this exact
                         -- spawn so a bad/contested prompt is never hammered.
@@ -684,6 +691,27 @@ function Farm:Restock(name, ownerActive, ownerKind, required)
                         end
                     end
                 end
+            end
+
+            if ownerKind=="stand" and now-lastProgressAt>=NO_ITEM_TIMEOUT then
+                local finalCount=_inventory:Count(name)
+                if finalCount>=required then
+                    moduleLog("INFO",("[Farm][StandRestock] Stock confirmed during dry-server check: %s %d/%d")
+                        :format(tostring(name),finalCount,required))
+                    return true,"Stock confirmed"
+                end
+                moduleLog("WARN",("[Farm][StandRestock] No confirmed inventory progress for %ds: %s %d/%d; handing off to shared ServerHop.")
+                    :format(NO_ITEM_TIMEOUT,tostring(name),finalCount,required))
+                if type(onDry)~="function" then
+                    return false,"Stand restock server dry; transfer callback unavailable"
+                end
+                local callbackOk,callbackResult,callbackReason=pcall(onDry,finalCount,required,now-startedAt)
+                if not callbackOk then
+                    return false,"Stand restock transfer callback failed: "..tostring(callbackResult)
+                end
+                if callbackResult=="STOCK_CONFIRMED" then return true,"Stock confirmed" end
+                if callbackResult=="STAND_TRANSFER_REQUESTED" then return false,"STAND_TRANSFER_REQUESTED" end
+                return false,callbackReason or "No collectible stock found; Stand Farm stopped safely"
             end
 
             if prestige and now-lastMatchingSpawnAt>=WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER

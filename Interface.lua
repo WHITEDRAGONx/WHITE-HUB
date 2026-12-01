@@ -11,11 +11,9 @@ local Compact={}
 local captions={
  ['Auto Prestige']='Auto prestige (BETA)',
  ['Enable Farm']='Item farm', ['Auto Buy Lucky']='Buy Lucky',
- ['Stay in Private Server']='Stay in server', ['Auto Restock Consumables (BETA)']='Auto restock',
- ['Hop After Restock Limit (BETA)']='Restock hop', ['Auto Resume Owned Hop (BETA)']='Resume owned hop',
- ['Shiny Farm Mode (BETA)']='Shiny mode', ['Stand Farm (BETA)']='Stand farm',
+ ['Stay in Private Server']='Stay in server', ['Auto Restock + Server Hop (BETA)']='Auto restock', ['Use Lucky Arrow (optional)']='Lucky Arrow',
  ['Add Skill (press a key)']='Add skill', ['Clear Skills']='Clear skills',
- ['CANCEL RESTOCK TRANSFER / STOP']='STOP / CANCEL HOP',
+ ['STOP STAND FARM / CANCEL TRANSFER']='STOP STAND FARM',
 
  ['Stand consumable']='Consumable', ['Target Stand']='Stand', ['Select Quest']='Quest', ['Select NPC']='NPC',
  ['STAND FARM - EXPERIMENTAL']='STAND / BETA',
@@ -214,32 +212,6 @@ local Stand = (function()
 -- Scoped Stand controls; the parent UI owns connections.
 local StandV2UI={}
 function StandV2UI:Init() end
-function StandV2UI:BuildResume(FarmPage,UI,_config,_standFarm,MakeToggle,trackConnection,THEME)
-    MakeToggle(FarmPage, "Auto Resume Owned Hop (BETA)",
-        (_config and _config:Get("StandFarmResumeAfterHop")) == true, function(enabled)
-            if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)", false) end
-            if _config then _config:Set("StandFarmResumeAfterHop", enabled) end
-            if enabled and _standFarm and not _standFarm:GetResumeSupport() then
-                UI:ShowPopup("Executor lacks files/teleport queue support. Manual restart remains required.",6)
-            end
-        end)
-    local hopBudgetInput=Instance.new("TextBox",FarmPage)
-    hopBudgetInput.Size=UDim2.new(1,-4,0,30)
-    hopBudgetInput.Font=Enum.Font.Code
-    hopBudgetInput.TextSize=12
-    hopBudgetInput.BackgroundColor3=THEME.PANEL2
-    hopBudgetInput.TextColor3=THEME.WHITE
-    hopBudgetInput.Text="Auto hop limit: " .. tostring(_config and _config:Get("StandFarmMaxHops") or 3)
-    hopBudgetInput.ClearTextOnFocus=false
-    trackConnection(hopBudgetInput.FocusLost:Connect(function()
-        local value=tonumber(hopBudgetInput.Text:match("(%d+)"))
-        if value and value>=1 and value<=5 and _config then
-            if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)",false) end
-            _config:Set("StandFarmMaxHops",value)
-        end
-        hopBudgetInput.Text="Auto hop limit: " .. tostring(_config and _config:Get("StandFarmMaxHops") or 3)
-    end))
-end
 function StandV2UI:BuildSkins(FarmPage,UI,_config,_standFarm,stopForTargetEdit,trackConnection,THEME,choices,catalog)
     choices:Build(FarmPage,"Skins",
         function() return catalog:GetSkins(_config and _config:Get("StandFarmSkinTargets")) end,
@@ -2007,28 +1979,46 @@ function UI:Create()
     -- WHITE STAND FARM target list (DEV BETA): no inventory/merchant core changes.
     MakeSection(FarmPage, "STAND FARM - EXPERIMENTAL")
 
-    local sourceDropdown = MakeStyledDropdown(FarmPage, "Stand consumable",
-        {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"}, function(selected)
+    local sourceDropdown
+    sourceDropdown = MakeStyledDropdown(FarmPage, "Stand consumable",
+        {"Mysterious Arrow", "Rib Cage of The Saint's Corpse", "Lucky Arrow"}, function(selected)
+            if selected=="Lucky Arrow" and _config and _config:Get("StandFarmUseLuckyArrow")~=true then
+                sourceDropdown.Text="Mysterious Arrow"
+                UI:ShowPopup("Enable Use Lucky Arrow before selecting Lucky Arrow as the Stand consumable.",5)
+                return
+            end
             if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)", false) end
             if _config then _config:Set("StandFarmConsumable", selected) end
         end)
     local savedSource = _config and _config:Get("StandFarmConsumable")
-    sourceDropdown.Text = (savedSource == "Mysterious Arrow" or savedSource == "Rib Cage of The Saint's Corpse")
-        and savedSource or "Mysterious Arrow"
-    MakeToggle(FarmPage, "Auto Restock Consumables (BETA)",
+    local luckyAllowed = (_config and _config:Get("StandFarmUseLuckyArrow")) == true
+    if savedSource=="Lucky Arrow" and not luckyAllowed then
+        savedSource="Mysterious Arrow"
+        if _config then _config:Set("StandFarmConsumable",savedSource) end
+    end
+    sourceDropdown.Text = (savedSource=="Mysterious Arrow" or savedSource=="Rib Cage of The Saint's Corpse"
+        or (savedSource=="Lucky Arrow" and luckyAllowed)) and savedSource or "Mysterious Arrow"
+
+    MakeToggle(FarmPage,"Use Lucky Arrow (optional)",luckyAllowed,function(enabled)
+        if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)",false) end
+        if _config then
+            _config:Set("StandFarmUseLuckyArrow",enabled)
+            if not enabled and _config:Get("StandFarmConsumable")=="Lucky Arrow" then
+                _config:Set("StandFarmConsumable","Mysterious Arrow")
+                if sourceDropdown then sourceDropdown.Text="Mysterious Arrow" end
+            end
+        end
+    end)
+
+    MakeToggle(FarmPage, "Auto Restock + Server Hop (BETA)",
         (_config and _config:Get("StandFarmAutoRestock")) == true, function(enabled)
             if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)", false) end
             if _config then _config:Set("StandFarmAutoRestock", enabled) end
         end)
-    MakeToggle(FarmPage, "Hop After Restock Limit (BETA)",
-        (_config and _config:Get("StandFarmRestockHop")) == true, function(enabled)
-            if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)", false) end
-            if _config then _config:Set("StandFarmRestockHop", enabled) end
-        end)
-    if _standV2UI then _standV2UI:BuildResume(FarmPage,UI,_config,_standFarm,MakeToggle,trackConnection,THEME) end
+
     local cancelRestockHop = Instance.new("TextButton", FarmPage)
     cancelRestockHop.Size = UDim2.new(1, -4, 0, 32)
-    cancelRestockHop.Text = "CANCEL RESTOCK TRANSFER / STOP"
+    cancelRestockHop.Text = "STOP STAND FARM / CANCEL TRANSFER"
     cancelRestockHop.Font = Enum.Font.GothamBold
     cancelRestockHop.TextSize = 11
     styleActionButton(cancelRestockHop, false)
@@ -2038,17 +2028,6 @@ function UI:Create()
     end))
 
     local refreshTargetList
-    MakeToggle(FarmPage, "Shiny Farm Mode (BETA)", (_config and _config:Get("StandFarmMode") == "shiny") == true, function(enabled)
-        if _standFarm and _standFarm:IsRunning() then
-            _standFarm:Stop()
-            UI:SetToggleValue("Stand Farm (BETA)", false)
-        end
-        if _config then _config:Set("StandFarmMode", enabled and "shiny" or "stand") end
-        if refreshTargetList then refreshTargetList() end
-        runtimeLog("INFO", enabled and "Shiny mode selected: common Stand targets ignored; every skin protected"
-            or "Stand target mode selected")
-    end)
-
     local availableStands = {
         "Star Platinum", "The World", "Crazy Diamond", "Killer Queen",
         "Gold Experience", "King Crimson", "Silver Chariot", "Whitesnake",
@@ -2076,9 +2055,10 @@ function UI:Create()
     local standRefresh
     refreshTargetList = function()
         local names=selectedStands()
-        targetListLabel.Text = _config and _config:Get("StandFarmMode")=="shiny"
-            and "ANY skin protected | saved targets inactive"
-            or (#names>0 and "Targets: "..table.concat(names,", ") or "Select at least one Stand")
+        local skins=_config and _config:Get("StandFarmSkinTargets") or {}
+        targetListLabel.Text = (#names>0 and "Stand: "..table.concat(names,", ") or "Select a target Stand")
+            .. ((type(skins)=="table" and #skins>0) and (" | Skin: "..table.concat(skins,", "))
+                or " | Select a specific target skin")
         if standRefresh then standRefresh() end
     end
     local standDropdown

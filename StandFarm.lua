@@ -1,6 +1,7 @@
--- WHITE HUB V3 - StandFarm.lua - EXPERIMENTAL, DEV ONLY
--- Original implementation; no Xenon source, third-party webhooks, or Inventory edits.
--- Never discard a stand when its skin cannot be safely determined.
+-- WHITE HUB V5 - STAND FARM
+-- STAND-FARM-20261201-R1-AUTORESTOCK-EXACT-SKIN
+-- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
+-- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
@@ -29,7 +30,7 @@ local preparedCharacter, respawnFrom, worthinessCharacter
 local cleanupDialogue
 
 local function newMetrics()
-    return {attempts=0,arrows=0,ribs=0,rokas=0,rolls=0,restocks=0,elapsed=0,lastStand="",lastSkin=""}
+    return {attempts=0,arrows=0,luckyArrows=0,ribs=0,rokas=0,rolls=0,restocks=0,elapsed=0,lastStand="",lastSkin=""}
 end
 local function metricSnapshot()
     local out={}
@@ -200,35 +201,46 @@ local function isDesiredStand(stand, selected)
     return false
 end
 
+local function isDesiredSkin(skin, selected)
+    for _, name in ipairs(selected or {}) do if skin == name then return true end end
+    return false
+end
+
 local function sameNames(a,b)
     if not a or not b or #a~=#b then return false end
     for _,name in ipairs(a) do if not isDesiredStand(name,b) then return false end end
     return true
 end
 
--- Returns true only when a stand is safe to overwrite.
+-- Only the exact selected Stand + skin pair completes the target.
+-- Until a verified storage API and official rarity map exist, any non-None skin
+-- is preserved in the current slot and stops the farm before Rokakaka can run.
 local function shouldReplace(stand, selected, char, token, mode, skins)
     if stand == nil then return false, "PlayerStats.Stand unavailable" end
     if stand == "None" then return false, nil end
-    if mode ~= "shiny" and isDesiredStand(stand, selected) then
-        return false, "Desired Stand found: " .. stand, {kind="target", stand=stand}
-    end
+
     local skin, reason = getSkin(char, token)
     if not skin then return false, reason end
     if readStand() ~= stand or getCharacter() ~= char then
         return false, "Stand/character changed during skin check; preserving result"
     end
-    if skin == "" then return false, "Stand skin check inconclusive; preserving current Stand" end
-    if skin ~= "None" and skin ~= "" then
-        metrics.lastSkin=skin:sub(1,100)
-        if isDesiredStand(skin,skins or activeSkins) then
-            return false,"Desired skin found: " .. skin:sub(1,100) .. "; preserved, stopping.",
-                {kind="skin", stand=stand, skin=skin, desired_skin=true}
-        end
-        return false, "Skin detected (" .. skin .. "); preserved, stopping.",
-            {kind="skin", stand=stand, skin=skin}
+    if skin == "" then
+        return false, "Stand skin check inconclusive; preserving current Stand"
     end
-    return true, nil
+
+    if skin ~= "None" then
+        metrics.lastSkin=skin:sub(1,100)
+        if isDesiredStand(stand,selected) and isDesiredSkin(skin,skins or activeSkins) then
+            return false,"Exact target found: " .. stand .. " + " .. skin .. "; preserved.",
+                {kind="skin",stand=stand,skin=skin,desired_skin=true}
+        end
+        return false,"Non-target skin detected (" .. stand .. " + " .. skin
+            .. "); preserved in the current slot. No verified safe storage route is available.",
+            {kind="skin",stand=stand,skin=skin,desired_skin=false}
+    end
+
+    -- A plain version of the selected Stand is not the requested Stand + skin pair.
+    return true,nil
 end
 
 -- Inspect rendered ancestors; hidden template buttons must never be clicked.
@@ -491,10 +503,9 @@ local function interact(token, name, selected, mode)
     local equipped = pcall(function() humanoid:EquipTool(tool) end)
     if not equipped then return false, "Could not equip " .. name end
     if not waitActive(token, 0.2) then return false, "Stopped" end
-    if mode == "shiny" and name == "Rokakaka" then
-        -- Skin replication can change while equipping even if Stand stays the
-        -- same. Require another conclusive None immediately before activation.
-        local replace, reason = shouldReplace(before, selected, char, token, mode)
+    if name == "Rokakaka" then
+        -- Always repeat the authoritative skin check immediately before reset.
+        local replace, reason = shouldReplace(before, selected, char, token, "stand", activeSkins)
         if not active(token) then return false, "Stopped" end
         if not replace then return false, reason or "Stand no longer replaceable; nothing consumed" end
     end
@@ -535,7 +546,9 @@ local function interact(token, name, selected, mode)
         if resultConfirmed(name) then
             if not statAt then statAt = now end
             if not dialogueGui() then
-                local counter=name=="Rokakaka" and "rokas" or (name=="Mysterious Arrow" and "arrows" or "ribs")
+                local counter = name=="Rokakaka" and "rokas"
+                    or (name=="Mysterious Arrow" and "arrows"
+                    or (name=="Lucky Arrow" and "luckyArrows" or "ribs"))
                 metrics[counter]=(metrics[counter] or 0)+1
                 log("INFO", name .. " confirmed by PlayerStats.Stand; clicks=" .. clicks)
                 log("INFO", ("%s timing: inputs=%.2fs; stat=%.2fs; closed=%.2fs; after-input=%.2fs")
@@ -690,142 +703,176 @@ local function prepareWorthiness(token)
     return true
 end
 
-local function restockHop(token, name, selected, mode)
-    if config:Get("StandFarmRestockHop") ~= true then return false, "Restock hop disabled" end
-    if config:Get("StayInPrivateServer") then return false, "Restock hop blocked: stay in private server" end
-    if not serverHop or type(serverHop.Hop) ~= "function" then return false, "ServerHop module unavailable" end
-    local char, stand = getCharacter(), readStand()
+local function restockHop(token, name, selected)
+    if config:Get("StandFarmAutoRestock") ~= true then return false,"Auto Restock disabled" end
+    if config:Get("StayInPrivateServer") then return false,"Restock hop blocked: Stay in Private Server is enabled" end
+    if not serverHop or type(serverHop.Hop) ~= "function" then return false,"Shared ServerHop module unavailable" end
+
+    local char,standValue=getCharacter(),readStand()
+    local teleportService=game:GetService("TeleportService")
+    if not transfer or not transfer:Available() or not teleportService or not teleportService.TeleportInitFailed then
+        return false,"Safe automatic resume is unavailable in this executor; no server transfer was attempted"
+    end
+
+    local maxHops=tonumber(config:Get("StandFarmMaxHops")) or 3
+    if maxHops%1~=0 or maxHops<1 or maxHops>5 then return false,"Invalid internal hop safety limit" end
+    if chain.hops>=maxHops then return false,"Stand Farm automatic hop safety limit reached" end
+
     local function permitted()
-        local pity = readPity()
-        local limit = tonumber(config:Get("StandFarmPityLimit")) or 0
-        return runToken == token and char ~= nil and getCharacter() == char and readStand() == stand
-            and not pending and not interactionBusy and callbackInFlight == 0 and skillInFlight == 0
-            and restockInFlight == 0 and not dialogueGui() and not config:Get("StayInPrivateServer")
-            and config:Get("StandFarmRestockHop") == true and config:Get("StandFarmAutoRestock") == true
+        local pity=readPity()
+        local limit=tonumber(config:Get("StandFarmPityLimit")) or 0
+        return runToken==token and char~=nil and getCharacter()==char and readStand()==standValue
+            and restockInFlight==1 and not pending and not interactionBusy
+            and callbackInFlight==0 and skillInFlight==0 and not dialogueGui()
+            and config:Get("StandFarmAutoRestock")==true and not config:Get("StayInPrivateServer")
             and not config:Get("FarmEnabled") and not config:Get("AutoPrestige")
             and not config:Get("QuestFarmEnabled") and not config:Get("NPCFarmEnabled")
-            and pity ~= nil and (limit <= 0 or pity < limit)
+            and pity~=nil and (limit<=0 or pity<limit)
     end
+
     local function guarded()
         if not permitted() then return false end
-        if stand ~= "None" then
-            local replace = shouldReplace(stand, selected, char, nil, mode)
+        if standValue~="None" then
+            local replace=shouldReplace(standValue,selected,char,nil,"stand",activeSkins)
             if not replace then return false end
         end
-        return permitted() -- Skin lookup can yield; check cancellation again.
+        return permitted()
     end
-    if not guarded() then return false, "Restock hop blocked by Stand/skin/state check" end
-    local resume=config:Get("StandFarmResumeAfterHop")==true
-    local maxHops=tonumber(config:Get("StandFarmMaxHops")) or 3
-    if maxHops%1~=0 or maxHops<1 or maxHops>5 then return false,"Invalid hop budget" end
-    if resume and chain.hops>=maxHops then return false,"Auto-resume hop budget reached" end
-    local teleportService=game:GetService("TeleportService")
-    if resume and (not transfer or not transfer:Available() or not teleportService
-        or not teleportService.TeleportInitFailed) then
-        resume=false
-        log("WARN","Auto-resume unavailable in this executor; transfer will require manual restart")
-    end
+
+    if not guarded() then return false,"Restock transfer blocked by Stand/skin/state check" end
     clearTransfer()
-    local issuedRecord, transferFailed
-    if resume then
-        local connected,connection=pcall(function()
-            return teleportService.TeleportInitFailed:Connect(function(who)
-                if who==player and runToken==token then
-                    transferFailed=true
-                    awaitingTransfer=false
-                    if transfer then transfer:Invalidate() end
-                    config:Set("StandFarmRestockPendingItem","")
-                    stoppedOn="Teleport failed; automatic resume cancelled"
-                    log("WARN",stoppedOn)
-                end
-            end)
+    local issuedRecord,transferFailed
+    local connected,connection=pcall(function()
+        return teleportService.TeleportInitFailed:Connect(function(who)
+            if who==player and runToken==token then
+                transferFailed=true
+                awaitingTransfer=false
+                if transfer then transfer:Invalidate() end
+                config:Set("StandFarmRestockPendingItem","")
+                stoppedOn="Teleport failed; automatic resume cancelled"
+                log("WARN",stoppedOn)
+            end
         end)
-        if connected and connection then failureConnection=connection else resume=false end
+    end)
+    if not connected or not connection then
+        return false,"Could not monitor TeleportInitFailed; no server transfer was attempted"
     end
-    if not guarded() then clearTransfer(); return false,"Restock transfer cancelled before submission" end
+    failureConnection=connection
+
+    if not guarded() then
+        clearTransfer()
+        return false,"Restock transfer cancelled before submission"
+    end
+
     local function destination(id)
-        if not resume then return true end
         if transferFailed or not guarded() then return false end
         local visited={}
         for i,job in ipairs(chain.visited) do visited[i]=job end
         visited[#visited+1]=tostring(game.JobId)
         local issuedAt=os.time()
-        issuedRecord={id=game:GetService("HttpService"):GenerateGUID(false),created=issuedAt,expires=issuedAt+900,
-            place=game.PlaceId,origin=tostring(game.JobId),destination=id,hops=chain.hops+1,maxHops=maxHops,
-            visited=visited,mode=mode,source=activeConsumable,targets=activeTargets,skins=activeSkins,
-            pityLimit=tonumber(config:Get("StandFarmPityLimit")) or 0,stand=stand,pity=readPity(),metrics=metricSnapshot()}
+        issuedRecord={
+            id=game:GetService("HttpService"):GenerateGUID(false),
+            created=issuedAt,expires=issuedAt+900,
+            place=game.PlaceId,origin=tostring(game.JobId),destination=id,
+            hops=chain.hops+1,maxHops=maxHops,visited=visited,
+            mode="stand",source=name,targets=activeTargets,skins=activeSkins,
+            pityLimit=tonumber(config:Get("StandFarmPityLimit")) or 0,
+            stand=standValue,pity=readPity(),metrics=metricSnapshot()
+        }
         if not transfer:Issue(issuedRecord) then return false end
         return guarded()
     end
+
     freezeMetrics()
-    running = false
-    config:Set("StandFarmEnabled", false)
-    config:Set("StandFarmRestockPendingItem", name)
-    stoppedOn = "Restock transfer pending; consumption stopped"
-    log("INFO", "Restock exhausted for " .. name .. "; requesting ONE server transfer, beta stopped")
-    hopInFlight = hopInFlight + 1
-    local ok, requested = pcall(function() return serverHop:Hop(guarded,destination) end)
-    hopInFlight = hopInFlight - 1
-    if runToken ~= token then return false, "Stopped" end
+    running=false
+    config:Set("StandFarmEnabled",false)
+    config:Set("StandFarmRestockPendingItem",name)
+    stoppedOn="Restock transfer pending; consumption paused"
+    log("INFO","No confirmed "..name.." stock on this server; requesting one guarded shared ServerHop")
+    if type(serverHop.Prepare)=="function" then pcall(serverHop.Prepare,serverHop) end
+    hopInFlight=hopInFlight+1
+    local ok,requested=pcall(function() return serverHop:Hop(guarded,destination) end)
+    hopInFlight=hopInFlight-1
+
+    if runToken~=token then return false,"Stopped" end
     if transferFailed then return false,stoppedOn end
     if ok and requested then
         awaitingTransfer=true
         chain.hops=chain.hops+1
         if issuedRecord then chain.visited=issuedRecord.visited end
-        stoppedOn = issuedRecord and "Teleport requested; one-use opt-in resume armed for destination"
-            or "Teleport requested; reload Main and restart beta manually after joining"
-        log("INFO", stoppedOn)
-        return true
+        stoppedOn="Server transfer requested; one-use automatic resume queued"
+        log("INFO",stoppedOn)
+        return true,"STAND_TRANSFER_REQUESTED"
     end
-    config:Set("StandFarmRestockPendingItem", "")
+
+    config:Set("StandFarmRestockPendingItem","")
     clearTransfer()
-    stoppedOn = "Restock transfer not confirmed; beta remains stopped"
-    log("WARN", stoppedOn)
-    return false, stoppedOn
+    stoppedOn="No eligible new server or transfer request failed; Stand Farm stopped safely"
+    log("WARN",stoppedOn)
+    return false,stoppedOn
 end
 
 local function ensureItem(token, name, selected, mode)
-    if getTool(name) then return true, nil, false end
-    if not config:Get("StandFarmAutoRestock") then return false, "Out of " .. name end
-    if not itemFarm or type(itemFarm.Restock) ~= "function" then return false, "Item Farm restock API unavailable" end
-    if pending or interactionBusy or callbackInFlight > 0 or skillInFlight > 0 or dialogueGui() then
-        return false, "Restock blocked by unresolved interaction"
+    if getTool(name) then return true,nil,false end
+    if name=="Lucky Arrow" and config:Get("StandFarmUseLuckyArrow")~=true then
+        return false,"Lucky Arrow use is not explicitly enabled"
     end
-    log("INFO", "Restock handoff: collecting one " .. name .. " on current server; consumption paused")
-    restockInFlight, restockingItem = restockInFlight + 1, name
-    local ok, restored, reason = pcall(function()
-        return itemFarm:Restock(name, function()
-            local pity = readPity()
-            local limit = tonumber(config:Get("StandFarmPityLimit")) or 0
-            return active(token) and not pending and not interactionBusy and not dialogueGui()
-                and config:Get("StandFarmAutoRestock") == true and pity ~= nil
-                and (limit <= 0 or pity < limit)
-        end)
+    if not config:Get("StandFarmAutoRestock") then return false,"Out of "..name end
+    if not itemFarm or type(itemFarm.Restock)~="function" then
+        return false,"Item Farm shared restock API unavailable"
+    end
+    if pending or interactionBusy or callbackInFlight>0 or skillInFlight>0 or dialogueGui() then
+        return false,"Restock blocked by unresolved interaction"
+    end
+
+    log("INFO","Shared Item Farm restock: collecting one "..name.."; Stand Farm consumption paused")
+    restockInFlight,restockingItem=restockInFlight+1,name
+
+    local function ownerActive()
+        local pity=readPity()
+        local limit=tonumber(config:Get("StandFarmPityLimit")) or 0
+        return active(token) and not pending and not interactionBusy and not dialogueGui()
+            and config:Get("StandFarmAutoRestock")==true and pity~=nil
+            and (limit<=0 or pity<limit)
+            and (name~="Lucky Arrow" or config:Get("StandFarmUseLuckyArrow")==true)
+    end
+
+    local function onDry(currentCount,required,elapsed)
+        if not ownerActive() then return false,"Stand Farm cancelled during restock" end
+        local confirmed=inventory:Count(name)
+        if confirmed>=required then return "STOCK_CONFIRMED" end
+        log("WARN",("No %s stock progress after %.0fs (%d/%d); trying shared ServerHop")
+            :format(name,elapsed,confirmed,required))
+        local requested,reason=restockHop(token,name,selected)
+        if requested then return "STAND_TRANSFER_REQUESTED" end
+        return false,reason
+    end
+
+    local ok,restored,reason=pcall(function()
+        return itemFarm:Restock(name,ownerActive,"stand",1,onDry)
     end)
-    restockInFlight, restockingItem = restockInFlight - 1, nil
-    if not active(token) then return false, "Stopped" end
-    if not ok or not restored then
-        if ok and type(reason) == "string" and reason:find("^Restock limit reached")
-            and config:Get("StandFarmRestockHop") == true then
-            local requested, hopReason = restockHop(token, name, selected, mode)
-            if not requested and active(token) then return false, hopReason end
-        end
-        return false, reason or "Restock failed; no item consumed"
+    restockInFlight,restockingItem=restockInFlight-1,nil
+
+    if not active(token) then
+        if awaitingTransfer then return false,"STAND_TRANSFER_REQUESTED" end
+        return false,stoppedOn or "Stopped"
     end
-    if not getTool(name) then return false, "Restock inventory/tool not confirmed for " .. name end
-    preparedCharacter = nil
-    local ready, recoveryReason = prepareCharacter(token)
-    if not active(token) then return false, "Stopped" end
-    if not ready then return false, recoveryReason end
-    log("INFO", "Restock confirmed: " .. name .. "; safe spot ready; rechecking Stand/skin/pity")
+    if not ok or not restored then return false,reason or "Restock failed; no item consumed" end
+    if not getTool(name) then return false,"Restock inventory/tool not confirmed for "..name end
+
+    preparedCharacter=nil
+    local ready,recoveryReason=prepareCharacter(token)
+    if not active(token) then return false,"Stopped" end
+    if not ready then return false,recoveryReason end
+    log("INFO","Restock confirmed: "..name.."; safe spot ready; rechecking Stand/skin/pity")
     metrics.restocks=(metrics.restocks or 0)+1
-    return true, nil, true
+    return true,nil,true
 end
 
 local function loop(token, selected, mode, consumable)
-    log("INFO", mode == "shiny"
-        and "Searching for ANY skin; common Stand targets ignored; unknown skins protected"
-        or "Searching for " .. table.concat(selected, ", ") .. "; rare skins are always protected")
+    log("INFO","Searching for exact Stand + skin target: "..table.concat(selected,", ")
+        .." | skins: "..table.concat(activeSkins,", ")
+        .."; any non-target skin is preserved conservatively")
     log("INFO", "Consumable: " .. consumable .. "; auto-restock=" .. tostring(config:Get("StandFarmAutoRestock") == true))
     if consumable ~= "Mysterious Arrow" then
         log("INFO", "Rib beta uses existing Worthiness; configure required skills manually before starting")
@@ -979,7 +1026,7 @@ function StandFarm:Init(modules)
     running, rolls, stoppedOn, activeTargets = false, 0, nil, {}
     activeMode = "stand"
     activeConsumable = "Mysterious Arrow"
-    log("INFO", "Build SF-WEBHOOK-20261013-R11; terminal notifications, Roblox validation pending")
+    log("INFO","Build STAND-FARM-20261201-R1-AUTORESTOCK-EXACT-SKIN; storage/tier APIs not assumed")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -1005,21 +1052,21 @@ function StandFarm:Start(resumeRecord)
     end
     if pending then return false, "Previous item result unresolved; verify manually before reloading" end
     if dialogueGui() then return false, "Close existing dialogue before starting Stand Farm" end
-    local mode = config and config:Get("StandFarmMode")
-    if mode == nil then mode = "stand" end
-    if mode ~= "stand" and mode ~= "shiny" then return false, "Invalid farm mode; nothing consumed" end
+    local mode="stand"
     local skins,skinReason=skinSelection()
     if not skins then return false,skinReason end
-    local consumable = config:Get("StandFarmConsumable")
-    if consumable == nil then consumable = "Mysterious Arrow" end
-    if consumable ~= "Mysterious Arrow" and consumable ~= "Rib Cage of The Saint's Corpse" then
-        return false, "Invalid Stand consumable; nothing consumed"
+    if #skins==0 then return false,"Choose at least one specific target skin first" end
+    local consumable=config:Get("StandFarmConsumable")
+    if consumable==nil then consumable="Mysterious Arrow" end
+    if consumable~="Mysterious Arrow" and consumable~="Rib Cage of The Saint's Corpse"
+        and consumable~="Lucky Arrow" then
+        return false,"Invalid Stand consumable; nothing consumed"
     end
-    local selected, selectionReason = {}
-    if mode == "stand" then
-        selected, selectionReason = targetSelection()
-        if not selected then return false, selectionReason end
+    if consumable=="Lucky Arrow" and config:Get("StandFarmUseLuckyArrow")~=true then
+        return false,"Enable the explicit Use Lucky Arrow option before selecting it"
     end
+    local selected,selectionReason=targetSelection()
+    if not selected then return false,selectionReason end
     if config:Get("FarmEnabled") or config:Get("QuestFarmEnabled")
         or config:Get("NPCFarmEnabled") or config:Get("AutoPrestige") then
         return false, "Disable Item/Quest/NPC Farm and Auto Prestige first"
@@ -1037,16 +1084,15 @@ function StandFarm:Start(resumeRecord)
     end
     -- Skin lookup yields: a Stop or competing Start invalidates this request.
     if runToken ~= startToken or running then return false, "Start cancelled" end
-    local currentMode = config:Get("StandFarmMode")
-    if currentMode == nil then currentMode = "stand" end
-    if currentMode ~= mode then return false, "Farm mode changed during skin check; Start cancelled" end
     local currentConsumable = config:Get("StandFarmConsumable")
     if currentConsumable == nil then currentConsumable = "Mysterious Arrow" end
     if currentConsumable ~= consumable then return false, "Consumable changed during skin check; Start cancelled" end
-    if not sameNames(skinSelection(),skins) or (mode=="stand" and not sameNames(targetSelection(),selected)) then
+    if not sameNames(skinSelection(),skins) or not sameNames(targetSelection(),selected) then
         return false,"Targets changed during skin check; Start cancelled"
     end
-    if resumeRecord and config:Get("StandFarmResumeAfterHop")~=true then return false,"Auto-resume disabled" end
+    if consumable=="Lucky Arrow" and config:Get("StandFarmUseLuckyArrow")~=true then
+        return false,"Lucky Arrow authorization changed during startup; Start cancelled"
+    end
     if resumeRecord and (os.time()>=resumeRecord.expires or readStand()~=resumeRecord.stand or readPity()~=resumeRecord.pity
         or (tonumber(config:Get("StandFarmPityLimit")) or 0)~=resumeRecord.pityLimit
         or (tonumber(config:Get("StandFarmMaxHops")) or 3)~=resumeRecord.maxHops) then
@@ -1099,16 +1145,17 @@ function StandFarm:RecoverTransfer()
     local token=runToken
     local function settingsMatch()
         local source=config:Get("StandFarmConsumable") or "Mysterious Arrow"
-        local mode=config:Get("StandFarmMode") or "stand"
-        local targets=mode=="stand" and targetSelection() or {}
+        local targets=targetSelection()
         local skins=skinSelection()
+        if not targets or not skins or #skins==0 then return false end
         return runToken==token and not running and not pending and not interactionBusy
             and callbackInFlight==0 and skillInFlight==0 and hopInFlight==0 and restockInFlight==0
-            and config:Get("StandFarmResumeAfterHop")==true and config:Get("StandFarmAutoRestock")==true
-            and config:Get("StandFarmRestockHop")==true and not config:Get("StayInPrivateServer")
+            and record.mode=="stand" and config:Get("StandFarmAutoRestock")==true
+            and not config:Get("StayInPrivateServer")
             and not config:Get("FarmEnabled") and not config:Get("AutoPrestige")
             and not config:Get("QuestFarmEnabled") and not config:Get("NPCFarmEnabled")
-            and source==record.source and mode==record.mode and sameNames(targets,record.targets) and sameNames(skins,record.skins)
+            and (source~="Lucky Arrow" or config:Get("StandFarmUseLuckyArrow")==true)
+            and source==record.source and sameNames(targets,record.targets) and sameNames(skins,record.skins)
             and (tonumber(config:Get("StandFarmPityLimit")) or 0)==record.pityLimit
             and (tonumber(config:Get("StandFarmMaxHops")) or 3)==record.maxHops
     end
