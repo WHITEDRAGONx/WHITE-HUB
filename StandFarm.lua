@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R27-ARROWSMITH-FALLBACK-CONTINUE
+-- STAND-FARM-20261201-R28-MIH-RETRY-PRESERVE-STAND
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -565,6 +565,11 @@ end
 
 local function desummonAfterRoll(token,standName)
     if not active(token) then return false end
+    if config:Get("StandFarmAutoMIH")==true
+        and (standName=="Whitesnake" or standName=="C-Moon") then
+        log("INFO","[StandPickup] Auto MIH owns "..tostring(standName).."; preserving the Stand and skipping desummon")
+        return true
+    end
     local char=getCharacter()
     if not char or player.Character~=char or readStand()~=standName then
         log("WARN","[StandPickup] Stand/Character changed after roll; no toggle sent")
@@ -2028,6 +2033,14 @@ local function loop(token, mode)
         ..(#regularRollSources>0 and table.concat(regularRollSources," / ") or "none; Lucky Arrow excluded")
         ..") and one Rokakaka when replacing an equipped Stand; hop checks ignore Lucky Arrow")
     local nextStateStatusAt = os.clock() + 30
+    local nextMIHRetryAt = 0
+    local function deferMIHRetry(reason,delaySeconds)
+        local delay=math.max(5,tonumber(delaySeconds) or 12)
+        nextMIHRetryAt=os.clock()+delay
+        stoppedOn=nil
+        status="Auto MIH waiting; Stand Farm remains active"
+        log("WARN","[AutoMIH] "..tostring(reason).."; keeping Stand Farm ON and retrying in "..tostring(delay).."s")
+    end
     local outcome
     while active(token) do
         local ready, readyReason = prepareCharacter(token)
@@ -2117,84 +2130,93 @@ local function loop(token, mode)
         end
 
         if selectedMIHTarget() and stand == "Whitesnake" then
+            if os.clock()<nextMIHRetryAt then
+                task.wait(math.min(1,nextMIHRetryAt-os.clock()))
+                continue
+            end
             if not combatFarm or type(combatFarm.RunPucciGreenBabyQuest)~="function" then
-                stoppedOn = "Auto MIH requires the shared Pucci quest controller; Green Baby was not used"
-                log("WARN", stoppedOn)
-                break
+                deferMIHRetry("shared Pucci quest controller is unavailable")
+                continue
             end
 
-            if inventory:Count("Green Baby") < 1 then
-                log("INFO", "Auto MIH: opening Pucci's Green Baby quest; Whitesnake is being preserved")
-                local babyReady, babyReason = combatFarm:RunPucciGreenBabyQuest()
+            if inventory:Count("Green Baby")<1 then
+                log("INFO","Auto MIH: opening Pucci Green Baby quest through Dialogue.Pucci RemoteEvent; preserving Whitesnake")
+                local babyReady,babyReason=combatFarm:RunPucciGreenBabyQuest()
                 if not active(token) then break end
-                if not babyReady or inventory:Count("Green Baby") < 1 then
-                    stoppedOn = "Pucci Green Baby quest did not complete: " .. tostring(babyReason)
-                    log("WARN", stoppedOn)
-                    break
+                if not babyReady or inventory:Count("Green Baby")<1 then
+                    deferMIHRetry("Pucci Green Baby quest did not complete: "..tostring(babyReason),15)
+                    continue
                 end
             end
 
-            local skillReady, skillReason = prepareWorthiness(token)
+            local skillReady,skillReason=prepareWorthiness(token)
             if not active(token) then break end
             if not skillReady then
-                stoppedOn = "Green Baby prerequisite: " .. tostring(skillReason)
-                log("WARN", stoppedOn)
-                break
+                deferMIHRetry("Green Baby prerequisite: "..tostring(skillReason),15)
+                continue
             end
 
-            local evolved, evolveReason = interact(token, "Green Baby", "Whitesnake", "C-Moon")
+            local evolved,evolveReason=interact(token,"Green Baby","Whitesnake","C-Moon")
             if not active(token) then break end
             if not evolved then
                 if pending then
-                    log("WARN", "Green Baby evolution is unresolved; waiting without a second activation")
-                    if not waitPendingResolution(token, evolveReason) then break end
-                    if readStand() == "C-Moon" then continue end
+                    log("WARN","Green Baby result is unresolved; waiting for authoritative state without another activation")
+                    if not waitPendingResolution(token,evolveReason) then
+                        deferMIHRetry("Green Baby result remains unresolved: "..tostring(evolveReason),15)
+                        continue
+                    end
+                    if readStand()=="C-Moon" then continue end
                 end
-                stoppedOn = "Green Baby was not confirmed as Whitesnake -> C-Moon: " .. tostring(evolveReason)
-                log("WARN", stoppedOn)
-                break
+                deferMIHRetry("Green Baby evolution was not confirmed: "..tostring(evolveReason),15)
+                continue
             end
-            if readStand() ~= "C-Moon" then
-                stoppedOn = "Green Baby result was consumed but C-Moon was not confirmed; no retry sent"
-                log("WARN", stoppedOn)
-                break
+            if readStand()~="C-Moon" then
+                deferMIHRetry("Green Baby result was not yet confirmed as C-Moon",15)
+                continue
             end
-            log("INFO", "Green Baby evolution confirmed: Whitesnake -> C-Moon")
+            log("INFO","Green Baby evolution confirmed: Whitesnake -> C-Moon")
+            nextMIHRetryAt=0
             continue
         end
 
         if selectedMIHTarget() and stand == "C-Moon" then
+            if os.clock()<nextMIHRetryAt then
+                task.wait(math.min(1,nextMIHRetryAt-os.clock()))
+                continue
+            end
             if not combatFarm or type(combatFarm.RunMIHFinal)~="function" then
-                stoppedOn = "Auto MIH final quest controller is unavailable"
-                log("WARN", stoppedOn)
-                break
+                deferMIHRetry("Auto MIH final quest controller is unavailable")
+                continue
             end
 
-            local ribCageName = "Rib Cage of The Saint's Corpse"
-            if inventory:Count(ribCageName) < 1
-                and config:Get("StandFarmAutoRestock") == true then
-                log("INFO", "Auto MIH: using the shared Item Farm restock path for the missing Rib Cage")
-                local stocked, stockReason, changed = ensureItem(token, ribCageName)
+            local ribCageName="Rib Cage of The Saint's Corpse"
+            if inventory:Count(ribCageName)<1 and config:Get("StandFarmAutoRestock")==true then
+                log("INFO","Auto MIH: using shared Item Farm restock for the missing Rib Cage")
+                local stocked,stockReason,changed=ensureItem(token,ribCageName)
                 if not active(token) then break end
                 if not stocked then
                     if awaitingTransfer then break end
-                    stoppedOn = "Could not restock the Rib Cage required for Heaven Dimension: " .. tostring(stockReason)
-                    log("WARN", stoppedOn)
-                    break
+                    deferMIHRetry("Could not restock the Rib Cage required for Heaven Dimension: "..tostring(stockReason),15)
+                    continue
                 end
                 if changed then continue end
             end
 
-            log("INFO", "Auto MIH: C-Moon preserved; starting the Heaven's Plan boss sequence")
-            local made, mihReason = combatFarm:RunMIHFinal()
+            log("INFO","Auto MIH: C-Moon preserved; starting Heaven's Plan boss sequence")
+            local made,mihReason=combatFarm:RunMIHFinal()
             if not active(token) then break end
-            if not made or readStand() ~= "Made in Heaven" then
-                stoppedOn = "Heaven's Plan did not confirm Made in Heaven: " .. tostring(mihReason)
-                log("WARN", stoppedOn)
-                break
+            if not made or readStand()~="Made in Heaven" then
+                deferMIHRetry("Heaven's Plan did not confirm Made in Heaven: "..tostring(mihReason),15)
+                continue
             end
-            log("INFO", "Made in Heaven confirmed; target achieved")
+            log("INFO","Made in Heaven confirmed; target achieved")
             continue
+        end
+
+        if selectedMIHTarget() and stand == "Made in Heaven" then
+            stoppedOn="Auto MIH completed; Made in Heaven is preserved"
+            log("INFO",stoppedOn)
+            break
         end
 
         local replace, reason, result = shouldReplace(stand, char, token)
@@ -2329,6 +2351,9 @@ local function loop(token, mode)
             config:Set("StandFarmEnabled", false)
         else
             config:Set("StandFarmEnabled", false)
+            if combatFarm and type(combatFarm.ReleaseStandFarmItemPause)=="function" then
+                pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
+            end
             if not stoppedOn then log("INFO", "Stand Farm stopped") end
             notifyCompletion(token, outcome)
         end
@@ -2360,7 +2385,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R27-ARROWSMITH-FALLBACK-CONTINUE; failed Requiem purchases fall back to normal rolls")
+    log("INFO","Build STAND-FARM-20261201-R28-MIH-RETRY-PRESERVE-STAND; Auto MIH retries without stopping Stand Farm")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
@@ -2508,6 +2533,9 @@ function StandFarm:Start(resumeRecord)
             running = false
             stoppedOn = "Stand Farm runtime failed; check Console"
             config:Set("StandFarmEnabled", false)
+            if combatFarm and type(combatFarm.ReleaseStandFarmItemPause)=="function" then
+                pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
+            end
             log("ERROR", "Stand Farm runtime failed: " .. tostring(err):sub(1, 240))
             notifyCompletion(token)
         end
@@ -2744,6 +2772,9 @@ function StandFarm:Stop()
         local combatRunning, combatMode = combatFarm:IsRunning()
         if combatRunning and combatMode=="StandFarm" then
             pcall(function() combatFarm:Stop() end)
+        end
+        if type(combatFarm.ReleaseStandFarmItemPause)=="function" then
+            pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
         end
     end
     stoppedOn = "Stopped by user"
