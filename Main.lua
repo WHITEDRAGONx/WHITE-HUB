@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R61-MAIN-RETRY-LOCAL-CACHE")
+LOG("BOOT", "Main loader build MAIN-20261201-R62-STAND-EVOLUTIONS")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1182,17 +1182,19 @@ local moduleRequirements = {
     Webhook    = {"Init"},
     Movement   = {"Init"},
     ServerHop  = {"Init"},
-    Inventory  = {"Init", "Count", "GetMax", "FindConsumableTool", "CountSellable"},
-    CombatFarm = {"Init", "DefeatTarget", "StartPlayerTarget"},
-    StandFarm  = {"Init", "Start", "Stop", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
+    Inventory  = {"Init", "Count", "GetMax", "FindConsumableTool", "CountSellable", "GetMoney"},
+    CombatFarm = {"Init", "DefeatTarget", "StartPlayerTarget", "IsRunning", "RunPucciGreenBabyQuest",
+        "DefeatStandFarmTarget", "RunStandFarmDialogue", "ExchangeRequiemArrow", "RunMIHFinal",
+        "SummonStandForStandFarm"},
+    StandFarm  = {"Init", "Start", "Stop", "IsRunning", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
     StandTransfer = {"Init", "Issue", "Claim", "Invalidate"},
     GameCatalog = {"Init", "Names", "GetSkins", "GetQuests", "IsInfo", "Destroy"},
     UIComponents = {"Init", "Destroy"},
     Settings = {"Init", "SetOption", "GetStatus", "Build", "Destroy"},
     AutoPrestigeRuntime = {"Init", "Start", "Stop", "IsBusy", "Register", "Watch", "GetStatus", "BuildStatus"},
-    CommunityFeatures = {"Init", "Build", "ScanEvent", "StartPilot", "StopPilot", "Destroy"},
+    CommunityFeatures = {"Init", "Build", "ScanEvent", "StartPilot", "StopPilot", "Destroy", "TeleportToPreset", "TeleportToNPC"},
     HalloweenExchange = {"Init", "TurnInCandy", "BuySelectedReward", "GetCandyTotal", "GetPoints", "IsBusy", "Destroy"},
-    Farm       = {"Init", "Start"},
+    Farm       = {"Init", "Start", "Restock", "HasSpawn"},
     UI         = {"Init", "Create"},
 }
 
@@ -1309,7 +1311,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R11-GLOBAL-TELEPORTS-MANDATORY-CLEANHOP",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R12-STAND-EVOLUTIONS",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1320,17 +1322,17 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R18-NORMALIZED-PUCCI-NPC-TARGETS",
     },
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R17-RESTOCK-TRANSFER-SOURCE-SEPARATION",
+        expectedMarker = "STAND-FARM-20261201-R20-MIH-RIBCAGE-RESTOCK",
     },
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R8-SUSPENDED-PLAYER-STAND-GROUND-PHYSICS",
+        expectedMarker = "GAMEFEATURES-20261201-R10-PUCCI-ISABELLE-LIVE-ALIASES",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
