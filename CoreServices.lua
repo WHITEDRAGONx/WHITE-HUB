@@ -1,4 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
+-- CORE-SERVICES-20261201-R1-STANDFARM-CONFIG-CLEANUP
 local Bundle = {}
 
 do
@@ -45,14 +46,12 @@ local Defaults = {
     -- Stand Farm starts OFF; an explicitly saved ON choice resumes through guarded startup.
     StandFarmEnabled = false,
     StandFarmTarget = "",
-    StandFarmTargets = {}, -- Empty list keeps the existing single-target mode.
-    StandFarmMode = "stand", -- Opt-in "shiny" ignores common Stand targets.
+    StandFarmTargets = {},
     StandFarmConsumable = "Mysterious Arrow",
-    StandFarmAutoRestock = false, -- Local collection; optional transfer configured separately.
-    StandFarmRestockHop = false, -- Guarded restock transfer; continuation requires the resume option.
-    StandFarmResumeAfterHop = false, -- Explicit opt-in exception for owned transfer only.
-    StandFarmMaxHops = 3,
-    StandFarmSkinTargets = {}, -- Exact wishlist; every skin is still protected.
+    StandFarmUseLuckyArrow = false, -- Explicit opt-in; never consume or restock Lucky Arrow otherwise.
+    StandFarmAutoRestock = false, -- Uses Item Farm collection and the shared ServerHop pipeline.
+    StandFarmMaxHops = 3, -- Internal safety ceiling for one-use Stand Farm transfers.
+    StandFarmSkinTargets = {}, -- Exact Stand + skin wishlist; non-target skins remain protected.
     StandFarmRestockPendingItem = "", -- Non-secret restart notice, never a resume command.
     StandFarmPityLimit = 20,
 
@@ -140,6 +139,12 @@ local function ApplyDefaults(data)
     if type(data.HalloweenRewardTarget) ~= "string" then data.HalloweenRewardTarget = "" end
     if type(data.AutoSkills) ~= "table" then data.AutoSkills = {} end
     if type(data.SellItems) ~= "table" then data.SellItems = {} end
+    if type(data.StandFarmUseLuckyArrow) ~= "boolean" then data.StandFarmUseLuckyArrow = false end
+
+    -- Retire the former split Stand/Shiny and manual restock-hop controls.
+    data.StandFarmMode = nil
+    data.StandFarmRestockHop = nil
+    data.StandFarmResumeAfterHop = nil
 
     for name, default in pairs(Defaults.SellItems) do
         if data.SellItems[name] == nil then
@@ -161,7 +166,11 @@ function Config:Load()
     end)
 
     if ok and type(result) == "table" then
+        local migrateStandFarm = result.StandFarmMode ~= nil
+            or result.StandFarmRestockHop ~= nil
+            or result.StandFarmResumeAfterHop ~= nil
         _data = ApplyDefaults(result)
+        if migrateStandFarm then self:Save() end
         print("[Config] Loaded from file.")
         return true
     end
@@ -1047,7 +1056,7 @@ end
 -- automatic stop. Never infer a skin from an earlier run or send every roll.
 function Webhook:SendStandFarmResult(result)
     if type(result) ~= "table" then return false end
-    local title = "Stand/Shiny/Rib Farm stopped"
+    local title = "Stand Farm stopped"
     if result.kind == "target" then title = "Target Stand found"
     elseif result.kind == "skin" then
         title = result.desired_skin and "Target skin found — preserved" or "Skin found — preserved"
