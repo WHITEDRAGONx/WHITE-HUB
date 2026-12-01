@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R7-XENON-SAFE-AFK-RECOVERY-WEBHOOK-SKIN
+-- STAND-FARM-20261201-R8-XENON-AFK-PENDING-RECONCILIATION
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -28,7 +28,7 @@ local manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = ni
 local hiddenDialogues, selectedCallbacks = {}, {}
 local callbackInFlight, skillInFlight = 0, 0
 local preparedCharacter, respawnFrom, worthinessCharacter
-local cleanupDialogue
+local cleanupDialogue, prepareCharacter
 
 local function newMetrics()
     return {attempts=0,arrows=0,luckyArrows=0,ribs=0,rokas=0,rolls=0,restocks=0,elapsed=0,lastStand="",lastSkin=""}
@@ -884,8 +884,17 @@ end
 
 local function resultConfirmed(name)
     local stand = readStand()
+    local record = pending
+    if not stand or not record then return false end
+    if record.beforeStand ~= nil and name ~= "Rokakaka" and stand == record.beforeStand then
+        return false
+    end
+    if record.countBefore ~= nil and inventory
+        and inventory:Count(name) >= record.countBefore then
+        return false
+    end
     if name == "Rokakaka" then return stand == "None" end
-    return stand ~= nil and stand ~= "None"
+    return stand ~= "None"
 end
 
 local function clearConfirmedPending()
@@ -928,7 +937,13 @@ local function interact(token, name)
     end
 
     interactionBusy = true
-    pending = {name = name}
+    pending = {
+        name = name,
+        beforeStand = before,
+        countBefore = inventory and inventory:Count(name) or nil,
+        character = char,
+        startedAt = os.clock(),
+    }
     local function finish(ok, reason)
         cleanupDialogue(not ok)
         interactionBusy = false
@@ -947,7 +962,29 @@ local function interact(token, name)
     local callbackWaitLogged = false
     local firstInputAt, lastInputAt, statAt, closedAt
     local pageNumber = 0
-    while active(token) and os.clock() - openedAt < 22 do
+    local nextPendingStatusAt = os.clock() + 30
+    local lastStallLogAt = 0
+    while active(token) do
+        if player.Character ~= char or not char.Parent or not humanoid or humanoid.Health <= 0 then
+            local oldCharacter = char
+            respawnFrom = oldCharacter
+            preparedCharacter, worthinessCharacter = nil, nil
+            log("WARN", name .. " interrupted by Character loss; waiting for respawn and safe-spot recovery (item will not be activated again)")
+            local ready, recoveryReason = prepareCharacter(token)
+            if not active(token) then return finish(false, "Stopped") end
+            if ready then
+                char, humanoid = getCharacter()
+                ownedGui = dialogueGui()
+                signature, button, stableSince = nil, nil, os.clock()
+                lastSignature = nil
+                pageNumber = pageNumber + 1
+                openedAt = os.clock()
+                log("INFO", name .. " pending result resumed after respawn; waiting for server confirmation")
+            else
+                log("WARN", "Waiting for " .. name .. " respawn recovery: " .. tostring(recoveryReason))
+                task.wait(0.5)
+            end
+        end
         local now = os.clock()
         local pollDelay = 0.1
         if ownedGui and not dialogueGui() and not closedAt then closedAt = now end
@@ -970,9 +1007,14 @@ local function interact(token, name)
             local gui = dialogueGui()
             if gui then
                 if ownedGui and ownedGui ~= gui then
-                    return finish(false, "Dialogue replaced unexpectedly; result pending")
+                    log("WARN", name .. " dialogue instance changed; reacquiring its current page without reactivating the item")
+                    ownedGui = gui
+                    signature, button, stableSince = nil, nil, os.clock()
+                    lastSignature = nil
+                    pageNumber = pageNumber + 1
+                else
+                    ownedGui = gui
                 end
-                ownedGui = gui
                 local nextButton, kind = dialogueButton(gui)
                 local nextSignature = stageSignature(gui, kind)
                 if nextSignature ~= signature or nextButton ~= button then
@@ -985,25 +1027,37 @@ local function interact(token, name)
                     and (pageKey ~= lastSignature or os.clock() - lastClick >= 0.8) then
                     local attempts = stageAttempts[pageKey] or 0
                     if attempts >= 2 or clicks >= 12 then
-                        return finish(false, name .. " dialogue stalled; clicks=" .. clicks .. "; result pending")
-                    end
-                    local advanced, method = advanceDialogue(token, button, gui, kind, attempts,
-                        os.clock() - stableSince >= 0.1)
-                    if not active(token) then return finish(false, "Stopped") end
-                    if advanced then
-                        clicks, stageAttempts[pageKey], lastClick = clicks + 1, attempts + 1, os.clock()
-                        firstInputAt, lastInputAt = firstInputAt or lastClick, lastClick
-                        lastSignature = pageKey
-                        pollDelay = 0.03
-                        log("INFO", name .. " dialogue " .. method .. " " .. kind .. " #" .. clicks .. "; result pending")
-                    elseif method == "render-wait" then
-                        pollDelay = 0.03
-                    elseif method ~= "callback-pending" then
-                        return finish(false, name .. " dialogue " .. method .. "; result pending")
+                        if os.clock() - lastStallLogAt >= 30 then
+                            lastStallLogAt = os.clock()
+                            log("WARN", name .. " dialogue remains stalled; keeping the pending action locked instead of stopping/reusing the item")
+                        end
+                        pollDelay = 0.25
+                    else
+                        local advanced, method = advanceDialogue(token, button, gui, kind, attempts,
+                            os.clock() - stableSince >= 0.1)
+                        if not active(token) then return finish(false, "Stopped") end
+                        if advanced then
+                            clicks, stageAttempts[pageKey], lastClick = clicks + 1, attempts + 1, os.clock()
+                            firstInputAt, lastInputAt = firstInputAt or lastClick, lastClick
+                            lastSignature = pageKey
+                            pollDelay = 0.03
+                            log("INFO", name .. " dialogue " .. method .. " " .. kind .. " #" .. clicks .. "; result pending")
+                        elseif method == "render-wait" then
+                            pollDelay = 0.03
+                        elseif method ~= "callback-pending" then
+                            if os.clock() - lastStallLogAt >= 30 then
+                                lastStallLogAt = os.clock()
+                                log("WARN", name .. " dialogue handler not ready (" .. tostring(method) .. "); waiting without another item activation")
+                            end
+                            pollDelay = 0.25
+                        end
                     end
                 end
             elseif not ownedGui and os.clock() - openedAt >= 6 then
-                return finish(false, name .. " dialogue not detected; no further items consumed")
+                if os.clock() - lastStallLogAt >= 30 then
+                    lastStallLogAt = os.clock()
+                    log("WARN", name .. " dialogue has not appeared; pending activation is locked and will not be duplicated")
+                end
             end
         end
         if callbackInFlight > 0 and not callbackWaitLogged and os.clock() - openedAt >= 2 then
@@ -1012,10 +1066,14 @@ local function interact(token, name)
         end
         -- Briefly watch for the next page after input; pending results and
         -- unchanged pages remain at 10 Hz throughout the item animation.
+        if os.clock() >= nextPendingStatusAt then
+            nextPendingStatusAt = os.clock() + 30
+            log("INFO", name .. " remains pending; waiting for the authoritative Stand/inventory result")
+        end
         task.wait(pollDelay)
     end
     if not active(token) then return finish(false, "Stopped") end
-    return finish(false, name .. " result/closed dialogue not confirmed within 22s; clicks=" .. clicks)
+    return finish(false, name .. " pending")
 end
 
 local function awaitStand(token, wanted, timeout)
@@ -1090,7 +1148,7 @@ local function parkAtXenonSafeSpot(token, char, root, reason)
     return false, "Stopped"
 end
 
-local function prepareCharacter(token)
+prepareCharacter = function(token)
     local stableSince, candidate = nil, nil
     local nextStatusAt = os.clock() + 30
     local announced = false
@@ -1592,7 +1650,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R7-XENON-SAFE-AFK-RECOVERY-WEBHOOK-SKIN; redeemed consumables share canonical inventory")
+    log("INFO","Build STAND-FARM-20261201-R8-XENON-AFK-PENDING-RECONCILIATION; redeemed consumables share canonical inventory")
     status = "Idle"
     -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
     -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
