@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R23-MIH-QUEST-RESUME-HANDOFF
+-- COMBAT-STANDFARM-20261201-R24-ARROWSMITH-REMOTE-PURCHASE
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -10,7 +10,7 @@
 -- preserve Stand camera between vampire kills while the 3-kill objective remains active.
 -- AUTOPRESTIGE HAMON FIX: restore the legacy repeated AssignSkillKey(L) + InputBegan(L) charge pulse.
 -- Build COMBAT-AUTOPRESTIGE-20261129-R12-LEGACY-HAMON-CHARGE
--- COMBAT-STANDFARM-20261201-R23-MIH-QUEST-RESUME-HANDOFF
+-- COMBAT-STANDFARM-20261201-R24-ARROWSMITH-REMOTE-PURCHASE
 -- Hamon charging runs asynchronously during AutoPrestige NPC combat and never replaces Stand key G.
 -- =====================
 
@@ -408,7 +408,7 @@ end
 
 function CombatFarm:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R23-MIH-QUEST-RESUME-HANDOFF; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R24-ARROWSMITH-REMOTE-PURCHASE; progression uses the shared XenonLock/dialogue engine")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -1681,8 +1681,10 @@ end
 -- objective is complete. DialogueAnalyzer mapped Dio/Jotaro's final page as
 -- Option1 = "Very well." using the same ClientFunctions:2063 callback used by
 -- Merchant and quest acceptance. Hide and clear it before re-taking the quest.
-runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, expectedMode, intentTerms)
-    if not prompt then return false, "missing ProximityPrompt" end
+runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, expectedMode, intentTerms, triggerCallback)
+    if not prompt and type(triggerCallback)~="function" then
+        return false, "missing ProximityPrompt/trigger callback"
+    end
 
     waitTimeout = math.max(0.75, tonumber(waitTimeout) or 3.50)
     label = tostring(label or "Quest dialogue")
@@ -1935,11 +1937,16 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, 
     end)
 
     local fired, fireErr = pcall(function()
-        fireproximityprompt(prompt)
+        if type(triggerCallback)=="function" then
+            local result=triggerCallback()
+            if result==false then error("custom dialogue trigger returned false") end
+            return result
+        end
+        return fireproximityprompt(prompt)
     end)
-    if not fired then
+    if not fired or fireErr==false then
         if childConnection then pcall(function() childConnection:Disconnect() end) end
-        return finishDialogue(false, "prompt failed: " .. tostring(fireErr))
+        return finishDialogue(false, "prompt/remote trigger failed: " .. tostring(fireErr))
     end
 
     local appearDeadline = tick() + math.min(waitTimeout, 3.50)
@@ -2732,33 +2739,43 @@ function CombatFarm:ExchangeRequiemArrow()
     local stats=Player:FindFirstChild("PlayerStats")
     local prestige=stats and stats:FindFirstChild("Prestige")
     local prestigeValue=prestige and tonumber(prestige.Value) or 0
-    if prestigeValue<2 then return false,"Need Prestige II to enter Steel Ball Run and complete Rin's Requiem Arrow purchase-unlock quest" end
+    if prestigeValue<2 then
+        return false,"Reach Prestige II, then speak with Prestige Master Rin inside Steel Ball Run to unlock the Requiem Arrow purchase."
+    end
     if _inventory:Count("Requiem Arrow")>0 then return true,"Requiem Arrow already available" end
-    if _inventory:Count("Mysterious Arrow")<1 then return false,"Need one Mysterious Arrow for Isabelle's exchange" end
-    if _inventory:GetMoney()<7500 then return false,"Need $7,500 for Isabelle's Requiem Arrow exchange" end
+    if _inventory:Count("Mysterious Arrow")<1 then
+        return false,"Arrowsmith requires one Mysterious Arrow. Stand Farm will continue with its normal Rokakaka/roll cycle."
+    end
+    if _inventory:GetMoney()<7500 then
+        return false,"Arrowsmith requires $7,500. Stand Farm will continue with its normal Rokakaka/roll cycle."
+    end
 
-    local token,reason=startStandFarmCombat("Isabelle Requiem Arrow exchange")
+    local token,reason=startStandFarmCombat("Arrowsmith Requiem Arrow exchange")
     if not token then return false,reason end
+
     local beforeReq=_inventory:Count("Requiem Arrow")
-    local modules=_G.WhiteHubModules
-    local community=modules and modules.CommunityFeatures
-    if not community or type(community.TeleportToNPC)~="function" then
-        finishStandFarmCombat(token,"Isabelle live-NPC teleport unavailable")
-        return false,"Community live-NPC teleport is unavailable; Requiem Arrow was not used"
+    local character=Player.Character
+    local remote=character and character:FindFirstChild("RemoteEvent")
+    local dialogueRoot=ReplicatedStorage:FindFirstChild("Dialogue")
+    local arrowsmith=dialogueRoot and dialogueRoot:FindFirstChild("Arrowsmith")
+
+    if not remote or not remote:IsA("RemoteEvent") then
+        if token==runId then finishStandFarmCombat(token,"Arrowsmith RemoteEvent unavailable") end
+        return false,"Arrowsmith RemoteEvent is unavailable. Speak with Prestige Master Rin inside Steel Ball Run to complete the unlock; Stand Farm will continue normally."
     end
-    local teleported,teleportInfo=community:TeleportToNPC("Isabelle",true,"StandFarmAutoRequiem")
-    if not teleported then
-        finishStandFarmCombat(token,"Could not reach Isabelle")
-        return false,"Could not reach Isabelle's live NPC anchor: "..tostring(teleportInfo)
+    if not arrowsmith then
+        if token==runId then finishStandFarmCombat(token,"ReplicatedStorage Dialogue.Arrowsmith missing") end
+        return false,"ReplicatedStorage.Dialogue.Arrowsmith is unavailable. Speak with Prestige Master Rin inside Steel Ball Run to complete the unlock; Stand Farm will continue normally."
     end
-    task.wait(0.15)
-    local prompt=standFarmPrompt("Isabelle")
-    local ok,info=false,"Isabelle's prompt is not streamed after reaching the NPC"
-    if prompt then
-        ok,info=runPromptDialogueFast(prompt,token,function()
-            return _inventory:Count("Requiem Arrow")>beforeReq
-        end,6.0,"Isabelle Requiem Arrow exchange","StandFarm","requiem")
-    end
+
+    moduleLog("INFO","[CombatFarm][StandFarm][Requiem] Triggering observed Arrowsmith dialogue through Character.RemoteEvent")
+    local dialogueOk,dialogueInfo=runPromptDialogueFast(nil,token,function()
+        return _inventory:Count("Requiem Arrow")>beforeReq
+    end,6.0,"Arrowsmith Requiem Arrow purchase","StandFarm",nil,function()
+        auditedFire(remote,"PromptTriggered",arrowsmith)
+        return true
+    end)
+
     local deadline=tick()+5
     while isTokenActive(token,"StandFarm") and tick()<deadline
         and _inventory:Count("Requiem Arrow")<=beforeReq do
@@ -2766,13 +2783,18 @@ function CombatFarm:ExchangeRequiemArrow()
     end
     local obtained=_inventory:Count("Requiem Arrow")>beforeReq
     if token==runId then
-        finishStandFarmCombat(token,obtained and "Requiem Arrow trade confirmed" or "Isabelle trade was not available")
+        finishStandFarmCombat(token,obtained and "Arrowsmith Requiem Arrow purchase confirmed"
+            or "Arrowsmith did not award a Requiem Arrow")
     end
     if obtained then
-        moduleLog("INFO","[CombatFarm][StandFarm][Requiem] Isabelle trade confirmed; arrow count increased")
+        moduleLog("INFO","[CombatFarm][StandFarm][Requiem] Arrowsmith purchase confirmed; inventory count increased")
         return true
     end
-    return false,"Isabelle did not award a Requiem Arrow. Complete Rin's current SBR unlock objective manually, then return with $7,500 + Mysterious Arrow. Dialogue="..tostring(info)
+
+    local unavailableReason="Arrowsmith did not grant a Requiem Arrow. Talk to Prestige Master Rin inside Steel Ball Run and complete the Requiem Arrow purchase-unlock objective. Stand Farm remains active and will continue using Rokakaka plus its selected roll consumables. Dialogue="
+        ..tostring(dialogueInfo or "not confirmed")
+    moduleLog("WARN","[CombatFarm][StandFarm][Requiem] "..unavailableReason)
+    return false,unavailableReason
 end
 
 function CombatFarm:RunMIHFinal()
