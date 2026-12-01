@@ -1,4 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
+-- SILVER-V5-PUBLIC-20261201-UX-R11-GLOBAL-TELEPORTS-MANDATORY-CLEANHOP
 local Bundle = {}
 
 do
