@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R19-RIGHT-SIDE-SELECTORS
+-- SILVER-V5-PUBLIC-20261201-UX-R20-SKIN-TIER-LABELS
 local Bundle = {}
 
 do
@@ -127,7 +127,7 @@ function Choice:Filter(options,query)
  end
  return result
 end
-function Choice:Show(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,single,useCatalog,renderSelection)
+function Choice:Show(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,single,useCatalog,renderSelection,formatOption)
  self:Close()
  local player=game:GetService('Players').LocalPlayer
  local playerGui=player and player:FindFirstChildOfClass('PlayerGui')
@@ -245,12 +245,13 @@ function Choice:Show(button,label,getOptions,getSelected,setSelected,beforeChang
   local selected=readSelected()
   for _,entry in ipairs(rows) do
    local chosen=table.find(selected,entry.name)~=nil
-   entry.button.Text=(chosen and '  ✓  ' or '      ')..entry.name
+   entry.button.Text=(chosen and '  ✓  ' or '      ')..(entry.label or entry.name)
    entry.button.BackgroundColor3=chosen and theme.PANEL or theme.PANEL3
    entry.button.TextColor3=chosen and theme.GOLD or theme.WHITE
   end
   updateDisplay(selected)
-  status.Text=single and (#selected>0 and ('Selected: '..tostring(selected[1])) or 'Choose one option')
+  local selectedLabel=#selected>0 and (type(formatOption)=='function' and tostring(formatOption(selected[1])) or tostring(selected[1])) or ''
+  status.Text=single and (#selected>0 and ('Selected: '..selectedLabel) or 'Choose one option')
    or (tostring(#selected)..' selected • tap to add or remove')
  end
  local function updateCanvas()
@@ -259,15 +260,16 @@ function Choice:Show(button,label,getOptions,getSelected,setSelected,beforeChang
  listen(layout:GetPropertyChangedSignal('AbsoluteContentSize'),updateCanvas)
  for i,name in ipairs(options) do
   local option=Instance.new('TextButton',list)
+  local displayName=type(formatOption)=='function' and tostring(formatOption(name)) or name
   option.Name='Option_'..tostring(i); option.LayoutOrder=i
   option.Size=UDim2.new(1,-6,0,32); option.BackgroundColor3=theme.PANEL3
   option.BorderSizePixel=0; option.TextColor3=theme.WHITE
-  option.TextSize=11; option.Font=Enum.Font.Gotham
+  option.TextSize=formatOption and 10 or 11; option.Font=Enum.Font.Gotham
   option.TextXAlignment=Enum.TextXAlignment.Left
   option.TextTruncate=Enum.TextTruncate.AtEnd
   option.AutoButtonColor=true; option.ZIndex=4
   Instance.new('UICorner',option).CornerRadius=UDim.new(0,6)
-  rows[#rows+1]={button=option,name=name}
+  rows[#rows+1]={button=option,name=name,label=displayName}
   listen(option.Activated,function()
    local value,reason
    if single then value={name} else value,reason=self:Toggle(readSelected(),name,25) end
@@ -287,9 +289,12 @@ function Choice:Show(button,label,getOptions,getSelected,setSelected,beforeChang
   end)
  end
  local function filter()
-  local matches={}
-  for _,name in ipairs(self:Filter(options,search.Text)) do matches[name]=true end
-  for _,entry in ipairs(rows) do entry.button.Visible=matches[entry.name]==true end
+  local query=tostring(search.Text or ''):lower()
+  for _,entry in ipairs(rows) do
+   local nameMatch=query=='' or entry.name:lower():find(query,1,true)~=nil
+   local labelMatch=query=='' or (entry.label or ''):lower():find(query,1,true)~=nil
+   entry.button.Visible=nameMatch or labelMatch
+  end
   list.CanvasPosition=Vector2.new(0,0)
   task.defer(updateCanvas)
  end
@@ -299,7 +304,7 @@ function Choice:Show(button,label,getOptions,getSelected,setSelected,beforeChang
  end
  redraw(); filter(); updateCanvas()
 end
-function Choice:Bind(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single,renderSelection,useCatalog)
+function Choice:Bind(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single,renderSelection,useCatalog,formatOption)
  local function refresh()
   if activeButton==button then self:Close() end
   local selected=getSelected()
@@ -312,12 +317,12 @@ function Choice:Bind(button,label,getOptions,getSelected,setSelected,beforeChang
  end
  local connection=button.Activated:Connect(function()
   if activeButton==button then self:Close()
-  else self:Show(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,single,useCatalog,renderSelection) end
+  else self:Show(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,single,useCatalog,renderSelection,formatOption) end
  end)
  if track then track(connection) end
  return refresh
 end
-function Choice:Build(parent,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single)
+function Choice:Build(parent,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single,formatOption)
  local row=Instance.new('Frame',parent); row.Name='DropdownRow'; row.Size=UDim2.new(1,-4,0,36)
  row.BackgroundColor3=theme.PANEL; row.BorderSizePixel=0
  Instance.new('UICorner',row).CornerRadius=UDim.new(0,8)
@@ -331,9 +336,10 @@ function Choice:Build(parent,label,getOptions,getSelected,setSelected,beforeChan
  button.TextTruncate=Enum.TextTruncate.AtEnd; button.BorderSizePixel=0
  Instance.new('UICorner',button).CornerRadius=UDim.new(0,6)
  local function render(selected)
-  button.Text=#selected==0 and 'Select...' or (#selected==1 and selected[1] or tostring(#selected)..' selected')
+  local singleText=#selected==1 and (type(formatOption)=='function' and tostring(formatOption(selected[1])) or selected[1]) or nil
+  button.Text=#selected==0 and 'Select...' or (singleText or tostring(#selected)..' selected')
  end
- local refresh=self:Bind(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single,render,true)
+ local refresh=self:Bind(button,label,getOptions,getSelected,setSelected,beforeChange,UI,theme,track,single,render,true,formatOption)
  refresh()
  return button,refresh
 end
@@ -354,7 +360,8 @@ function StandV2UI:BuildSkins(FarmPage,UI,_config,_standFarm,stopForTargetEdit,t
         function(names)
             if not _config then return false end
             _config:Set("StandFarmSkinTargets",names)
-        end,stopForTargetEdit,UI,THEME,trackConnection)
+        end,stopForTargetEdit,UI,THEME,trackConnection,false,
+        function(name) return catalog:GetSkinDisplayName(name) end)
 end
 function StandV2UI:BuildStats(FarmPage,UI,_standFarm,trackConnection,styleActionButton)
     local pityStats=UI:AddLabel(FarmPage,"")
@@ -999,7 +1006,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R19-RIGHT-SIDE-SELECTORS"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R20-SKIN-TIER-LABELS"
 UI.Build = UI_BUILD
 
 local THEME = {
