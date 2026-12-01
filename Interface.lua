@@ -2019,7 +2019,8 @@ function UI:Create()
         "Tusk ACT 2", "Tusk ACT 3", "Tusk ACT 4", "D4C: Love Train",
         "Killer Queen: Bites the Dust", "King Crimson Requiem",
         "Crazy Diamond Requiem", "Star Platinum: The World",
-        "The World Over Heaven", "Star Platinum Over Heaven",
+        "The World Over Heaven", "Diver Down", "Shadow The World",
+        "Weather Report", "Soft & Wet: Go Beyond", "Chili Pepper (Alternate Universe)",
     }
 
     local function selectedStandTargets()
