@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R20-SKIN-TIER-LABELS
+-- SILVER-V5-PUBLIC-20261201-UX-R21-LOWGFX-HANDLER-WAIT-STANDFARM-INTENT
 local Bundle = {}
 
 do
@@ -404,7 +404,7 @@ local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local Settings = {}
-local BUILD = "SETTINGS-YBA-20261201-R8-LOWGFX-FIRST-BATCHED"
+local BUILD = "SETTINGS-YBA-20261201-R9-LOWGFX-HANDLER-WAIT"
 local config, logger, ui, statusLabel, fpsLabel, overlayFpsLabel
 local alive, capOn, lowOn, blackOn, unlockOn = false, false, false, false, false
 local lowEpoch, lowConnections = 0, {}
@@ -526,16 +526,33 @@ local function requestNativeLow(epoch)
     end
 
     task.spawn(function()
-        local hud,list,row,button
-        -- UI may not have loaded yet. This bounded wait is cancelled by OFF/reload.
-        for _=1,40 do
-            if not active() then return end
+        local hud,list,row,button,dispatch,route,count
+        local waitUntil=os.clock()+40
+        local lastProbeReason="Native menu/handler is still loading"
+        -- Settings initializes before YBA's native Settings handlers. Wait for
+        -- the real handler instead of permanently giving up on the first empty
+        -- getconnections() result. OFF/reload cancels this watcher immediately.
+        while active() and os.clock()<waitUntil do
             hud,list,row,button=nativeTarget()
-            if list then break end
-            task.wait(0.25)
+            if list and row and button and row.Parent==list
+                and button:IsA("TextButton") and button.Text=="TOGGLE LOW GFX" then
+                dispatch,route,count=nativeInput(button)
+                if dispatch then break end
+                lastProbeReason=route or lastProbeReason
+            elseif not list then
+                lastProbeReason="Native Settings menu is not replicated yet"
+            else
+                lastProbeReason="Native ToggleLowGFX button is not ready yet"
+            end
+            task.wait(0.5)
         end
         if not active() then return end
-        if not list then report("unavailable","Native menu unavailable; local effects only","WARN");return end
+        if not list then report("unavailable","Native menu unavailable after 40s; local effects remain enabled","WARN");return end
+        if not row or not button then report("unavailable","Native ToggleLowGFX control unavailable after 40s; local effects remain enabled","WARN");return end
+        if not dispatch then
+            report("unsupported","No inspectable native click handler after 40s ("..tostring(lastProbeReason).."); local effects remain enabled","WARN")
+            return
+        end
 
         local previous=nativeRequests[hud]
         if previous and previous.inFlight then
@@ -571,10 +588,8 @@ local function requestNativeLow(epoch)
         if not button:IsA("TextButton") or button.Text~="TOGGLE LOW GFX" then
             report("unavailable","Unexpected native control; local effects only","WARN");return
         end
-        local dispatch,route,count=nativeInput(button)
         if not active() then return end
-        if not dispatch then report("unsupported",route.."; local effects only","WARN");return end
-
+        -- dispatch/route/count were resolved by the stable-handler watcher above.
         local record=previous or {attempts=0}
         record.state="pending"
         record.route=route
@@ -1909,8 +1924,7 @@ function UI:Create()
     MakeToggle(FarmPage, "Enable Farm", _config and _config:Get("FarmEnabled"), function(v)
         if v and not stopPrestigeForSwitch("Enable Farm") then return end
         if v and _standFarm and _standFarm:IsRunning() then
-            _standFarm:Stop()
-            UI:SetToggleValue("Stand Farm (BETA)", false)
+            _standFarm:Pause("another user-selected mode/settings change")
         end
         if _config then
             if v then
@@ -1984,9 +1998,9 @@ function UI:Create()
         if _prestigeRuntime then
             if not v then _prestigeRuntime:Stop(); return end
             _config:SetMany({FarmEnabled=false,EventItemsFarmEnabled=false,QuestFarmEnabled=false,NPCFarmEnabled=false,AutoPrestige=false})
-            if _standFarm then _standFarm:Stop() end
+            if _standFarm then _standFarm:Pause("another user-selected mode/settings change") end
             if _combatFarm then _combatFarm:Stop() end
-            UI:SetToggleValue("Enable Farm",false); UI:SetToggleValue("Events Items Farm",false); UI:SetToggleValue("Stand Farm (BETA)",false)
+            UI:SetToggleValue("Enable Farm",false); UI:SetToggleValue("Events Items Farm",false)
             UI:SetToggleValue("Quest Farm",false); UI:SetToggleValue("NPC Farm",false)
             if _farm and _farm.WaitForCollection and not _farm:WaitForCollection(3) then
                 UI:SetToggleValue("Auto Prestige", false)
@@ -2007,8 +2021,7 @@ function UI:Create()
         getgenv().AutoPrestigeEnabled = v
         if v then
             if _standFarm and _standFarm:IsRunning() then
-                _standFarm:Stop()
-                UI:SetToggleValue("Stand Farm (BETA)", false)
+                _standFarm:Pause("another user-selected mode/settings change")
             end
             UI:SetToggleValue("Quest Farm", false)
             UI:SetToggleValue("NPC Farm", false)
@@ -2065,7 +2078,7 @@ function UI:Create()
     MakeSection(FarmPage, "STAND FARM")
 
     local function stopStandFarmForSettingsChange()
-        if _standFarm then _standFarm:Stop() end
+        if _standFarm then _standFarm:Pause("another user-selected mode/settings change") end
         UI:SetToggleValue("Stand Farm (BETA)", false)
     end
 
@@ -2216,7 +2229,7 @@ function UI:Create()
         end)
     MakeToggle(FarmPage, "Auto Restock + Server Hop (BETA)",
         (_config and _config:Get("StandFarmAutoRestock")) == true, function(enabled)
-            if _standFarm then _standFarm:Stop(); UI:SetToggleValue("Stand Farm (BETA)", false) end
+            if _standFarm then _standFarm:Pause("another user-selected mode/settings change") end
             if _config then _config:Set("StandFarmAutoRestock", enabled) end
         end)
 
@@ -2256,11 +2269,18 @@ function UI:Create()
             return
         end
         if enabled then
+            if _config then _config:Set("StandFarmEnabled",true) end
             local ok, reason = _standFarm:Start()
             if not ok then
-                UI:SetToggleValue("Stand Farm (BETA)", false)
-                runtimeLog("WARN", "Stand Farm not started: " .. tostring(reason))
-                UI:ShowPopup(tostring(reason), 5)
+                if _config and _config:Get("StandFarmEnabled")==true then
+                    runtimeLog("WARN", "Stand Farm remains ON; waiting for a safe retry: " .. tostring(reason))
+                    _standFarm:ResumeSavedSession()
+                    UI:ShowPopup("Stand Farm remains ON and will retry: "..tostring(reason), 5)
+                else
+                    UI:SetToggleValue("Stand Farm (BETA)", false)
+                    runtimeLog("INFO", "Stand Farm completed a protection/target/pity requirement: " .. tostring(reason))
+                    UI:ShowPopup(tostring(reason), 5)
+                end
             end
         else
             _standFarm:Stop()
@@ -2401,8 +2421,7 @@ function UI:Create()
         end
         if v then
             if _standFarm and _standFarm:IsRunning() then
-                _standFarm:Stop()
-                UI:SetToggleValue("Stand Farm (BETA)", false)
+                _standFarm:Pause("another user-selected mode/settings change")
             end
             getgenv().AutoPrestigeEnabled = false
             UI:SetToggleValue("NPC Farm", false)
@@ -2451,8 +2470,7 @@ function UI:Create()
         end
         if v then
             if _standFarm and _standFarm:IsRunning() then
-                _standFarm:Stop()
-                UI:SetToggleValue("Stand Farm (BETA)", false)
+                _standFarm:Pause("another user-selected mode/settings change")
             end
             getgenv().AutoPrestigeEnabled = false
             UI:SetToggleValue("Quest Farm", false)
@@ -2528,8 +2546,7 @@ function UI:Create()
         end
         if not stopPrestigeForSwitch("Player Target") then return end
         if _standFarm and _standFarm:IsRunning() then
-            _standFarm:Stop()
-            UI:SetToggleValue("Stand Farm (BETA)",false)
+            _standFarm:Pause("another user-selected mode/settings change")
         end
         if _community and _community.IsPiloting and _community:IsPiloting() then
             _community:StopPilot()
