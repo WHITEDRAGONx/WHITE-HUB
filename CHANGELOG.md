@@ -1,3 +1,9 @@
+## Main R104 / CombatFarm R43 — Use exact DIO's Diary shop item name — 2026-12-01
+
+- Updated the Auto MIH shop request to send the exact server item name supplied from the in-game RemoteEvent: `1x DIO's Diary`.
+- Keeps the $20,000 funding threshold, inventory confirmation, and duplicate-request guard.
+- Main R104 now pins CombatFarm R43. Static source validation only; not tested in a live Volt/Roblox session.
+
 ## Main R103 / CombatFarm R42 — Correct Dio's Diary shop price to $20,000 — 2026-12-01
 
 - Corrected Auto MIH's Dio's Diary purchase budget from $2,500 to $20,000, matching the in-game shop price reported by the user.
