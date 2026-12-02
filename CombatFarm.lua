@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R43-PUCCI-DIO-DIARY-EXACT-SHOP-NAME
+-- COMBAT-STANDFARM-20261201-R44-PUCCI-FAST-TURNIN-FRESH-DIALOGUE
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -434,7 +434,7 @@ end
 function CombatFarm:Init(Modules)
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R40-PUCCI-OPTION1-CALLBACK-FIX; progression uses the shared XenonLock/dialogue engine and verified Stand state controller")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R44-PUCCI-FAST-TURNIN-FRESH-DIALOGUE; completed stages clear stale dialogue and re-trigger Pucci without a 30-second wait")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2819,9 +2819,20 @@ function CombatFarm:RunPucciGreenBabyQuest()
         auditedFire(remote,"PromptTriggered",pucciDialogue)
         return true
     end
-    local function openPucciDialogue(label,isComplete)
+    local function openPucciDialogue(label,isComplete,forceFresh)
+        if forceFresh then
+            -- A completed Pucci stage can leave an orphaned DialogueGui behind.
+            -- Do not spend the full dialogue timeout advancing that stale page:
+            -- clear the local GUI and request a fresh Pucci dialogue immediately.
+            local playerGui=Player:FindFirstChild("PlayerGui")
+            local stale=playerGui and playerGui:FindFirstChild("DialogueGui")
+            if stale then
+                pcall(function() stale:Destroy() end)
+                moduleLog("INFO","[CombatFarm][PucciDialogue] Cleared stale DialogueGui; forcing a fresh Pucci turn-in prompt")
+            end
+        end
         moduleLog("INFO","[CombatFarm][PucciDialogue] Using Character.RemoteEvent:FireServer(\"PromptTriggered\", ReplicatedStorage.Dialogue.Pucci); advancing Option1/ClickContinue until the quest state is confirmed")
-        return runPromptDialogueFast(nil,token,isComplete,30.0,label,"StandFarm",nil,triggerPucciDialogue,true)
+        return runPromptDialogueFast(nil,token,isComplete,6.0,label,"StandFarm",nil,triggerPucciDialogue,not forceFresh)
     end
 
     local progress,maxProgress=readQuestState()
@@ -2884,7 +2895,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
                         local nextP,nextM=readQuestState()
                         nextP,nextM=tonumber(nextP) or 0,tonumber(nextM) or 0
                         return nextP~=beforeP or nextM~=beforeM
-                    end)
+                    end,true)
                     if not turned then
                         failure="Pucci turn-in dialogue did not confirm a new quest stage/Green Baby: "..tostring(turnInfo)
                         break
