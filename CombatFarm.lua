@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R35-MIH-NPC-FOLDER-RESOLUTION
+-- COMBAT-STANDFARM-20261201-R36-MIH-NPCFARM-LIST-ENGINE
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -1268,13 +1268,23 @@ end
 -- =============================================
 -- NPC FARM
 -- =============================================
+-- Shared ordinary NPC Farm combat entry. MIH supplies the exact live
+-- NPC selected from the same Workspace.Living/Spawn catalogue; the existing
+-- NPC Farm and MIH therefore use the same XenonLock movement/attack routine.
+local function runNPCFarmTarget(npcName,token,fixedTarget)
+    if type(npcName)~="string" or npcName=="" then
+        return false,"No NPC target name supplied"
+    end
+    return killTarget(npcName,token,nil,fixedTarget)
+end
+
 local function runNPCFarm(token)
     local npcName = _config:Get("SelectedNPC")
     if not npcName or npcName == "" then
         moduleLog("INFO", "[CombatFarm] No NPC selected.")
         return false
     end
-    return killTarget(npcName, token)
+    return runNPCFarmTarget(npcName,token)
 end
 
 -- =============================================
@@ -2879,6 +2889,68 @@ function CombatFarm:RunPucciGreenBabyQuest()
     return success,failure or (success and "Green Baby obtained" or "Pucci quest incomplete")
 end
 
+local function findNPCFarmListedTarget(aliases)
+    local wanted={}
+    for _,name in ipairs(aliases or {}) do
+        local key=normalizeCombatName(name)
+        if key~="" then wanted[key]=true end
+    end
+    local living=workspace:FindFirstChild("Living")
+    if not living then return nil,nil,"Workspace.Living is missing",{} end
+    -- Mirrors Interface.updateNPCList(): direct Living children with Spawn.
+    local listedNames={}
+    for _,npc in ipairs(living:GetChildren()) do
+        local spawn=npc:FindFirstChild("Spawn")
+        if spawn then
+            listedNames[#listedNames+1]=tostring(npc.Name)
+            if wanted[normalizeCombatName(npc.Name)] then
+                -- Resolve using the exact same lookup as normal NPC Farm.
+                local target=getClosestNPC(npc.Name)
+                if target then
+                    return npc.Name,target,"NPC Farm list / Workspace.Living",listedNames
+                end
+            end
+        end
+    end
+    -- Fallback only after checking the exact NPC Farm list.
+    local target,source=getClosestNPCByAliases(aliases)
+    if target then
+        return tostring(target.Name),target,source or "extended NPC resolver",listedNames
+    end
+    return nil,nil,"No live matching NPC Farm entry",listedNames
+end
+
+local function defeatNPCFarmListedTarget(token,aliases,label,timeout)
+    local deadline=tick()+(tonumber(timeout) or 90)
+    local nextLog=tick()+5
+    local targetName,target,source,listedNames=findNPCFarmListedTarget(aliases)
+    while isTokenActive(token,"StandFarm") and not target and tick()<deadline do
+        if tick()>=nextLog then
+            nextLog=tick()+5
+            local names=table.concat(listedNames or {},", ")
+            if #names>420 then names=names:sub(1,420).."..." end
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH][NPCFarm] Waiting for "..tostring(label)
+                .." | NPC Farm entries="..(#(listedNames or {})>0 and names or "none"))
+        end
+        task.wait(0.25)
+        targetName,target,source,listedNames=findNPCFarmListedTarget(aliases)
+    end
+    if not isTokenActive(token,"StandFarm") then return false,"Stand Farm owner was cancelled" end
+    if not target then
+        return false,"No live NPC Farm entry matched "..tostring(label)
+            .." | listed="..table.concat(listedNames or {},", ")
+    end
+    local path="unknown"
+    pcall(function() path=target:GetFullName() end)
+    moduleLog("INFO","[CombatFarm][StandFarm][MIH][NPCFarm] Selected normal NPC Farm entry: "
+        ..tostring(targetName).." | source="..tostring(source).." | path="..path)
+    moduleLog("INFO","[CombatFarm][StandFarm][MIH][NPCFarm] Starting the same NPC Farm XenonLock attack routine.")
+    local ok,result=pcall(runNPCFarmTarget,targetName,token,target)
+    if not ok then return false,"NPC Farm combat error: "..tostring(result) end
+    if result~=true then return false,"NPC Farm XenonLock did not confirm "..tostring(targetName)..": "..tostring(result) end
+    return true,targetName
+end
+
 local function defeatOneStandFarmTarget(token,aliases,label,timeout)
     local deadline=tick()+(tonumber(timeout) or 90)
     local nextLog=tick()+20
@@ -3321,8 +3393,8 @@ function CombatFarm:RunMIHFinal()
             end
 
             local beforeDisc=_inventory:Count("Jotaro's Disc")
-            local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
-                "Jotaro Kujo [6]","Jotaro Kujo (6)","Jotaro [6]","Jotaro Part 6"
+            local defeated,defeatInfo=defeatNPCFarmListedTarget(token,{
+                "Jotaro Kujo","Jotaro Kujo [6]","Jotaro Kujo (6)","Jotaro [6]","Jotaro Part 6"
             },"Jotaro Kujo [6]",90)
             if not defeated then return false,defeatInfo end
 
