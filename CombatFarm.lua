@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R36-MIH-NPCFARM-LIST-ENGINE
+-- COMBAT-STANDFARM-20261201-R37-MIH-TALLEST-PEAK-STAND-REFRESH
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -280,12 +280,18 @@ local function summonLog(level,message)
 end
 local function summonedState(character)
     local flag=character:FindFirstChild("SummonedStand")
+    local morph=character:FindFirstChild("StandMorph")
     if flag then
         local ok,value=pcall(function() return flag.Value end)
-        if ok and type(value)=="boolean" then return value,true end
-        return false,false -- An unknown flag schema must not cause repeated toggles.
+        if ok and type(value)=="boolean" then
+            -- A live StandMorph is stronger evidence than a stale false BoolValue.
+            return value or morph~=nil,true
+        end
+        if morph then return true,true end
+        return false,false -- Unknown state must never cause repeated blind toggles.
     end
-    return character:FindFirstChild("StandMorph")~=nil,true
+    if morph then return true,true end
+    return false,false
 end
 local function ensureStandSummoned(character)
     if not character then return false,false end
@@ -428,7 +434,7 @@ end
 function CombatFarm:Init(Modules)
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R34-MIH-PUCCI-OBJECTIVE-REPLICATION-WAIT; progression uses the shared XenonLock/dialogue engine")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R37-MIH-TALLEST-PEAK-STAND-REFRESH; progression uses the shared XenonLock/dialogue engine and verified Stand state controller")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -3410,6 +3416,35 @@ function CombatFarm:RunMIHFinal()
         return _inventory:Count("Jotaro's Disc")>baselineDisc,"Jotaro's Disc count was not increased"
     end
 
+    -- The Disc is the final Heaven's Plan item before Pucci's completion dialogue.
+    -- Refresh C-Moon at Tallest Peak: if already summoned, desummon first; then summon.
+    local function refreshStandAtTallestPeak()
+        if not isTokenActive(token,"StandFarm") then
+            return false,"Stand Farm progression token is no longer active"
+        end
+        local moved,moveInfo=community:TeleportToPreset("Tallest Peak (JOE / Heaven)","StandFarmAutoMIH")
+        if not moved then
+            return false,"Could not reach Tallest Peak for the C-Moon summon refresh: "..tostring(moveInfo)
+        end
+        task.wait(0.2)
+        local character=Player.Character
+        if not character then return false,"Character unavailable at Tallest Peak" end
+        local function stillActive()
+            return isTokenActive(token,"StandFarm") and Player.Character==character
+        end
+        local off,offInfo=_inventory:SetStandSummoned(false,character,stillActive)
+        if not off then
+            return false,"Could not confirm C-Moon desummoned at Tallest Peak: "..tostring(offInfo)
+        end
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] C-Moon desummon state confirmed at Tallest Peak")
+        local on,onInfo=_inventory:SetStandSummoned(true,character,stillActive)
+        if not on then
+            return false,"Could not confirm C-Moon summoned at Tallest Peak: "..tostring(onInfo)
+        end
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] C-Moon summon state confirmed at Tallest Peak")
+        return true,"C-Moon refreshed at Tallest Peak"
+    end
+
     local needBone=_inventory:Count("Dio's Bone")<=baselineBone
     local needDisc=_inventory:Count("Jotaro's Disc")<=baselineDisc
 
@@ -3513,6 +3548,13 @@ function CombatFarm:RunMIHFinal()
         failure="Heaven's Plan did not confirm both post-quest items within two detected objective stages"
     end
 
+
+    if not failure and isTokenActive(token,"StandFarm") then
+        local refreshed,refreshInfo=refreshStandAtTallestPeak()
+        if not refreshed then
+            failure="Tallest Peak C-Moon summon refresh failed: "..tostring(refreshInfo)
+        end
+    end
 
     if not failure and isTokenActive(token,"StandFarm") then
         local pucciFinal,finalInfo=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci final Made in Heaven dialogue")
