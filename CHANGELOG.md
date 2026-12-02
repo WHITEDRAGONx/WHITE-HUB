@@ -1,3 +1,11 @@
+## Main R90 / CombatFarm R35 — MIH Jotaro NPC resolution — 2026-12-01
+
+- CombatFarm's MIH target resolver now keeps the original fast lookup in direct `Workspace.Living` children and adds bounded exact-name fallbacks for nested `Workspace.Living` models, `Workspace.Dialogues`, and `Workspace.NPCs`.
+- Candidate models must match an explicitly supplied normalized alias and expose the same HumanoidRootPart/Humanoid rig required by XenonLock; unrelated NPC names are not guessed.
+- Jotaro target confirmation now logs the resolved folder and full model path to make future spawn/streaming failures diagnosable.
+- Main R90 pins CombatFarm R35. The GameFeatures R16 catalog correction and original public loader/cache-buster remain unchanged.
+- Static source checks only. Actual Jotaro spawn hierarchy, combat behavior, and Jotaro's Disc drop must still be confirmed in Volt/Roblox.
+
 ## Main R89 / GameFeatures R16 — official tier catalog row validation — 2026-12-01
 
 - GameFeatures now uses one normalization function for both tier-catalog indexing and all public skin lookups. The symbol-only official skin name receives a stable `raw:` key instead of being dropped or becoming unreachable.
