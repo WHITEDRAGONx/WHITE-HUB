@@ -1,3 +1,11 @@
+## Main R110 / CombatFarm R46 — Stop Auto MIH as soon as Made in Heaven replicates — 2026-12-01
+
+- RunMIHFinal now exits before Heaven's Plan when PlayerStats.Stand already equals Made in Heaven, and rechecks after the corpse-shop stage to avoid starting redundant progression.
+- Added a live authoritative Stand watcher during the MIH quest. If Made in Heaven replicates during a DIO OH/Jotaro fight, the Stand Farm combat owner is released so XenonLock stops instead of continuing boss attempts.
+- After Pucci's final dialogue, the controller waits up to 25 seconds for PlayerStats.Stand replication before declaring failure and retrying.
+- On confirmation, Heaven's Plan checkpoints are cleared and the DIO OH quest is not reacquired. Main R110 pins the new CombatFarm R46 marker; module order, loader, cache-buster, exports, and unrelated farm paths are unchanged.
+- Static source validation only; live Volt/Roblox confirmation is still required.
+
 ## Main R109 / Inventory R7 / StandFarm R40 — Shared confirmed Tool equip for Green Baby — 2026-12-01
 
 - Extracted Merchant's proven `Humanoid:EquipTool` + `Tool.Parent == Character` confirmation into shared `Inventory:EquipTool`.
