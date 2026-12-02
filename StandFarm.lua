@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R36-FAULT-TOLERANT-RESUME-SUPERVISOR
+-- STAND-FARM-20261201-R37-PUCCI-TURNIN-FAST-RETRY
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -1873,7 +1873,8 @@ local function loop(token, mode)
                 local babyReady,babyReason=combatFarm:RunPucciGreenBabyQuest()
                 if not active(token) then break end
                 if not babyReady or inventory:Count("Green Baby")<1 then
-                    deferMIHRetry("Pucci Green Baby quest did not complete: "..tostring(babyReason),15)
+                    local retryDelay=tostring(babyReason):find("Pucci turn-in dialogue",1,true) and 5 or 15
+                    deferMIHRetry("Pucci Green Baby quest did not complete: "..tostring(babyReason),retryDelay)
                     continue
                 end
             end
@@ -2110,7 +2111,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R36-FAULT-TOLERANT-RESUME-SUPERVISOR; keeps ON through errors, conflicts and rejoin")
+    log("INFO","Build STAND-FARM-20261201-R37-PUCCI-TURNIN-FAST-RETRY; keeps ON through errors, conflicts and rejoin")
     local tierInfo=nil
     if catalog and type(catalog.GetTierCatalogInfo)=="function" then
         local ok,value=pcall(catalog.GetTierCatalogInfo,catalog)
