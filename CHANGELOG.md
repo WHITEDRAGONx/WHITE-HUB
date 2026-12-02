@@ -1,3 +1,10 @@
+## Main R108 / StandFarm R39 / CombatFarm R45 — Green Baby equip recovery and paced M1 remotes — 2026-12-01
+
+- Green Baby now waits until `EquipTool` is reflected by `Tool.Parent == Character` before sending its one activation click to open the evolution dialogue.
+- After a Character reset, one bounded recovery click is allowed only if Green Baby remains in inventory, Whitesnake is still equipped, and no dialogue is already open. The item is never blindly re-activated or spammed.
+- NPC `Attack,m1` RemoteFunction calls are now single-flight with a 0.12-second interval (about 8.3 requests/sec maximum); PvP keeps its previous 0.075-second cadence.
+- Main R108 pins StandFarm R39 and CombatFarm R45, while retaining Inventory R6 Dio's Diary sale protection. Static source validation only; not tested in a live Volt/Roblox session.
+
 ## Main R107 / Inventory R6 — Protect Dio's Diary from Merchant sales during Auto MIH — 2026-12-01
 
 - Added a hard Merchant sale exclusion for Dio's Diary whenever `StandFarmAutoMIH` is enabled, overriding the saved SellItems selection and manual Sell All.
