@@ -1,6 +1,6 @@
 -- =====================
 -- Inventory.lua
--- SALE-20261201-R4-VERIFIED-STAND-STATE-TOGGLE
+-- SALE-20261201-R5-REDEEMED-ROKAKAKA-STOCK-ALIAS
 -- BUILD: ZERO-DELAY-2026.09.14-R1
 -- Handles item counting, selling, buying, and keep-item logic.
 -- Updated for YBA's new dialogue system (v1.7974+).
@@ -124,9 +124,20 @@ local function compactItemName(value)
     return tostring(value or ""):lower():gsub("[^%w]", "")
 end
 
+local function isRedeemedRokakakaName(value)
+    local actual=compactItemName(value)
+    if actual=="redeemedroka" or actual=="rokaredeemed" then return true end
+    -- Support the full Redeemed Rokakaka name in either word order, including
+    -- game suffixes, while never treating Pure Rokakaka as a normal Roka.
+    return actual:find("redeemed",1,true)~=nil
+        and actual:find("rokakaka",1,true)~=nil
+        and actual:find("pure",1,true)==nil
+end
+
 local function matchesInventoryAlias(actualName, canonicalName)
     local actual, canonical = compactItemName(actualName), compactItemName(canonicalName)
     if actual == canonical then return true end
+    if canonicalName=="Rokakaka" and isRedeemedRokakakaName(actualName) then return true end
     if actual == "redeemed" .. canonical or actual == canonical .. "redeemed" then return true end
     if canonicalName == "Mysterious Arrow"
         and (actual == "standarrow" or actual == "redeemedstandarrow" or actual == "standarrowredeemed") then
@@ -153,6 +164,13 @@ end
 -- names are preferred; redeemed variants are equivalent, never renamed.
 function Inventory:FindConsumableTool(name)
     local tools = inventoryTools()
+    -- Prefer the redeemed reset item when either kind is available. Both are
+    -- one unit of Rokakaka stock, so Auto Restock must not seek an ordinary one.
+    if name=="Rokakaka" then
+        for _,tool in ipairs(tools) do
+            if isRedeemedRokakakaName(tool.Name) then return tool,tool.Name end
+        end
+    end
     for _, tool in ipairs(tools) do
         if tool.Name == name then return tool, tool.Name end
     end
@@ -162,7 +180,20 @@ function Inventory:FindConsumableTool(name)
     return nil, nil
 end
 
--- Counts normal + Redeemed variants. Stand Arrow is a Mysterious Arrow alias.
+function Inventory:IsRedeemedRokakakaName(name)
+    return isRedeemedRokakakaName(name)
+end
+
+function Inventory:CountRedeemedRokakaka()
+    local count=0
+    for _,tool in ipairs(inventoryTools()) do
+        if isRedeemedRokakakaName(tool.Name) then count=count+1 end
+    end
+    return count
+end
+
+-- Counts normal + Redeemed variants, including redeemed Roka name variants.
+-- Stand Arrow is a Mysterious Arrow alias.
 function Inventory:Count(name)
     local count = 0
     for _, tool in ipairs(inventoryTools()) do
