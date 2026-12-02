@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R32-MIH-SELECTIVE-PRESERVATION
+-- STAND-FARM-20261201-R33-PERSISTENT-INTENT-RETRY-SUPERVISOR
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -28,6 +28,8 @@ local chain = {hops=0,visited={}}
 local metrics, metricClock = {}, nil
 local interactionBusy, pending = false, nil
 local manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
+local resumeRetryPending = false
+local lastResumeRetryLogAt = 0
 local hiddenDialogues, selectedCallbacks = {}, {}
 local callbackInFlight, skillInFlight = 0, 0
 local preparedCharacter, respawnFrom, worthinessCharacter
@@ -1433,6 +1435,10 @@ local function restockHop(token, name)
     end
 
     config:Set("StandFarmRestockPendingItem",name)
+    -- StandFarmEnabled is the user's persistent intent, not worker state.
+    -- Keep it TRUE while hopping so an invalid/missing transfer record can
+    -- fall back to ResumeSavedSession on the destination.
+    config:Set("StandFarmEnabled",true)
     log("INFO","No confirmed "..name.." stock; invoking the shared ServerHop selector while Stand Farm remains active")
     if type(serverHop.Prepare)=="function" then pcall(serverHop.Prepare,serverHop) end
     hopInFlight=hopInFlight+1
@@ -1457,8 +1463,8 @@ local function restockHop(token, name)
         if issuedRecord then chain.visited=issuedRecord.visited end
         freezeMetrics()
         running=false
-        config:Set("StandFarmEnabled",false)
-        stoppedOn="Server transfer accepted; one-use automatic resume queued"
+        config:Set("StandFarmEnabled",true)
+        stoppedOn="Server transfer accepted; one-use automatic resume queued; saved Stand Farm intent remains ON"
         log("INFO",stoppedOn)
         if transferFailed then
             awaitingTransfer=false
@@ -2041,14 +2047,30 @@ local function loop(token, mode)
             stoppedOn = nil
             log("INFO","ServerHop failed after request acceptance; Stand Farm remains ON and its worker will restart")
         elseif awaitingTransfer then
-            config:Set("StandFarmEnabled", false)
+            config:Set("StandFarmEnabled", true)
+            log("INFO","Stand Farm worker handed off to the queued rejoin; saved toggle remains ON")
         else
-            config:Set("StandFarmEnabled", false)
-            if combatFarm and type(combatFarm.ReleaseStandFarmItemPause)=="function" then
-                pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
+            local completed = stoppedOn=="Pity limit"
+                or (outcome and (outcome.kind=="target_found" or outcome.kind=="manual_storage_required"))
+            if completed then
+                config:Set("StandFarmEnabled", false)
+                if combatFarm and type(combatFarm.ReleaseStandFarmItemPause)=="function" then
+                    pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
+                end
+                if not stoppedOn then stoppedOn="Stand Farm requirement reached" end
+                log("INFO","Stand Farm completed a configured requirement; toggle OFF")
+                notifyCompletion(token, outcome)
+            elseif config:Get("StandFarmEnabled")==true then
+                config:Set("StandFarmEnabled",true)
+                stoppedOn=nil
+                log("WARN","Stand Farm worker ended without user Stop or a completion requirement; saved toggle remains ON and guarded retry is scheduled")
+                task.delay(1,function()
+                    if runToken==token and config:Get("StandFarmEnabled")==true
+                        and not running and not awaitingTransfer then
+                        self:ResumeSavedSession()
+                    end
+                end)
             end
-            if not stoppedOn then log("INFO", "Stand Farm stopped") end
-            notifyCompletion(token, outcome)
         end
     end
 end
@@ -2098,7 +2120,12 @@ function StandFarm:Init(modules)
     local waitingItem = config:Get("StandFarmRestockPendingItem")
     if waitingItem == "Rokakaka" or waitingItem == "Mysterious Arrow"
         or waitingItem == "Rib Cage of The Saint's Corpse" or waitingItem == "Lucky Arrow" then
-        log("INFO", "Previous restock transfer wanted " .. waitingItem .. "; verify stock and enable beta manually")
+        if config:Get("StandFarmEnabled")~=true then
+            config:Set("StandFarmEnabled",true)
+            log("WARN","Recovered saved Stand Farm intent from pending restock marker: "..waitingItem)
+        else
+            log("INFO","Previous restock transfer wanted "..waitingItem.."; persistent Stand Farm intent is ON")
+        end
     end
 end
 
@@ -2126,6 +2153,9 @@ function StandFarm:Start(resumeRecord)
     if manualStorageCheckpoint then
         local verified, verifyReason = self:ConfirmManualStorage()
         if not verified then
+            config:Set("StandFarmEnabled",false)
+            stoppedOn="Valuable/shiny skin protection reached; manual storage verification required"
+            log("WARN",stoppedOn)
             return false, ("Store %s + %s in Slot 1, 2 or 3; automatic verification failed: %s")
                 :format(tostring(manualStorageCheckpoint.stand), tostring(manualStorageCheckpoint.skin),
                     tostring(verifyReason))
@@ -2150,6 +2180,15 @@ function StandFarm:Start(resumeRecord)
     local startToken = runToken
     local stand = readStand()
     if not stand then return false, "PlayerStats.Stand unavailable" end
+    local currentPity=readPity()
+    local pityLimit=tonumber(config:Get("StandFarmPityLimit")) or 0
+    if currentPity==nil then return false,"Pity state unavailable; keeping Stand Farm enabled and waiting" end
+    if pityLimit>0 and currentPity>=pityLimit then
+        config:Set("StandFarmEnabled",false)
+        stoppedOn=("Pity requirement reached: %d/%d"):format(currentPity,pityLimit)
+        log("INFO",stoppedOn)
+        return false,stoppedOn
+    end
     if stand ~= "None" then
         local char = getCharacter()
         if not char then return false, "Character not ready" end
@@ -2233,13 +2272,15 @@ function StandFarm:Start(resumeRecord)
         if not ok and runToken == token then
             freezeMetrics()
             running = false
-            stoppedOn = "Stand Farm runtime failed; check Console"
-            config:Set("StandFarmEnabled", false)
-            if combatFarm and type(combatFarm.ReleaseStandFarmItemPause)=="function" then
-                pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
-            end
-            log("ERROR", "Stand Farm runtime failed: " .. tostring(err):sub(1, 240))
-            notifyCompletion(token)
+            stoppedOn = "Stand Farm runtime failed; automatic retry pending"
+            config:Set("StandFarmEnabled", true)
+            log("ERROR", "Stand Farm runtime failed: " .. tostring(err):sub(1, 240) .. "; saved toggle remains ON")
+            task.delay(2,function()
+                if runToken==token and config:Get("StandFarmEnabled")==true
+                    and not running and not awaitingTransfer then
+                    self:ResumeSavedSession()
+                end
+            end)
         end
     end)
     return true, "Stand Farm started"
@@ -2399,56 +2440,76 @@ end
 function StandFarm:ResumeSavedSession()
     if not config or config:Get("StandFarmEnabled") ~= true
         or running or recovering or awaitingTransfer then return false end
-    local token = runToken
-    recovering = true
-    log("INFO", "[SessionResume] Restoring saved Stand Farm after player state is ready")
+    local token=runToken
+    recovering=true
+    log("INFO","[SessionResume] Stand Farm intent is ON; guarded startup/retry supervisor active")
     task.spawn(function()
-        local deadline = os.clock() + 30
-        local failedReason = nil
-        local resumed = false
-        while runToken == token and config:Get("StandFarmEnabled") == true
-            and not running and os.clock() < deadline do
-            -- Never overtake another farm or an unresolved prestige operation.
-            if config:Get("FarmEnabled") or config:Get("EventItemsFarmEnabled")
-                or config:Get("QuestFarmEnabled") or config:Get("NPCFarmEnabled")
-                or config:Get("AutoPrestige") then
-                failedReason = "Conflicting farm mode enabled in saved settings"
-                break
-            end
-            local char = getCharacter()
-            local pity = readPity()
-            local stand = readStand()
-            local backpack = player:FindFirstChildOfClass("Backpack")
-            if char and char:FindFirstChild("HumanoidRootPart")
-                and char:FindFirstChild("RemoteFunction") and backpack
-                and stand and pity ~= nil and not dialogueGui()
-                and not itemFarmBusy() and not pending and not interactionBusy
-                and callbackInFlight == 0 and skillInFlight == 0 then
-                local limit = tonumber(config:Get("StandFarmPityLimit")) or 0
-                if limit > 0 and pity >= limit then
-                    failedReason = ("Pity protection reached before resume: %d/%d"):format(pity, limit)
-                    break
-                end
-                local ok, reason = self:Start()
-                if ok then
-                    resumed = true
-                    log("INFO", "[SessionResume] Stand Farm resumed; pity=" ..
-                        tostring(readPity()) .. " stand=" .. tostring(readStand()))
+        local nextStatusAt=os.clock()+30
+        local lastWaitReason=nil
+        local started=false
+        while runToken==token and config:Get("StandFarmEnabled")==true
+            and not running and not awaitingTransfer do
+            local conflict=nil
+            if config:Get("FarmEnabled") then conflict="Item Farm owns collection"
+            elseif config:Get("EventItemsFarmEnabled") then conflict="Events Items Farm owns collection"
+            elseif config:Get("QuestFarmEnabled") then conflict="Quest Farm owns movement"
+            elseif config:Get("NPCFarmEnabled") then conflict="NPC Farm owns movement"
+            elseif config:Get("AutoPrestige") then conflict="Auto Prestige owns progression" end
+
+            if conflict then
+                lastWaitReason=conflict
+            elseif pending or interactionBusy or callbackInFlight>0 or skillInFlight>0
+                or restockInFlight>0 or hopInFlight>0 or itemFarmBusy() or dialogueGui() then
+                lastWaitReason="an item/dialogue/movement action is still finishing"
+            else
+                local char=getCharacter()
+                local pity=readPity()
+                local stand=readStand()
+                local backpack=player:FindFirstChildOfClass("Backpack")
+                if char and char:FindFirstChild("HumanoidRootPart")
+                    and char:FindFirstChild("RemoteFunction") and backpack
+                    and stand and pity~=nil then
+                    local limit=tonumber(config:Get("StandFarmPityLimit")) or 0
+                    if limit>0 and pity>=limit then
+                        config:Set("StandFarmEnabled",false)
+                        stoppedOn=("Pity requirement reached before resume: %d/%d"):format(pity,limit)
+                        log("INFO",stoppedOn.."; toggle OFF")
+                        break
+                    end
+                    local ok,reason=self:Start()
+                    if ok then
+                        started=true
+                        log("INFO","[SessionResume] Stand Farm resumed; pity="
+                            ..tostring(readPity()).." stand="..tostring(readStand()))
+                        break
+                    end
+                    if config:Get("StandFarmEnabled")~=true then
+                        -- Start turned the toggle OFF only for a confirmed
+                        -- valuable/shiny protection or selected target.
+                        break
+                    end
+                    lastWaitReason="Start retry: "..tostring(reason)
                 else
-                    failedReason = "Start safety check: " .. tostring(reason)
+                    lastWaitReason="waiting for Character, Stand, pity, Backpack or RemoteFunction replication"
                 end
-                break
             end
-            task.wait(0.2)
+
+            if os.clock()>=nextStatusAt then
+                nextStatusAt=os.clock()+30
+                log("WARN","[SessionResume] Stand Farm remains ON while "..tostring(lastWaitReason or "waiting for safe startup"))
+            end
+            task.wait(conflict and 1 or 0.75)
         end
-        -- A user Stop, settings edit, or a newer runtime invalidates token.
-        if not resumed and runToken == token
-            and config:Get("StandFarmEnabled") == true then
-            config:Set("StandFarmEnabled", false)
-            stoppedOn = failedReason or "Player state not confirmed within 30s; no auto-resume"
-            log("WARN", "[SessionResume] " .. stoppedOn .. "; switch OFF for safety")
+        recovering=false
+        if not started and runToken==token and config:Get("StandFarmEnabled")==true
+            and not running and not awaitingTransfer then
+            task.delay(1,function()
+                if runToken==token and config:Get("StandFarmEnabled")==true
+                    and not running and not recovering and not awaitingTransfer then
+                    self:ResumeSavedSession()
+                end
+            end)
         end
-        recovering = false
     end)
     return true
 end
@@ -2458,6 +2519,37 @@ function StandFarm:ResetStatistics()
         return false,"Stop and resolve pending actions before resetting statistics"
     end
     metrics,metricClock,rolls=newMetrics(),nil,0
+    return true
+end
+
+function StandFarm:Pause(reason)
+    local keepIntent=config and config:Get("StandFarmEnabled")==true
+    if not keepIntent then
+        return self:Stop()
+    end
+    runToken=runToken+1
+    running=false
+    hopFailureRestartPending=false
+    freezeMetrics()
+    cleanupDialogue(true)
+    if combatFarm and type(combatFarm.IsRunning)=="function" then
+        local combatRunning,combatMode=combatFarm:IsRunning()
+        if combatRunning and combatMode=="StandFarm" then
+            pcall(function() combatFarm:Stop() end)
+        end
+        if type(combatFarm.ReleaseStandFarmItemPause)=="function" then
+            pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
+        end
+    end
+    config:Set("StandFarmEnabled",true)
+    stoppedOn="Paused while "..tostring(reason or "another user-selected feature").." is active"
+    status=stoppedOn
+    log("INFO",stoppedOn.."; saved toggle remains ON and will resume when safe")
+    task.delay(0.75,function()
+        if config and config:Get("StandFarmEnabled")==true and not running and not awaitingTransfer then
+            self:ResumeSavedSession()
+        end
+    end)
     return true
 end
 
@@ -2548,7 +2640,7 @@ function StandFarm:Destroy()
     if ownedRecord then
         awaitingTransfer=true
         if config then
-            config:Set("StandFarmEnabled",false)
+            config:Set("StandFarmEnabled",true)
             config:Set("StandFarmRestockPendingItem",ownedRecord.restockItem or ownedRecord.source)
         end
         log("INFO","[CleanHop] Preserving verified StandTransfer for destination "..tostring(ownedRecord.destination))
