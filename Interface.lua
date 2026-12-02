@@ -2500,7 +2500,7 @@ function UI:Create()
 
     -- One-shot player targeting: dropdown only lists current server players.
     -- CombatFarm moves only StandMorph; the local HumanoidRootPart stays put.
-    MakeSection(QuestPage, "PLAYER TARGET - STAND ONLY")
+    MakeSection(QuestPage, "PLAYER TARGET")
     local PLAYER_PLACEHOLDER="Select a player..."
     local NO_PLAYERS="No other players"
     local selectedTargetPlayer=nil -- Player instance; never auto-selected
@@ -2547,29 +2547,29 @@ function UI:Create()
     trackConnection(Players.PlayerAdded:Connect(function() refreshPlayerTargets(nil) end))
     trackConnection(Players.PlayerRemoving:Connect(refreshPlayerTargets))
 
-    local function makePlayerTargetButton(text,primary)
-        local btn=Instance.new("TextButton")
-        btn.Size=UDim2.new(1,-4,0,32)
-        btn.Font=Enum.Font.GothamBold
-        btn.TextSize=11
-        btn.Text=text
-        btn.Parent=QuestPage
-        styleActionButton(btn,primary)
-        return btn
-    end
-    local sendStandTargetButton=makePlayerTargetButton("SEND STAND TO PLAYER",true)
-    trackConnection(sendStandTargetButton.MouseButton1Click:Connect(function()
+    -- Toggle: ON starts the Stand-only lock (owner held 35 studs under the Stand like NPC Farm), OFF stops it.
+    local PLAYER_TOGGLE="Player Target"
+    local playerTargetSession=0
+    MakeToggle(QuestPage,PLAYER_TOGGLE,false,function(v)
+        if not v then
+            playerTargetSession=playerTargetSession+1
+            if _combatFarm then
+                local running,mode=_combatFarm:IsRunning()
+                if running and mode=="PlayerTarget" then _combatFarm:Stop() end
+            end
+            return
+        end
+        local function reject(message)
+            UI:SetToggleValue(PLAYER_TOGGLE,false)
+            if message then UI:ShowPopup(message,5) end
+        end
         local targetPlayer=selectedTargetPlayer
         if not targetPlayer or targetPlayer.Parent~=Players then
             selectedTargetPlayer=nil
-            UI:ShowPopup("Select an online player first.",5)
-            return
+            return reject("Select an online player first.")
         end
-        if not _combatFarm then
-            UI:ShowPopup("CombatFarm unavailable.",5)
-            return
-        end
-        if not stopPrestigeForSwitch("Player Target") then return end
+        if not _combatFarm then return reject("CombatFarm unavailable.") end
+        if not stopPrestigeForSwitch("Player Target") then return reject(nil) end
         if _standFarm and _standFarm:IsRunning() then
             _standFarm:Pause("another user-selected mode/settings change")
         end
@@ -2589,14 +2589,21 @@ function UI:Create()
         UI:SetToggleValue("NPC Farm",false)
         UI:SetToggleValue("Events Items Farm",false)
         UI:SetToggleValue("Auto Prestige",false)
+        playerTargetSession=playerTargetSession+1
+        local session=playerTargetSession
         local function beginPlayerTarget()
+            if session~=playerTargetSession then return end -- toggled OFF while waiting
             local ok,reason=_combatFarm:StartPlayerTarget(targetPlayer,function(endReason)
-                UI:ShowPopup("Player Target ended: "..tostring(endReason),6)
+                if session~=playerTargetSession then return end
+                UI:SetToggleValue(PLAYER_TOGGLE,false)
+                if endReason~="Cancelled manually" then
+                    UI:ShowPopup("Player Target ended: "..tostring(endReason),6)
+                end
             end)
             if not ok then
-                UI:ShowPopup(tostring(reason),6)
+                reject(tostring(reason))
             else
-                UI:ShowPopup("Stand-only target lock started: "..targetPlayer.Name,5)
+                UI:ShowPopup("Player Target ON: "..targetPlayer.Name,4)
             end
         end
         if _combatFarm:IsBusy() then
@@ -2606,27 +2613,16 @@ function UI:Create()
                 while _combatFarm and _combatFarm:IsBusy() and tick()<deadline do
                     task.wait(0.05)
                 end
+                if session~=playerTargetSession then return end
                 if not _combatFarm or _combatFarm:IsBusy() then
-                    UI:ShowPopup("Previous combat worker is still stopping. Try again.",6)
-                    return
+                    return reject("Previous combat worker is still stopping. Try again.")
                 end
                 beginPlayerTarget()
             end)
         else
             beginPlayerTarget()
         end
-    end))
-    local stopStandTargetButton=makePlayerTargetButton("STOP PLAYER TARGET",false)
-    trackConnection(stopStandTargetButton.MouseButton1Click:Connect(function()
-        local running,mode=false,nil
-        if _combatFarm then running,mode=_combatFarm:IsRunning() end
-        if running and mode=="PlayerTarget" then
-            _combatFarm:Stop()
-            UI:ShowPopup("Player Target stopped.",4)
-        else
-            UI:ShowPopup("No Player Target is running.",4)
-        end
-    end))
+    end)
 
     MakeSection(QuestPage, "AUTO SKILLS")
     local skillsLabel = UI:AddLabel(QuestPage, "Skills: None")
