@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R9-AUTOMATION-CONFIG-DEFAULTS
+-- CORE-SERVICES-20261201-R10-USER-SCOPED-MULTI-INSTANCE-STATE
 local Bundle = {}
 
 do
@@ -10,7 +10,16 @@ do
 -- =====================
 
 local HttpService = game:GetService("HttpService")
-local CONFIG_FILE = "WhiteHubConfig.json"
+local LocalPlayer = game:GetService("Players").LocalPlayer
+local LEGACY_CONFIG_FILE = "WhiteHubConfig.json"
+local function userScopedJsonFile(prefix, fallback)
+    local userId = LocalPlayer and tonumber(LocalPlayer.UserId)
+    if userId and userId > 0 then
+        return prefix .. "_" .. string.format("%.0f", userId) .. ".json"
+    end
+    return fallback
+end
+local CONFIG_FILE = userScopedJsonFile("WhiteHubConfig", LEGACY_CONFIG_FILE)
 
 local Config = {}
 local _data = nil
@@ -221,11 +230,23 @@ end
 function Config:Load()
     if _data then return true end
 
-    local ok, result = pcall(function()
-        if type(isfile) == "function" and isfile(CONFIG_FILE) and type(readfile) == "function" then
-            return HttpService:JSONDecode(readfile(CONFIG_FILE))
+    local ok, result, importedLegacy = pcall(function()
+        local function readConfig(path)
+            if type(isfile) == "function" and type(readfile) == "function" and isfile(path) then
+                return HttpService:JSONDecode(readfile(path))
+            end
+            return nil
         end
-        return nil
+
+        local scoped = readConfig(CONFIG_FILE)
+        if type(scoped) == "table" or CONFIG_FILE == LEGACY_CONFIG_FILE then
+            return scoped, false
+        end
+
+        -- One-time, read-only migration from the old shared file. All future
+        -- writes go only to this Roblox account's UserId-scoped file.
+        local legacy = readConfig(LEGACY_CONFIG_FILE)
+        return legacy, type(legacy) == "table"
     end)
 
     if ok and type(result) == "table" then
@@ -240,8 +261,12 @@ function Config:Load()
             or result.StandFarmKeepAnyShiny == nil
             or result.StandFarmTargets == nil or result.StandFarmSkinTargets == nil
         _data = ApplyDefaults(result)
-        if migrateStandFarm then self:Save() end
-        print("[Config] Loaded from file.")
+        if importedLegacy or migrateStandFarm then self:Save() end
+        if importedLegacy then
+            print("[Config] Imported legacy shared settings into this UserId profile; future writes are isolated.")
+        else
+            print("[Config] Loaded account-scoped settings.")
+        end
         return true
     end
 
@@ -1436,6 +1461,10 @@ local Players          = game:GetService("Players")
 
 local Player  = Players.LocalPlayer
 local PlaceID = game.PlaceId
+local LEGACY_SERVER_HISTORY_FILE = "NotSameServers.json"
+local SERVER_HISTORY_FILE = (Player and tonumber(Player.UserId) and tonumber(Player.UserId) > 0)
+    and ("NotSameServers_" .. string.format("%.0f", tonumber(Player.UserId)) .. ".json")
+    or LEGACY_SERVER_HISTORY_FILE
 
 local ServerHop = {}
 local _movement = nil
@@ -1457,14 +1486,20 @@ local actualHour = os.date("!*t").hour
 
 local fileOk = pcall(function()
     if type(readfile) == "function" then
-        AllIDs = HttpService:JSONDecode(readfile("NotSameServers.json"))
+        local historyFile = SERVER_HISTORY_FILE
+        if historyFile ~= LEGACY_SERVER_HISTORY_FILE
+            and type(isfile) == "function" and not isfile(historyFile)
+            and isfile(LEGACY_SERVER_HISTORY_FILE) then
+            historyFile = LEGACY_SERVER_HISTORY_FILE
+        end
+        AllIDs = HttpService:JSONDecode(readfile(historyFile))
     end
 end)
 if not fileOk or type(AllIDs) ~= "table" then
     AllIDs = { actualHour }
     pcall(function()
         if type(writefile) == "function" then
-            writefile("NotSameServers.json", HttpService:JSONEncode(AllIDs))
+            writefile(SERVER_HISTORY_FILE, HttpService:JSONEncode(AllIDs))
         end
     end)
 end
@@ -1472,7 +1507,7 @@ end
 local function saveIds()
     pcall(function()
         if type(writefile) == "function" then
-            writefile("NotSameServers.json", HttpService:JSONEncode(AllIDs))
+            writefile(SERVER_HISTORY_FILE, HttpService:JSONEncode(AllIDs))
         end
     end)
 end
@@ -1493,7 +1528,7 @@ local function resetHourlyCacheIfNeeded()
     if tonumber(AllIDs[1]) ~= tonumber(actualHour) then
         AllIDs = { actualHour }
         pcall(function()
-            if type(delfile) == "function" then delfile("NotSameServers.json") end
+            if type(delfile) == "function" then delfile(SERVER_HISTORY_FILE) end
         end)
         saveIds()
     end
@@ -1909,7 +1944,11 @@ do
 -- DEV ONLY: one-use, non-secret transfer intent. Not an authorization token.
 local HttpService = game:GetService("HttpService")
 local Transfer = {}
-local FILE = "WHITE_STAND_TRANSFER.json"
+local transferPlayer = game:GetService("Players").LocalPlayer
+local transferUserId = transferPlayer and tonumber(transferPlayer.UserId)
+local FILE = (transferUserId and transferUserId > 0)
+    and ("WHITE_STAND_TRANSFER_" .. string.format("%.0f", transferUserId) .. ".json")
+    or "WHITE_STAND_TRANSFER.json"
 local MARKER = "WHITE_HUB_STAND_TRANSFER_V1"
 local FIELDS = {id=true,created=true,expires=true,place=true,origin=true,destination=true,
     hops=true,maxHops=true,visited=true,mode=true,source=true,consumables=true,targets=true,skins=true,
