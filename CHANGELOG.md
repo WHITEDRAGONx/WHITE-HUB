@@ -7,14 +7,12 @@
 - Static parser checks only. Volt/Roblox boot validation is still required.
 - Scope note: the GameFeatures R16 source supplied for this release still contains the previous Stand Pilot implementation that disables native StandAttach constraints and creates `WhiteHubPilotBodyFollow`. The separate attachment-preserving Pilot change is not included in this R16 file and is not claimed by this release entry.
 
-## Stand Pilot attachment safety + scoped reports — 2026-12-01
+## Scoped reports / Stand Pilot compatibility status — 2026-12-01
 
-- Stand Pilot no longer disables YBA's native StandAttach constraints. It offsets the character-side alignment target by 35 studs, preserving the native physical link and refusing unsupported constraint layouts without detaching the Stand.
-- Removed the competing body-follow AlignPosition. The player body keeps its original movement, gravity and collision configuration; the Stand receives camera-relative movement and jump input.
-- Stop/respawn restores the original attachment target, constraint enabled states, Stand movement settings and FocusCam.
-- Console COPY FULL REPORT is now a compact 18,000-character report with recent key events; WHITE SPY / RemoteAudit payloads and the expanded sale-timing section are excluded.
-- WHITE SPY now has a separate COPY SPY REPORT action containing only its own map and captured activity.
-- Static source/contract checks only. Actual Volt/YBA physics, animation, jump, ledge and clipboard behavior still require live validation.
+- Console COPY FULL REPORT is a compact 18,000-character report with recent key events; WHITE SPY / RemoteAudit payloads and the expanded sale-timing section are excluded.
+- WHITE SPY has a separate COPY SPY REPORT action containing only its own map and captured activity.
+- The attachment-preserving Stand Pilot redesign is NOT included in the GameFeatures R16 source published here. The current R16 implementation still disables YBA's native StandAttach constraints and creates `WhiteHubPilotBodyFollow`; it retains the previous C.1 Pilot behavior.
+- Do not treat the attachment-preserving Pilot redesign as implemented until its code is separately updated and verified. Actual Volt/YBA physics, animation, jump, ledge and clipboard behavior still require live validation.
 
 # Changelog
 
