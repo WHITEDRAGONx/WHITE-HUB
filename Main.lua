@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R104-PUCCI-DIO-DIARY-EXACT-SHOP-NAME-R43")
+LOG("BOOT", "Main loader build MAIN-20261201-R105-PUCCI-FAST-TURNIN-R44-R37")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1328,12 +1328,12 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R43-PUCCI-DIO-DIARY-EXACT-SHOP-NAME",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R44-PUCCI-FAST-TURNIN-FRESH-DIALOGUE",
     },
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R36-FAULT-TOLERANT-RESUME-SUPERVISOR",
+        expectedMarker = "STAND-FARM-20261201-R37-PUCCI-TURNIN-FAST-RETRY",
     },
     {
         key = "GameFeatures",
