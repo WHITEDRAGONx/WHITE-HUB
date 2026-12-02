@@ -2730,7 +2730,10 @@ local function readPucciObjectiveText()
 
     if gui then
         for _,obj in ipairs(gui:GetDescendants()) do
-            if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+            -- Never read WHITE HUB's own interface (its "QuestPage"/status text caused false Pucci matches).
+            local ownRoot=obj:FindFirstAncestorOfClass("ScreenGui")
+            local isHubGui=ownRoot~=nil and string.sub(ownRoot.Name,1,8)=="WhiteHub"
+            if not isHubGui and (obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")) then
                 local value=tostring(obj.Text or "")
                 if value~="" and #value<500 then
                     local path=""
@@ -2964,7 +2967,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
             identityInfo="Pucci dialogue was confirmed during this runtime"
         end
         if activeIncomplete and not pucciQuestIdentified then
-            failure=("Another quest appears active (%s/%s) and Pucci could not be identified. Quest scan: %s")
+            failure=("Another quest appears active (%s/%s) and Pucci could not be identified; finish/turn in that quest first. Quest scan: %s")
                 :format(tostring(progress),tostring(maxProgress),string.sub(questText,1,220))
         else
             if activeIncomplete and sessionQuestName~=QUEST_NAME then
