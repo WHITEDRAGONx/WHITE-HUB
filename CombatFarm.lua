@@ -3,7 +3,7 @@
 -- COMBAT-STANDFARM-20261201-R46-MIH-LIVE-STAND-GUARD
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
--- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
+-- PLAYER TARGET BUILD: PLAYER-TARGET-20261201-R2-LIFECYCLE
 -- NPC ATTACK BUILD: R9-BOUNDED-M1-BOOST (NPC only; PvP pacing unchanged)
 -- AUTOPRESTIGE FIX: AutoPrestige-owned Stand summon, Stand camera and safe body hold.
 -- AUTOPRESTIGE VAMPIRE FIX: require actual quest progress before accepting NPC despawn as a kill;
@@ -303,7 +303,8 @@ local function ensureStandSummoned(character)
                 or (activeMode=="StandFarm" and _config:Get("StandFarmEnabled")==true
                     and (_config:Get("StandFarmAutoRequiem")==true or _config:Get("StandFarmAutoMIH")==true))
                 or (activeMode=="AutoPrestige" and _config:Get("AutoPrestige")==true
-                    and env.AutoPrestigeEnabled==true))
+                    and env.AutoPrestigeEnabled==true)
+                or activeMode=="PlayerTarget")
     end
     if not allowed(runId) then return false,false end
     if summonCharacter~=character or summonRun~=runId then
@@ -649,6 +650,13 @@ local function isTokenActive(token, expectedMode)
                 return false
             end
         end
+        if activeMode == "PlayerTarget" then
+            -- Another character-controlling worker was enabled: end the target lock.
+            if _config:Get("NPCFarmEnabled")==true or _config:Get("QuestFarmEnabled")==true
+                or _config:Get("AutoPrestige")==true then
+                return false
+            end
+        end
         if activeMode == "AutoPrestige" then
             local env=getgenv and getgenv() or _G
             if _config:Get("AutoPrestige")~=true or env.AutoPrestigeEnabled~=true
@@ -870,6 +878,15 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     -- attacking until death/despawn is confirmed or the user cancels the mode.
     while isTokenActive(token) do
         maintainAutoPrestigeHamonCharge()
+        if targetKind == "Player" then
+            local ownerHealthNow = ownerHumanoid and tonumber(ownerHumanoid.Health)
+            if Player.Character ~= character or not character.Parent or not hrp.Parent
+                or (ownerHealthNow ~= nil and ownerHealthNow <= 0) then
+                ownerCharacterLost = true
+                moduleLog("WARN", "[CombatFarm][PlayerTarget] Local character died/replaced; ending this lock.")
+                break
+            end
+        end
         if isAutoPrestigeVampire then
             local currentCharacter = Player.Character
             local ownerHealth = ownerHumanoid and tonumber(ownerHumanoid.Health)
@@ -2331,28 +2348,85 @@ end
 
 -- One-shot PvP target mode. It reuses XenonLock's Stand positioning and attack
 -- scheduler, but never moves the local player's character root toward the target.
-function CombatFarm:StartPlayerTarget(targetName)
-    if type(targetName)~="string" or targetName=="" then
-        return false,"Select a player first"
+-- `target` may be a Player, a UserId or an exact Player.Name (legacy API).
+-- `onFinished(reason,level)` runs only when the lock ends by itself (not on Stop()).
+local function resolvePlayerTarget(target)
+    if typeof(target)=="Instance" then
+        if target:IsA("Player") and target.Parent==Players then return target end
+        return nil
     end
-    if targetName==Player.Name then return false,"Cannot target the local player" end
-    local targetPlayer=Players:FindFirstChild(targetName)
-    if not targetPlayer then return false,"Selected player is no longer in this server" end
+    if type(target)=="number" then return Players:GetPlayerByUserId(target) end
+    if type(target)=="string" and target~="" then
+        local found=Players:FindFirstChild(target)
+        if found and found:IsA("Player") then return found end
+    end
+    return nil
+end
+
+-- Requires a live StandMorph with a root part; a saved Stand name alone is not enough.
+local function waitForStandReady(character,token,timeout)
+    local deadline=tick()+timeout
+    while tick()<deadline do
+        if not isTokenActive(token,"PlayerTarget") or Player.Character~=character then
+            return false
+        end
+        local ready=summonedState(character)
+        local morph=character:FindFirstChild("StandMorph")
+        local part=morph and (morph:FindFirstChild("HumanoidRootPart") or morph.PrimaryPart)
+        if ready and part and part.Parent then return true end
+        ensureStandSummoned(character)
+        task.wait(0.1)
+    end
+    return false
+end
+
+function CombatFarm:StartPlayerTarget(target,onFinished)
+    local function refuse(reason)
+        moduleLog("WARN","[CombatFarm][PlayerTarget] Start refused: "..reason)
+        return false,reason
+    end
+    if target==nil or target=="" then return refuse("Select a player first") end
+    local targetPlayer=resolvePlayerTarget(target)
+    if not targetPlayer then return refuse("Selected player is no longer in this server") end
+    if targetPlayer==Player then return refuse("Cannot target the local player") end
+
+    local localCharacter=_movement and _movement:GetCharacter()
+    local localHumanoid=localCharacter and localCharacter:FindFirstChildWhichIsA("Humanoid")
+    if not localCharacter or not localHumanoid or localHumanoid.Health<=0
+        or not localCharacter:FindFirstChild("HumanoidRootPart")
+        or not localCharacter:FindFirstChild("RemoteFunction") then
+        return refuse("Local character is not ready")
+    end
     if not _inventory or not _inventory:HasStand() then
-        return false,"Player Target requires an active Stand"
+        return refuse("Player Target requires a Stand")
     end
+
     local targetCharacter=targetPlayer.Character
     local targetHumanoid=targetCharacter and targetCharacter:FindFirstChildWhichIsA("Humanoid")
     local targetRoot=targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
     if not targetCharacter or not targetHumanoid or targetHumanoid.Health<=0 or not targetRoot then
-        return false,"Selected player has no living character"
+        return refuse("Selected player has no living character")
     end
-    local runtime=_G.WhiteHubModules and _G.WhiteHubModules.AutoPrestigeRuntime
-    if runtime and runtime.IsBusy and runtime:IsBusy() then
-        return false,"Auto Prestige is active"
+
+    local modules=_G.WhiteHubModules
+    if modules and modules.AutoPrestigeRuntime and modules.AutoPrestigeRuntime.IsBusy
+        and modules.AutoPrestigeRuntime:IsBusy() then
+        return refuse("Auto Prestige is active")
+    end
+    if modules and modules.StandFarm and type(modules.StandFarm.IsRunning)=="function"
+        and modules.StandFarm:IsRunning() then
+        return refuse("Stand Farm is running")
+    end
+    if modules and modules.CommunityFeatures and type(modules.CommunityFeatures.IsPiloting)=="function"
+        and modules.CommunityFeatures:IsPiloting() then
+        return refuse("Stand Pilot is active")
+    end
+    if _config and (_config:Get("NPCFarmEnabled")==true or _config:Get("QuestFarmEnabled")==true
+        or _config:Get("EventItemsFarmEnabled")==true or _config:Get("AutoPrestige")==true) then
+        return refuse("Disable NPC/Quest/Events Items Farm and Auto Prestige first")
     end
     if isRunning or activeMode~=nil or outstandingTasks>0 then
-        return false,("CombatFarm busy (mode=%s)"):format(tostring(activeMode))
+        return refuse(("CombatFarm busy (mode=%s)"):format(tostring(activeMode)))
     end
 
     runId=runId+1
@@ -2361,30 +2435,73 @@ function CombatFarm:StartPlayerTarget(targetName)
     activeMode="PlayerTarget"
     isRunning=true
     pauseItemFarmForCombat()
-    moduleLog("INFO","[CombatFarm][PlayerTarget] Selected "..targetName.."; Stand-only target lock starting.")
+    local targetName=targetPlayer.Name
+    moduleLog("INFO",("[CombatFarm][PlayerTarget] Selected %s (UserId %s); character validated, Stand-only lock starting.")
+        :format(targetName,tostring(targetPlayer.UserId)))
 
     task.spawn(function()
-        if not waitToken(0.35,token,"PlayerTarget") then return end
-        local ok,result=pcall(function()
-            if targetPlayer.Parent~=Players or targetPlayer.Character~=targetCharacter then
-                return false,"Player changed character before lock"
+        local reason,level="Target lock finished","INFO"
+        local ok,err=pcall(function()
+            local function live() return isTokenActive(token,"PlayerTarget") end
+            if not waitToken(0.35,token,"PlayerTarget") then reason="Cancelled before lock"; return end
+
+            -- An Item Farm action that already started must finish before the lock.
+            local farm=modules and modules.Farm
+            if farm and type(farm.IsBusy)=="function" then
+                local deadline=tick()+3
+                while live() and farm:IsBusy() and tick()<deadline do task.wait(0.1) end
+                if live() and farm:IsBusy() then
+                    reason,level="Item Farm action is still finishing; try again","WARN"
+                    return
+                end
             end
-            return killTarget(targetName,token,nil,targetCharacter,"Player",targetPlayer)
+            if not live() then reason="Cancelled before lock"; return end
+
+            if not waitForStandReady(localCharacter,token,6) then
+                if live() then
+                    reason,level="Stand could not be confirmed (no live StandMorph)","WARN"
+                else
+                    reason="Cancelled while confirming Stand"
+                end
+                return
+            end
+            moduleLog("INFO","[CombatFarm][PlayerTarget] Stand confirmed: "..tostring(getCurrentStandName()))
+
+            if targetPlayer.Parent~=Players then
+                reason,level="Target left the server before lock","WARN"; return
+            end
+            local hum=targetCharacter and targetCharacter:FindFirstChildWhichIsA("Humanoid")
+            if targetPlayer.Character~=targetCharacter or not hum or hum.Health<=0 then
+                reason,level="Target changed character or died before lock","WARN"; return
+            end
+
+            local result=killTarget(targetName,token,nil,targetCharacter,"Player",targetPlayer)
+            local ownerHum=Player.Character and Player.Character:FindFirstChildWhichIsA("Humanoid")
+            if result==true then
+                reason="Target eliminated: "..targetName
+            elseif token~=runId or stopRequested then
+                reason="Cancelled manually"
+            elseif targetPlayer.Parent~=Players then
+                reason,level="Target left the server: "..targetName,"WARN"
+            elseif targetPlayer.Character~=targetCharacter then
+                reason,level="Target respawned or changed Character; start again to re-target","WARN"
+            elseif Player.Character~=localCharacter or not ownerHum or ownerHum.Health<=0 then
+                reason,level="Local character died or respawned","WARN"
+            else
+                reason,level="Lock ended without confirmed elimination","WARN"
+            end
         end)
-        if not ok then
-            moduleLog("ERROR","[CombatFarm][PlayerTarget] "..tostring(result))
-        elseif result==true then
-            moduleLog("INFO","[CombatFarm][PlayerTarget] Target Humanoid reached 0 HP: "..targetName)
-        else
-            moduleLog("WARN","[CombatFarm][PlayerTarget] Lock ended without confirmed target death: "..tostring(result))
-        end
-        if token==runId then
+        if not ok then reason,level="Execution failed: "..tostring(err),"ERROR" end
+        moduleLog(level,"[CombatFarm][PlayerTarget] "..reason)
+        if token==runId and activeMode=="PlayerTarget" then
             isRunning=false
             activeMode=nil
-            _movement:SetNoclip(false)
+            -- The local root/collisions are never changed by this mode; only focus/camera are restored.
             _movement:ClearFocus()
             _movement:FixCamera()
             resumeItemFarmAfterCombat()
+            moduleLog("INFO","[CombatFarm][PlayerTarget] State restored; Item Farm resumed when permitted.")
+            if type(onFinished)=="function" then pcall(onFinished,reason,level) end
         end
     end)
     return true,"Stand-only target lock started for "..targetName
@@ -3779,6 +3896,9 @@ function CombatFarm:Stop()
         -- Stop invalidates runId, so DefeatTarget's own cleanup is skipped. Recover the owner from
         -- the under-target position; forced so the 0.75s throttle cannot skip it. NPC/Quest unchanged.
         goToSafeSpot("Auto Prestige combat stopped", false, true)
+    end
+    if previousMode == "PlayerTarget" then
+        moduleLog("INFO", "[CombatFarm][PlayerTarget] Cancelled manually; focus, camera and movement restored.")
     end
     resumeItemFarmAfterCombat()
     moduleLog("INFO", "[CombatFarm] Stopped immediately and cleaned combat state.")

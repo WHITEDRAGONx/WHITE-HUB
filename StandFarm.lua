@@ -135,6 +135,13 @@ local function queueResume(delaySeconds)
     task.delay(math.max(0.1,tonumber(delaySeconds) or 1),function()
         resumeRetryQueued=false
         if not config or config:Get("StandFarmEnabled")~=true or running or awaitingTransfer then return end
+        if combatFarm and type(combatFarm.IsRunning)=="function" then
+            local combatRunning,combatMode=combatFarm:IsRunning()
+            if combatRunning and combatMode=="PlayerTarget" then
+                queueResume(2) -- keep the saved ON intent; retry after the Player Target ends
+                return
+            end
+        end
         -- A prior supervisor may still be unwinding a remote wait. Queue again
         -- instead of dropping the user's saved ON request.
         if recovering then
@@ -2281,6 +2288,10 @@ function StandFarm:Start(resumeRecord)
         return false,"Auto Prestige work/result pending"
     end
     if itemFarmBusy() then return false,"Item Farm action still finishing; wait before starting Stand Farm" end
+    if combatFarm and type(combatFarm.IsRunning)=="function" then
+        local combatRunning,combatMode=combatFarm:IsRunning()
+        if combatRunning and combatMode=="PlayerTarget" then return false,"Player Target is active; stop it first" end
+    end
     if resumeRecord~=nil and resumeRecord~=claimedResume then return false,"Unclaimed resume request" end
     if awaitingTransfer then return false,"Teleport already requested; wait for arrival or verify failure before reloading" end
     clearConfirmedPending()

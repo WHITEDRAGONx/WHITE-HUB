@@ -2501,38 +2501,50 @@ function UI:Create()
     -- One-shot player targeting: dropdown only lists current server players.
     -- CombatFarm moves only StandMorph; the local HumanoidRootPart stays put.
     MakeSection(QuestPage, "PLAYER TARGET - STAND ONLY")
-    local selectedPlayerTarget=nil
-    local playerTargetDropdownRefresh=nil
-    local playerTargetDropdown=nil
-    local function currentPlayerTargets()
-        local names={}
+    local PLAYER_PLACEHOLDER="Select a player..."
+    local NO_PLAYERS="No other players"
+    local selectedTargetPlayer=nil -- Player instance; never auto-selected
+    local playerLabelMap={}
+    local playerTargetDropdown,playerTargetDropdownRefresh=nil,nil
+    local function playerLabel(other)
+        if other.DisplayName~="" and other.DisplayName~=other.Name then
+            return ("%s (@%s)"):format(other.DisplayName,other.Name)
+        end
+        return other.Name
+    end
+    -- `leaving` is excluded because PlayerRemoving fires while it is still listed.
+    local function currentPlayerTargets(leaving)
+        local labels={}
+        playerLabelMap={}
         for _,other in ipairs(Players:GetPlayers()) do
-            if other~=Player then names[#names+1]=other.Name end
+            if other~=Player and other~=leaving and other.Parent==Players then
+                local label=playerLabel(other)
+                labels[#labels+1]=label
+                playerLabelMap[label]=other
+            end
         end
-        table.sort(names)
-        if #names==0 then names[1]="No other players" end
-        return names
+        table.sort(labels)
+        table.insert(labels,1,#labels==0 and NO_PLAYERS or PLAYER_PLACEHOLDER)
+        return labels
     end
-    local playerTargetOptions=currentPlayerTargets()
+    local playerTargetOptions=currentPlayerTargets(nil)
     playerTargetDropdown,playerTargetDropdownRefresh=MakeStyledDropdown(
-        QuestPage,"Target Player",playerTargetOptions,function(name)
-            selectedPlayerTarget=(name~="No other players") and name or nil
+        QuestPage,"Target Player",playerTargetOptions,function(label)
+            local chosen=playerLabelMap[label]
+            selectedTargetPlayer=(chosen and chosen.Parent==Players) and chosen or nil
         end)
-    if playerTargetOptions[1]~="No other players" then
-        selectedPlayerTarget=playerTargetOptions[1]
-    end
-    local function refreshPlayerTargets()
-        local previous=selectedPlayerTarget
-        playerTargetOptions=currentPlayerTargets()
-        if playerTargetDropdownRefresh then playerTargetDropdownRefresh(playerTargetOptions) end
-        if previous and table.find(playerTargetOptions,previous) then
-            selectedPlayerTarget=previous
-            if playerTargetDropdown then playerTargetDropdown.Text=previous end
-        else
-            selectedPlayerTarget=playerTargetOptions[1]~="No other players" and playerTargetOptions[1] or nil
+    local function refreshPlayerTargets(leaving)
+        if typeof(leaving)~="Instance" or not leaving:IsA("Player") then leaving=nil end
+        local previous=selectedTargetPlayer
+        if previous and (previous==leaving or previous.Parent~=Players) then
+            previous=nil
+            selectedTargetPlayer=nil
         end
+        playerTargetOptions=currentPlayerTargets(leaving)
+        if playerTargetDropdownRefresh then playerTargetDropdownRefresh(playerTargetOptions) end
+        if previous and playerTargetDropdown then playerTargetDropdown.Text=playerLabel(previous) end
     end
-    trackConnection(Players.PlayerAdded:Connect(refreshPlayerTargets))
+    trackConnection(Players.PlayerAdded:Connect(function() refreshPlayerTargets(nil) end))
     trackConnection(Players.PlayerRemoving:Connect(refreshPlayerTargets))
 
     local function makePlayerTargetButton(text,primary)
@@ -2547,7 +2559,9 @@ function UI:Create()
     end
     local sendStandTargetButton=makePlayerTargetButton("SEND STAND TO PLAYER",true)
     trackConnection(sendStandTargetButton.MouseButton1Click:Connect(function()
-        if not selectedPlayerTarget then
+        local targetPlayer=selectedTargetPlayer
+        if not targetPlayer or targetPlayer.Parent~=Players then
+            selectedTargetPlayer=nil
             UI:ShowPopup("Select an online player first.",5)
             return
         end
@@ -2575,13 +2589,14 @@ function UI:Create()
         UI:SetToggleValue("NPC Farm",false)
         UI:SetToggleValue("Events Items Farm",false)
         UI:SetToggleValue("Auto Prestige",false)
-        local targetName=selectedPlayerTarget
         local function beginPlayerTarget()
-            local ok,reason=_combatFarm:StartPlayerTarget(targetName)
+            local ok,reason=_combatFarm:StartPlayerTarget(targetPlayer,function(endReason)
+                UI:ShowPopup("Player Target ended: "..tostring(endReason),6)
+            end)
             if not ok then
                 UI:ShowPopup(tostring(reason),6)
             else
-                UI:ShowPopup("Stand-only target lock started: "..targetName,5)
+                UI:ShowPopup("Stand-only target lock started: "..targetPlayer.Name,5)
             end
         end
         if _combatFarm:IsBusy() then
