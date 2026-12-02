@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R30-OFFICIAL-TIERLIST-V181-PROTECTION
+-- STAND-FARM-20261201-R31-SHARED-VERIFIED-STAND-STATE
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -301,75 +301,20 @@ local function desummonAfterRoll(token,standName)
         log("WARN","[StandPickup] Stand/Character changed after roll; no toggle sent")
         return false
     end
-    -- PlayerStats.Stand can replicate before the summon flag/model. Wait for
-    -- that short replication window instead of mistaking a not-yet-created
-    -- StandMorph for an already-desummoned Stand.
-    local summoned,known=summonedStandState(char)
-    local observeDeadline=os.clock()+3
-    while active(token) and player.Character==char and readStand()==standName
-        and not known and os.clock()<observeDeadline do
-        task.wait(0.1)
-        summoned,known=summonedStandState(char)
-    end
-    if not active(token) or player.Character~=char or readStand()~=standName then return false end
-    if not known then
-        log("WARN","[StandPickup] Summon flag/model did not replicate within 3s; no blind ToggleStand request sent")
+    if not inventory or type(inventory.SetStandSummoned)~="function" then
+        log("WARN","[StandPickup] Shared verified Stand state controller is unavailable")
         return false
     end
-    if not summoned then
-        log("INFO","[StandPickup] New Stand is already desummoned; no toggle needed")
-        return true
-    end
-    local remote=char:FindFirstChild("RemoteFunction")
-    if not remote then
-        log("WARN","[StandPickup] RemoteFunction unavailable; Stand remains summoned")
-        return false
-    end
-
-    log("INFO","[StandPickup] New Stand "..tostring(standName).." is summoned; requesting one desummon")
-    local finished,invokeOk=false,false
-    local deadline=os.clock()+4
-    skillInFlight=skillInFlight+1
-    task.spawn(function()
-        if active(token) and player.Character==char and readStand()==standName
-            and char:FindFirstChild("RemoteFunction")==remote then
-            local callOk,result=pcall(function()
-                if remoteAudit and type(remoteAudit.Invoke)=="function" then
-                    return remoteAudit:Invoke("StandFarm",remote,"ToggleStand","Toggle")
-                end
-                return remote:InvokeServer("ToggleStand","Toggle")
-            end)
-            invokeOk=callOk and result~=false
-        end
-        finished=true
-        skillInFlight=math.max(0,skillInFlight-1)
+    local changed,info=inventory:SetStandSummoned(false,char,function()
+        return active(token) and player.Character==char and readStand()==standName
     end)
-    while active(token) and not finished and os.clock()<deadline do task.wait(0.05) end
-    if not active(token) then return false end
-    if not finished then
-        log("WARN","[StandPickup] ToggleStand request is still pending; no duplicate request sent")
+    if not active(token) or player.Character~=char then return false end
+    if not changed then
+        log("WARN","[StandPickup] Desummon was not confirmed: "..tostring(info))
         return false
     end
-    if not invokeOk then
-        log("WARN","[StandPickup] ToggleStand request failed; no retry sent")
-        return false
-    end
-
-    local stateDeadline=os.clock()+4
-    while active(token) and player.Character==char and os.clock()<stateDeadline do
-        local nowSummoned,stateKnown=summonedStandState(char)
-        if stateKnown and not nowSummoned then
-            log("INFO","[StandPickup] Stand desummoned; PlayerStats.Stand remains "..tostring(standName))
-            return true
-        end
-        task.wait(0.05)
-    end
-    if player.Character~=char then
-        log("WARN","[StandPickup] Character changed while confirming desummon; no second toggle sent")
-    else
-        log("WARN","[StandPickup] Desummon was not confirmed; no second toggle sent")
-    end
-    return false
+    log("INFO","[StandPickup] Stand desummoned and confirmed; PlayerStats.Stand remains "..tostring(standName))
+    return true
 end
 
 local function getSkinAt(char, slot, token)
