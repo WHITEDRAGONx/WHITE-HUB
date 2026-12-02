@@ -1,3 +1,12 @@
+## Main R91 / CombatFarm R36 — MIH Jotaro NPC Farm integration — 2026-12-01
+
+- The Jotaro's Disc stage now resolves Jotaro through the same live NPC catalogue used by the regular NPC Farm UI: direct `Workspace.Living` children that contain a `Spawn` object.
+- The resolver accepts the canonical `Jotaro Kujo` name as well as the Part 6 aliases, including level-suffixed NPC names.
+- The selected live NPC is passed into the same shared NPC Farm XenonLock attack entry used by normal NPC Farm. No separate combat/attack implementation is introduced.
+- The MIH worker does not enable the standalone NPC Farm toggle concurrently, because Stand Farm and NPC Farm are mutually exclusive movement owners. It reuses the normal NPC Farm target discovery and combat engine within the existing Stand Farm owner.
+- If no live matching entry is found, diagnostics report the names currently present in the normal NPC Farm catalogue instead of silently waiting.
+- Main R91 pins CombatFarm R36. Static source/contract checks only; the Jotaro spawn name, live NPC targeting, defeat, and Jotaro's Disc drop still require Volt/Roblox validation.
+
 ## Main R90 / CombatFarm R35 — MIH Jotaro NPC resolution — 2026-12-01
 
 - CombatFarm's MIH target resolver now keeps the original fast lookup in direct `Workspace.Living` children and adds bounded exact-name fallbacks for nested `Workspace.Living` models, `Workspace.Dialogues`, and `Workspace.NPCs`.
