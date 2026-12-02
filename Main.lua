@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R106-CMOON-DESTRUCTIVE-POWER-R38")
+LOG("BOOT", "Main loader build MAIN-20261201-R107-AUTOMIH-DIARY-SELL-PROTECTION-R6")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1323,7 +1323,7 @@ local moduleFiles = {
     {
         key = "Inventory",
         file = "Inventory.lua",
-        expectedMarker = "SALE-20261201-R5-REDEEMED-ROKAKAKA-STOCK-ALIAS",
+        expectedMarker = "SALE-20261201-R6-AUTOMIH-DIOS-DIARY-SELL-PROTECTION",
     },
     {
         key = "CombatFarm",
