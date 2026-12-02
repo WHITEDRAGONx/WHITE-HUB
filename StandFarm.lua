@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R34-PERSISTENT-INTENT-TRANSFER-FALLBACK
+-- STAND-FARM-20261201-R35-PERSISTENT-RESUME-SUPERVISOR
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -28,6 +28,7 @@ local chain = {hops=0,visited={}}
 local metrics, metricClock = {}, nil
 local interactionBusy, pending = false, nil
 local manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
+local resumeRetryQueued=false
 local hiddenDialogues, selectedCallbacks = {}, {}
 local callbackInFlight, skillInFlight = 0, 0
 local preparedCharacter, respawnFrom, worthinessCharacter
@@ -125,6 +126,22 @@ end
 
 local function itemFarmBusy()
     return itemFarm and type(itemFarm.IsBusy)=="function" and itemFarm:IsBusy()
+end
+
+local function queueResume(delaySeconds)
+    if resumeRetryQueued then return end
+    resumeRetryQueued=true
+    task.delay(math.max(0.1,tonumber(delaySeconds) or 1),function()
+        resumeRetryQueued=false
+        if not config or config:Get("StandFarmEnabled")~=true or running or awaitingTransfer then return end
+        -- A prior supervisor may still be unwinding a remote wait. Queue again
+        -- instead of dropping the user's saved ON request.
+        if recovering then
+            queueResume(1)
+            return
+        end
+        StandFarm:ResumeSavedSession()
+    end)
 end
 
 local function active(token)
@@ -2062,12 +2079,7 @@ local function loop(token, mode)
                 config:Set("StandFarmEnabled",true)
                 stoppedOn=nil
                 log("WARN","Stand Farm worker ended without user Stop or a completion requirement; saved toggle remains ON and guarded retry is scheduled")
-                task.delay(5,function()
-                    if runToken==token and config:Get("StandFarmEnabled")==true
-                        and not running and not awaitingTransfer then
-                        self:ResumeSavedSession()
-                    end
-                end)
+                queueResume(5)
             end
         end
     end
@@ -2098,7 +2110,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R34-PERSISTENT-INTENT-TRANSFER-FALLBACK; keeps ON through errors, conflicts and rejoin")
+    log("INFO","Build STAND-FARM-20261201-R35-PERSISTENT-RESUME-SUPERVISOR; keeps ON through errors, conflicts and rejoin")
     local tierInfo=nil
     if catalog and type(catalog.GetTierCatalogInfo)=="function" then
         local ok,value=pcall(catalog.GetTierCatalogInfo,catalog)
@@ -2273,12 +2285,7 @@ function StandFarm:Start(resumeRecord)
             stoppedOn = "Stand Farm runtime failed; automatic retry pending"
             config:Set("StandFarmEnabled", true)
             log("ERROR", "Stand Farm runtime failed: " .. tostring(err):sub(1, 240) .. "; saved toggle remains ON")
-            task.delay(5,function()
-                if runToken==token and config:Get("StandFarmEnabled")==true
-                    and not running and not awaitingTransfer then
-                    self:ResumeSavedSession()
-                end
-            end)
+            queueResume(5)
         end
     end)
     return true, "Stand Farm started"
@@ -2288,8 +2295,8 @@ function StandFarm:ConfirmManualStorage(slotLabel)
     local checkpoint = manualStorageCheckpoint
     if not checkpoint then return false, "No manual skin-storage checkpoint is pending" end
     if manualStorageBusy then return false, "Manual storage verification is already running" end
-    if running or (config and config:Get("StandFarmEnabled") == true) then
-        return false, "Stand Farm must be idle before storage verification"
+    if running then
+        return false, "Stand Farm worker must be idle before storage verification"
     end
     if pending or interactionBusy or callbackInFlight > 0 or skillInFlight > 0
         or restockInFlight > 0 or hopInFlight > 0 or awaitingTransfer then
@@ -2439,12 +2446,7 @@ function StandFarm:RecoverTransfer()
         if not resumed and runToken==token and config:Get("StandFarmEnabled")==true
             and not running and not awaitingTransfer then
             log("WARN","[SessionResume] Owned transfer did not resume ("..tostring(failureReason).."); persistent Stand Farm intent remains ON")
-            task.delay(1,function()
-                if runToken==token and config:Get("StandFarmEnabled")==true
-                    and not running and not recovering and not awaitingTransfer then
-                    self:ResumeSavedSession()
-                end
-            end)
+            queueResume(1)
         end
     end)
     return true
@@ -2520,12 +2522,7 @@ function StandFarm:ResumeSavedSession()
         recovering=false
         if not started and runToken==token and config:Get("StandFarmEnabled")==true
             and not running and not awaitingTransfer then
-            task.delay(1,function()
-                if runToken==token and config:Get("StandFarmEnabled")==true
-                    and not running and not recovering and not awaitingTransfer then
-                    self:ResumeSavedSession()
-                end
-            end)
+            queueResume(1)
         end
     end)
     return true
@@ -2562,11 +2559,7 @@ function StandFarm:Pause(reason)
     stoppedOn="Paused while "..tostring(reason or "another user-selected feature").." is active"
     status=stoppedOn
     log("INFO",stoppedOn.."; saved toggle remains ON and will resume when safe")
-    task.delay(0.75,function()
-        if config and config:Get("StandFarmEnabled")==true and not running and not awaitingTransfer then
-            self:ResumeSavedSession()
-        end
-    end)
+    queueResume(1)
     return true
 end
 
