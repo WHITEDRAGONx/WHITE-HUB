@@ -1,3 +1,14 @@
+## Main R101 / CombatFarm R40 — Pucci Option1 callback invocation and quest-state confirmation — 2026-12-01
+
+- Fixed a dialogue-driver defect: the old Option1 injection changed the callback's captured selection value but returned success without invoking the callback. The controller could report an option advance even though it had only modified an upvalue.
+- Option1 handling now invokes the actual mapped button callback after selecting the first option; if that route is unavailable, it falls back to the button event handler. Each unchanged option page is throttled and retried only after a bounded delay; new pages are handled immediately.
+- ClickContinue is throttled as a page advance instead of being fired every 30 ms. This prevents repeated inputs from consuming or skipping dialogue pages while the same page is still visible.
+- Pucci Green Baby dialogue now adopts an already-open DialogueGui instead of unnecessarily firing the Pucci remote again, uses the observed `Character.RemoteEvent:FireServer("PromptTriggered", ReplicatedStorage.Dialogue.Pucci)` route, and allows up to 30 seconds for the quest's authoritative PlayerStats state to confirm.
+- Pucci turn-ins now wait for QuestProgress/QuestMaxProgress to change or Green Baby to appear; merely closing/replacing DialogueGui is no longer treated as a completed turn-in.
+- Added bounded diagnostic logs for each Option1/ClickContinue callback route and count. This distinguishes an invoked local callback from actual quest acceptance, which remains confirmed only by live quest state.
+- Main R101 pins CoreServices R11 and CombatFarm R40. Original loader URL, `?whv3=` cache-buster, module order, and initialization order remain unchanged.
+- Source checks only; not yet tested in Volt/Roblox.
+
 ## Main R100 / CoreServices R11 / CombatFarm R39 — account-safe MIH checkpoint recovery — 2026-12-01
 
 - UserId-scoped settings profiles no longer import unscoped Heaven's Plan progression checkpoints from the former shared config. Legacy preferences still migrate once, while account-specific MIH stage markers are rebuilt from live inventory and quest-tracker state.
