@@ -1,3 +1,10 @@
+## Main R107 / Inventory R6 — Protect Dio's Diary from Merchant sales during Auto MIH — 2026-12-01
+
+- Added a hard Merchant sale exclusion for Dio's Diary whenever `StandFarmAutoMIH` is enabled, overriding the saved SellItems selection and manual Sell All.
+- Protected Diary stock is excluded from `CountSellable`, so Auto MIH money farming and other sellable-only routines do not count it as cash-farming inventory.
+- Logs an explicit Auto MIH protection message when a Diary is present. Other items and normal Merchant sale behavior remain unchanged.
+- Main R107 pins Inventory R6 and retains StandFarm R38 / CombatFarm R44. Static source validation only; not tested in a live Volt/Roblox session.
+
 ## Main R106 / StandFarm R38 — Auto-use Green Baby and upgrade C-Moon Destructive Power — 2026-12-01
 
 - Kept the inventory gate: Auto MIH only starts the Green Baby interaction after the item is confirmed in inventory, then confirms Whitesnake -> C-Moon through the authoritative Stand state.
