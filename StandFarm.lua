@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R31-SHARED-VERIFIED-STAND-STATE
+-- STAND-FARM-20261201-R32-MIH-SELECTIVE-PRESERVATION
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -407,6 +407,23 @@ local function selectedSkinMapsToStand(standName, skins)
     return false
 end
 
+-- MIH is protected by the hunt filters only when the player selected the
+-- Stand itself or the exact currently equipped skin. A different MIH skin
+-- in the wishlist must not make an unrelated current skin permanently safe.
+local function selectedMIHStandOrSkin(skin)
+    local mihKey = normalizeTargetName("Made in Heaven")
+    for _,name in ipairs(activeTargets) do
+        if normalizeTargetName(name)==mihKey then return true end
+    end
+    for _,name in ipairs(activeSkins) do
+        local key=normalizeTargetName(name)
+        if key==mihKey or (skin and skin~="" and skin~="None" and key==normalizeTargetName(skin)) then
+            return true
+        end
+    end
+    return false
+end
+
 local function selectedRequiemTargetForBase(stand)
     if not config or config:Get("StandFarmAutoRequiem") ~= true then return nil end
     -- A failed/unavailable Arrowsmith purchase should not freeze Stand Farm.
@@ -444,15 +461,16 @@ local function pauseUnavailableRequiemPurchase(reason)
 end
 
 local function selectedMIHTarget()
-    -- Auto MIH is an evolution automation toggle, not a Stand/skin hunt filter.
-    -- Whitesnake and C-Moon are intercepted automatically whenever it is ON.
+    -- Auto MIH owns only the Whitesnake -> C-Moon -> Made in Heaven progression.
+    -- Once MIH is obtained, its preservation is decided by skin quality and the
+    -- player's actual Stand/skin selections, not by this automation toggle.
     return config and config:Get("StandFarmAutoMIH") == true
 end
 
 local function progressionTargetsValid(targets, skins)
     activeTargets, activeSkins = targets or {}, skins or {}
-    -- Auto Requiem and Auto MIH both resolve compatible equipped Stands at runtime.
-    -- Neither progression requires the evolved result to be selected in the hunt list.
+    -- Auto Requiem and Auto MIH resolve compatible base Stands at runtime.
+    -- A completed MIH still follows the player's target and skin-protection rules.
     return true
 end
 
@@ -471,9 +489,28 @@ local function shouldReplace(stand, char, token)
 
     if skin ~= "None" then metrics.lastSkin = skin:sub(1,100) end
 
-    -- The evolved Stand follows the normal target filters below:
-    -- selected Stand/skin targets are preserved; unselected results remain replaceable.
-    
+    -- A completed Made in Heaven is not automatically reserved by Auto MIH.
+    -- Preserve it only for the selected Stand/current skin, a valuable A-tier+
+    -- skin (when Keep Valuable Skin is enabled), or Keep Any Shiny. An unknown
+    -- MIH skin is not treated as valuable: it remains eligible for Roka/roll.
+    if normalizeTargetName(stand)==normalizeTargetName("Made in Heaven") then
+        if selectedMIHStandOrSkin(skin) then
+            return false, "Target found: Made in Heaven / selected skin; preserved.",
+                {kind="target_found",stand=stand,skin=skin,desired_skin=true}
+        end
+        local mihClass = valuableSkinClass(skin)
+        local mihKeepValuable = config:Get("StandFarmKeepValuableSkin") ~= false
+        local mihKeepAnyShiny = config:Get("StandFarmKeepAnyShiny") == true
+        local mihHasGoodSkin = skin~="None" and mihKeepValuable and mihClass==true
+        if not mihHasGoodSkin and not mihKeepAnyShiny then
+            if manualStorageCheckpoint and manualStorageCheckpoint.stand==stand
+                and manualStorageCheckpoint.skin==skin then
+                manualStorageCheckpoint=nil
+            end
+            return true, nil
+        end
+    end
+
     local requiemTarget = selectedRequiemTargetForBase(stand)
     if requiemTarget then
         return false, nil, {kind="requiem_pending",stand=stand,target=requiemTarget,skin=skin}
@@ -1872,12 +1909,6 @@ local function loop(token, mode)
             continue
         end
 
-        if selectedMIHTarget() and stand == "Made in Heaven" then
-            stoppedOn="Auto MIH completed; Made in Heaven is preserved"
-            log("INFO",stoppedOn)
-            break
-        end
-
         local replace, reason, result = shouldReplace(stand, char, token)
         if not active(token) then break end
         if reason then
@@ -1888,6 +1919,9 @@ local function loop(token, mode)
         end
 
         if replace then
+            if stand=="Made in Heaven" then
+                log("INFO","Made in Heaven is not selected and has no protected skin; eligible for Rokakaka and reroll")
+            end
             -- Before another roll, drain the full current-world snapshot of
             -- Stand Farm consumables, even when inventory already meets roll stock.
             local swept,sweepReason=collectSpawnedConsumables(token)
