@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R21-LOWGFX-HANDLER-WAIT-STANDFARM-INTENT
+-- SILVER-V5-PUBLIC-20261201-UX-R22-LOWGFX-PROBE-RETRY-STANDFARM-INTENT
 local Bundle = {}
 
 do
@@ -404,7 +404,7 @@ local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local Settings = {}
-local BUILD = "SETTINGS-YBA-20261201-R9-LOWGFX-HANDLER-WAIT"
+local BUILD = "SETTINGS-YBA-20261201-R10-LOWGFX-PROBE-RETRY"
 local config, logger, ui, statusLabel, fpsLabel, overlayFpsLabel
 local alive, capOn, lowOn, blackOn, unlockOn = false, false, false, false, false
 local lowEpoch, lowConnections = 0, {}
@@ -524,6 +524,12 @@ local function requestNativeLow(epoch)
         log(level or "INFO","[NativeLowGFX] "..message)
         refresh()
     end
+    local function retryProbeLater(message)
+        report("waiting",message.."; native handler discovery will retry automatically","WARN")
+        task.delay(5,function()
+            if active() then requestNativeLow(epoch) end
+        end)
+    end
 
     task.spawn(function()
         local hud,list,row,button,dispatch,route,count
@@ -547,10 +553,10 @@ local function requestNativeLow(epoch)
             task.wait(0.5)
         end
         if not active() then return end
-        if not list then report("unavailable","Native menu unavailable after 40s; local effects remain enabled","WARN");return end
-        if not row or not button then report("unavailable","Native ToggleLowGFX control unavailable after 40s; local effects remain enabled","WARN");return end
+        if not list then retryProbeLater("Native menu unavailable after 40s; local effects remain enabled");return end
+        if not row or not button then retryProbeLater("Native ToggleLowGFX control unavailable after 40s; local effects remain enabled");return end
         if not dispatch then
-            report("unsupported","No inspectable native click handler after 40s ("..tostring(lastProbeReason).."); local effects remain enabled","WARN")
+            retryProbeLater("No inspectable native click handler after 40s ("..tostring(lastProbeReason).."); local effects remain enabled")
             return
         end
 
@@ -2079,7 +2085,6 @@ function UI:Create()
 
     local function stopStandFarmForSettingsChange()
         if _standFarm then _standFarm:Pause("another user-selected mode/settings change") end
-        UI:SetToggleValue("Stand Farm (BETA)", false)
     end
 
     local availableStands = {
