@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R38-PUCCI-DIALOGUE-SETTLE-WINDOW
+-- COMBAT-STANDFARM-20261201-R39-MIH-ITEM-CHECKPOINT-RECOVERY
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -434,7 +434,7 @@ end
 function CombatFarm:Init(Modules)
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R38-PUCCI-DIALOGUE-SETTLE-WINDOW; progression uses the shared XenonLock/dialogue engine and verified Stand state controller")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R39-MIH-ITEM-CHECKPOINT-RECOVERY; progression uses the shared XenonLock/dialogue engine and verified Stand state controller")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -3191,16 +3191,10 @@ function CombatFarm:RunMIHFinal()
     local pucciPrompt=nil
     local jotaroPrompt=nil
 
-    local baselineBone=tonumber(_config:Get("StandFarmMIHBaseBoneCount"))
-    local baselineDisc=tonumber(_config:Get("StandFarmMIHBaseDiscCount"))
-    if baselineBone==nil then
-        baselineBone=_inventory:Count("Dio's Bone")
-        _config:Set("StandFarmMIHBaseBoneCount",baselineBone)
-    end
-    if baselineDisc==nil then
-        baselineDisc=_inventory:Count("Jotaro's Disc")
-        _config:Set("StandFarmMIHBaseDiscCount",baselineDisc)
-    end
+    -- Heaven's Plan needs one owned copy of each quest item. The item itself
+    -- is authoritative across rejoins; a saved baseline captured AFTER pickup
+    -- would incorrectly make an already-owned item look missing.
+    local baselineBone,baselineDisc=0,0
 
     local function triggerPucciDialogue()
         local character=Player.Character
@@ -3312,10 +3306,23 @@ function CombatFarm:RunMIHFinal()
         or trackerBeforeLower:find("dios bone",1,true)
         or trackerBeforeLower:find("help jotaro",1,true)
         or (trackerBeforeLower:find("jotaro",1,true) and trackerBeforeLower:find("heaven",1,true))
+    local recoveredDiscObjective=trackerBeforeLower:find("jotaro's disc",1,true)
+        or trackerBeforeLower:find("jotaros disc",1,true)
+        or trackerBeforeLower:find("jotaro kujo [6]",1,true)
+    local recoveredDimensionObjective=trackerBeforeLower:find("path to heaven",1,true)
+        or trackerBeforeLower:find("heaven ascension dio",1,true)
+        or trackerBeforeLower:find("heaven ascended dio",1,true)
+        or trackerBeforeLower:find("heaven dimension",1,true)
+    local ownedBone=_inventory:Count("Dio's Bone")
+    local ownedDisc=_inventory:Count("Jotaro's Disc")
+    local recoveredHeavenCheckpoint=recoveredBoneObjective or recoveredDiscObjective
+        or recoveredDimensionObjective or ownedBone>0 or ownedDisc>0
+
     if _config:Get("StandFarmMIHHeavenStarted")~=true then
-        if recoveredBoneObjective then
+        if recoveredHeavenCheckpoint then
             _config:Set("StandFarmMIHHeavenStarted",true)
-            moduleLog("INFO","[CombatFarm][StandFarm][MIH][SessionResume] Existing Jotaro/DIO's Bone objective detected; skipping the already-completed Pucci start dialogue")
+            moduleLog("INFO",("[CombatFarm][StandFarm][MIH][SessionResume] Recovered existing Heaven's Plan checkpoint; skipping Pucci start dialogue | Dio's Bone=%d | Jotaro's Disc=%d | tracker=%s")
+                :format(ownedBone,ownedDisc,string.sub(trackerBefore,1,180)))
         else
             local ok,info=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci Heaven's Plan start")
             if not ok then
@@ -3355,7 +3362,7 @@ function CombatFarm:RunMIHFinal()
         _config:Set("StandFarmMIHBoneStarted",true)
         local attempts=0
         while isTokenActive(token,"StandFarm")
-            and _inventory:Count("Dio's Bone")<=baselineBone do
+            and _inventory:Count("Dio's Bone")<1 do
             attempts=attempts+1
             if attempts>100 then
                 return false,"Stopped after 100 Heaven Ascension DIO attempts without a new DIO's Bone"
@@ -3397,7 +3404,7 @@ function CombatFarm:RunMIHFinal()
         end
         local attempts=0
         while isTokenActive(token,"StandFarm")
-            and _inventory:Count("Jotaro's Disc")<=baselineDisc do
+            and _inventory:Count("Jotaro's Disc")<1 do
             attempts=attempts+1
             if attempts>100 then
                 return false,"Stopped after 100 Jotaro Kujo [6] attempts without a new Jotaro's Disc"
@@ -3450,8 +3457,11 @@ function CombatFarm:RunMIHFinal()
         return true,"C-Moon refreshed at Tallest Peak"
     end
 
-    local needBone=_inventory:Count("Dio's Bone")<=baselineBone
-    local needDisc=_inventory:Count("Jotaro's Disc")<=baselineDisc
+    local needBone=_inventory:Count("Dio's Bone")<1
+    local needDisc=_inventory:Count("Jotaro's Disc")<1
+    moduleLog("INFO",("[CombatFarm][StandFarm][MIH] Live item checkpoint | Dio's Bone=%d (%s) | Jotaro's Disc=%d (%s)")
+        :format(_inventory:Count("Dio's Bone"),needBone and "missing" or "owned",
+            _inventory:Count("Jotaro's Disc"),needDisc and "missing" or "owned"))
 
     -- 1) Jotaro outside at Tallest Peak -> Path to Heaven -> dimension entry.
     -- 2) Jotaro inside dimension -> Heaven Ascension DIO Quest.
@@ -3584,8 +3594,6 @@ function CombatFarm:RunMIHFinal()
         _config:Set("StandFarmMIHBoneStarted",false)
         mihDimensionEnteredRuntime=false
         _config:Set("StandFarmMIHDioQuestAccepted",false)
-        _config:Set("StandFarmMIHBaseBoneCount",nil)
-        _config:Set("StandFarmMIHBaseDiscCount",nil)
         moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven confirmed")
     end
 
