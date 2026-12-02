@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- SILVER-V5-PUBLIC-20261201-UX-R22-LOWGFX-PROBE-RETRY-STANDFARM-INTENT
+-- SILVER-V5-PUBLIC-20261201-UX-R23-FAULT-TOLERANT-STANDFARM
 local Bundle = {}
 
 do
@@ -2280,7 +2280,8 @@ function UI:Create()
         end
         if enabled then
             if _config then _config:Set("StandFarmEnabled",true) end
-            local ok, reason = _standFarm:Start()
+            local callOk,ok,reason=pcall(function() return _standFarm:Start() end)
+            if not callOk then reason=ok;ok=false end
             if not ok then
                 if _config and _config:Get("StandFarmEnabled")==true then
                     runtimeLog("WARN", "Stand Farm remains ON; waiting for a safe retry: " .. tostring(reason))
