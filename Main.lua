@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R109-SHARED-GREENBABY-EQUIP-R7-R40")
+LOG("BOOT", "Main loader build MAIN-20261201-R110-MIH-LIVE-STAND-GUARD-COMBAT-R46")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1328,7 +1328,7 @@ local moduleFiles = {
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R45-M1-REMOTE-PACING",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R46-MIH-LIVE-STAND-GUARD",
     },
     {
         key = "StandFarm",
