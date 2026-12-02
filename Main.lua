@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R108-GREENBABY-EQUIP-M1-PACING-R39-R45")
+LOG("BOOT", "Main loader build MAIN-20261201-R109-SHARED-GREENBABY-EQUIP-R7-R40")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1189,7 +1189,7 @@ local moduleRequirements = {
     Webhook    = {"Init"},
     Movement   = {"Init"},
     ServerHop  = {"Init"},
-    Inventory  = {"Init", "Count", "GetMax", "FindConsumableTool", "CountSellable", "GetMoney"},
+    Inventory  = {"Init", "Count", "GetMax", "FindConsumableTool", "EquipTool", "CountSellable", "GetMoney"},
     CombatFarm = {"Init", "DefeatTarget", "StartPlayerTarget", "IsRunning", "RunPucciGreenBabyQuest",
         "DefeatStandFarmTarget", "RunStandFarmDialogue", "ExchangeRequiemArrow", "RunMIHFinal"},
     StandFarm  = {"Init", "Start", "Stop", "Pause", "IsRunning", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
@@ -1323,7 +1323,7 @@ local moduleFiles = {
     {
         key = "Inventory",
         file = "Inventory.lua",
-        expectedMarker = "SALE-20261201-R6-AUTOMIH-DIOS-DIARY-SELL-PROTECTION",
+        expectedMarker = "SALE-20261201-R7-SHARED-TOOL-EQUIP-AUTOMIH-DIARY-PROTECTION",
     },
     {
         key = "CombatFarm",
@@ -1333,7 +1333,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R39-GREENBABY-EQUIP-RECOVERY",
+        expectedMarker = "STAND-FARM-20261201-R40-SHARED-INVENTORY-EQUIP",
     },
     {
         key = "GameFeatures",
