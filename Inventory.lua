@@ -1,6 +1,6 @@
 -- =====================
 -- Inventory.lua
--- SALE-20261201-R3-MIH-SAFE-SELL-FILTER
+-- SALE-20261201-R4-VERIFIED-STAND-STATE-TOGGLE
 -- BUILD: ZERO-DELAY-2026.09.14-R1
 -- Handles item counting, selling, buying, and keep-item logic.
 -- Updated for YBA's new dialogue system (v1.7974+).
@@ -49,6 +49,7 @@ local MaxItemAmounts = {
 
 local _runtimeLog = nil
 local _remoteAudit = nil
+local standTogglePending = nil
 local _rawPrint, _rawWarn = print, warn
 
 local function auditedFire(remote,...)
@@ -1766,23 +1767,140 @@ function Inventory:HasStand()
     return self:GetCurrentStand() ~= "None"
 end
 
--- Attempts to summon the stand if it is currently unsummoned.
--- Returns true if the stand was summoned by this call.
-function Inventory:SummonStand()
-    local char = Player.Character
-    if not char then return false end
+-- Read the authoritative local Stand state. A live StandMorph takes
+-- precedence over a stale false BoolValue during YBA replication.
+local function readStandSummonedState(char)
+    if not char then return false,false end
+    local flag=char:FindFirstChild("SummonedStand")
+    local morph=char:FindFirstChild("StandMorph")
+    if flag and flag:IsA("BoolValue") then
+        local ok,value=pcall(function() return flag.Value end)
+        if ok and value==true then return true,true end
+        if morph then return true,true end
+        if ok and value==false then return false,true end
+    end
+    if morph then return true,true end
+    return false,false
+end
 
-    local remoteFunc = char:FindFirstChild("RemoteFunction")
-    if not remoteFunc then return false end
-
-    local summoned = char:FindFirstChild("SummonedStand")
-    if summoned and summoned.Value == false then
-        auditedInvoke(remoteFunc, "ToggleStand", "Toggle")
-        task.wait(0.3)
+-- Set an explicit desired state through YBA's RemoteFunction:
+-- Character.RemoteFunction:InvokeServer("ToggleStand","Toggle").
+-- The same remote toggles both directions, so state is checked before every call.
+function Inventory:SetStandSummoned(desired, expectedCharacter, guard)
+    desired=desired==true
+    local char=expectedCharacter or Player.Character
+    if not char or Player.Character~=char then
+        return false,"Character is not ready"
+    end
+    local function canContinue()
+        if Player.Character~=char then return false end
+        if type(guard)=="function" then
+            local ok,value=pcall(guard)
+            return ok and value==true
+        end
         return true
     end
 
-    return false
+    -- Never overlap ToggleStand invocations for the same Character. If an old
+    -- RemoteFunction is still pending, wait for it rather than reversing blindly.
+    local pending=standTogglePending
+    if pending and pending.character~=Player.Character then
+        standTogglePending=nil
+        pending=nil
+    end
+    if pending and pending.character==char and not pending.finished then
+        local pendingDeadline=os.clock()+5
+        while canContinue() and os.clock()<pendingDeadline and not pending.finished do
+            local current,known=readStandSummonedState(char)
+            if known and current==desired and pending.desired==desired then
+                return true,"Stand state confirmed while the original ToggleStand request completed"
+            end
+            task.wait(0.05)
+        end
+        if not pending.finished then
+            return false,"A previous ToggleStand RemoteFunction is still pending; no duplicate toggle was sent"
+        end
+        standTogglePending=nil
+    elseif pending and pending.finished then
+        standTogglePending=nil
+    end
+
+    if not canContinue() then return false,"Stand state change cancelled" end
+    local current,known=readStandSummonedState(char)
+    local stateDeadline=os.clock()+3
+    while canContinue() and not known and os.clock()<stateDeadline do
+        task.wait(0.1)
+        current,known=readStandSummonedState(char)
+    end
+    if not known then
+        return false,"SummonedStand/StandMorph state is not replicated; refusing a blind ToggleStand request"
+    end
+    if current==desired then
+        return true,desired and "Stand is already summoned" or "Stand is already desummoned"
+    end
+
+    local remote=char:FindFirstChild("RemoteFunction")
+    if not remote or not remote:IsA("RemoteFunction") then
+        return false,"Character.RemoteFunction is unavailable"
+    end
+    local record={
+        character=char,
+        remote=remote,
+        desired=desired,
+        finished=false,
+        ok=false,
+        result=nil,
+    }
+    standTogglePending=record
+    moduleLog("INFO","[StandState] ToggleStand request | desired="..tostring(desired)
+        .." | current="..tostring(current).." | remote=RemoteFunction")
+    task.spawn(function()
+        if not canContinue() or char:FindFirstChild("RemoteFunction")~=remote then
+            record.ok=false
+            record.result="Character/feature guard changed before invocation"
+            record.finished=true
+            return
+        end
+        record.ok,record.result=pcall(function()
+            return auditedInvoke(remote,"ToggleStand","Toggle")
+        end)
+        record.finished=true
+    end)
+
+    local deadline=os.clock()+5
+    while canContinue() and os.clock()<deadline do
+        local now,nowKnown=readStandSummonedState(char)
+        if nowKnown and now==desired then
+            moduleLog("INFO","[StandState] "..(desired and "Summon" or "Desummon").." confirmed by Character state")
+            return true,desired and "Stand summoned" or "Stand desummoned"
+        end
+        if record.finished and not record.ok then
+            standTogglePending=nil
+            return false,"ToggleStand InvokeServer failed: "..tostring(record.result)
+        end
+        task.wait(0.05)
+    end
+    if not canContinue() then
+        return false,"Stand state change cancelled or Character changed"
+    end
+    local finalState,finalKnown=readStandSummonedState(char)
+    if finalKnown and finalState==desired then
+        moduleLog("INFO","[StandState] Requested Stand state confirmed after invocation")
+        return true,desired and "Stand summoned" or "Stand desummoned"
+    end
+    if not record.finished then
+        return false,"ToggleStand RemoteFunction is still pending; no duplicate toggle was sent"
+    end
+    standTogglePending=nil
+    return false,"ToggleStand returned without confirming "..(desired and "summoned" or "desummoned").." state"
+end
+
+function Inventory:SummonStand()
+    return self:SetStandSummoned(true)
+end
+
+function Inventory:DesummonStand()
+    return self:SetStandSummoned(false)
 end
 
 return Inventory
