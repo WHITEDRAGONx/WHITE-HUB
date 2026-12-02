@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R37-MIH-TALLEST-PEAK-STAND-REFRESH
+-- COMBAT-STANDFARM-20261201-R38-PUCCI-DIALOGUE-SETTLE-WINDOW
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -434,7 +434,7 @@ end
 function CombatFarm:Init(Modules)
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R37-MIH-TALLEST-PEAK-STAND-REFRESH; progression uses the shared XenonLock/dialogue engine and verified Stand state controller")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R38-PUCCI-DIALOGUE-SETTLE-WINDOW; progression uses the shared XenonLock/dialogue engine and verified Stand state controller")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -2751,7 +2751,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
         return true
     end
     local function openPucciDialogue(label,isComplete)
-        return runPromptDialogueFast(nil,token,isComplete,5.0,label,"StandFarm",nil,triggerPucciDialogue)
+        return runPromptDialogueFast(nil,token,isComplete,12.0,label,"StandFarm",nil,triggerPucciDialogue)
     end
 
     local progress,maxProgress=readQuestState()
@@ -2815,7 +2815,9 @@ function CombatFarm:RunPucciGreenBabyQuest()
                         break
                     end
                     local changed=false
-                    local deadline=tick()+6
+                    -- Pucci's turn-in can take longer to replicate than a normal
+                    -- quest dialogue, especially when two clients share one server.
+                    local deadline=tick()+12
                     repeat
                         if _inventory:Count("Green Baby")>0 then
                             success=true
@@ -2831,7 +2833,10 @@ function CombatFarm:RunPucciGreenBabyQuest()
                     until tick()>=deadline or not isTokenActive(token,"StandFarm")
                     if success then break end
                     if not changed then
-                        failure="Pucci dialogue closed but the next objective/Green Baby was not confirmed; no repeated dialogue"
+                        local afterP,afterM=readQuestState()
+                        local tracker=string.sub(readPucciObjectiveText(),1,180)
+                        failure=("Pucci dialogue closed but the next objective/Green Baby was not confirmed; before=%s/%s after=%s/%s; tracker=%s")
+                            :format(tostring(beforeP),tostring(beforeM),tostring(afterP),tostring(afterM),tracker)
                         break
                     end
                     sessionQuestName=QUEST_NAME
