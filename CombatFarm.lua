@@ -2733,7 +2733,14 @@ local function readPucciObjectiveText()
             -- Never read WHITE HUB's own interface (its "QuestPage"/status text caused false Pucci matches).
             local ownRoot=obj:FindFirstAncestorOfClass("ScreenGui")
             local isHubGui=ownRoot~=nil and string.sub(ownRoot.Name,1,8)=="WhiteHub"
-            if not isHubGui and (obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")) then
+            -- QuestCompleted/QuestFailed are one-shot HUD popups that keep stale text ("Quest: Kill Dio").
+            local isPopup=false
+            do
+                local okPath,fullName=pcall(function() return obj:GetFullName() end)
+                local lowerName=okPath and tostring(fullName):lower() or ""
+                isPopup=lowerName:find(".questcompleted",1,true)~=nil or lowerName:find(".questfailed",1,true)~=nil
+            end
+            if not isHubGui and not isPopup and (obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")) then
                 local value=tostring(obj.Text or "")
                 if value~="" and #value<500 then
                     local path=""
@@ -2966,22 +2973,38 @@ function CombatFarm:RunPucciGreenBabyQuest()
             pucciQuestIdentified=true
             identityInfo="Pucci dialogue was confirmed during this runtime"
         end
-        if activeIncomplete and not pucciQuestIdentified then
-            failure=("Another quest appears active (%s/%s) and Pucci could not be identified; finish/turn in that quest first. Quest scan: %s")
-                :format(tostring(progress),tostring(maxProgress),string.sub(questText,1,220))
-        else
-            if activeIncomplete and sessionQuestName~=QUEST_NAME then
+        -- A different active quest (e.g. a stale 0/1) never blocks Auto MIH: the hub only reads
+        -- the current state and asks Pucci for his quest, like Quest Farm's QuestSwitch. It does not
+        -- complete or abandon the other quest; the switch must be confirmed by the new objective.
+        local foreignQuest=activeIncomplete and not pucciQuestIdentified
+        local foreignP,foreignM=progress,maxProgress
+        if foreignQuest then
+            moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] Active quest %s/%s is not Pucci; requesting the Pucci quest. Tracker: %s")
+                :format(tostring(foreignP),tostring(foreignM),string.sub(questText,1,160)))
+        end
+        do
+            if activeIncomplete and not foreignQuest and sessionQuestName~=QUEST_NAME then
                 moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Recovered active Green Baby quest after session loss: "
                     ..tostring(identityInfo).." | progress="..tostring(progress).."/"..tostring(maxProgress))
             end
-            if not activeIncomplete then
+            if not activeIncomplete or foreignQuest then
                 moduleLog("INFO","[CombatFarm][StandFarm][Pucci] Opening Enrico Pucci (Diver Down) Green Baby quest")
                 local accepted,acceptInfo=openPucciDialogue("Pucci Green Baby quest accept",function()
                     local p,m=readQuestState()
-                    return (tonumber(m) or 0)>0 and (tonumber(p) or 0)<(tonumber(m) or 0)
+                    p,m=tonumber(p) or 0,tonumber(m) or 0
+                    if not (m>0 and p<m) then return false end
+                    if foreignQuest then
+                        -- Same 0/1 as before is still the old quest: require a changed objective or a Pucci signature.
+                        if m==foreignM and p==foreignP then
+                            return (identifyPucciGreenBabyQuest(p,m,readPucciObjectiveText()))==true
+                        end
+                    end
+                    return true
                 end)
                 if not accepted then
-                    failure="Pucci quest acceptance was not confirmed: "..tostring(acceptInfo)
+                    failure=(foreignQuest and ("Pucci quest switch not confirmed while another quest (%s/%s) is active: %s")
+                        :format(tostring(foreignP),tostring(foreignM),tostring(acceptInfo)))
+                        or ("Pucci quest acceptance was not confirmed: "..tostring(acceptInfo))
                 else
                     sessionQuestName=QUEST_NAME
                     questCompleted=false
