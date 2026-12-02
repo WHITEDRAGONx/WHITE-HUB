@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R42-PUCCI-DIO-DIARY-PRICE-20000
+-- COMBAT-STANDFARM-20261201-R43-PUCCI-DIO-DIARY-EXACT-SHOP-NAME
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -2785,7 +2785,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
         end
         mihShopRetryAfter[diaryName]=tick()+60
         local requestOk,requestErr=pcall(function()
-            auditedFire(remote,"PurchaseShopItem",{ItemName="1x "..diaryName})
+            auditedFire(remote,"PurchaseShopItem",{ItemName="1x DIO's Diary"})
         end)
         if not requestOk then
             return false,"Dio's Diary PurchaseShopItem request failed: "..tostring(requestErr)
