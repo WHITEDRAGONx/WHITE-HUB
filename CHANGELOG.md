@@ -1,3 +1,13 @@
+## Main R100 / CoreServices R11 / CombatFarm R39 — account-safe MIH checkpoint recovery — 2026-12-01
+
+- UserId-scoped settings profiles no longer import unscoped Heaven's Plan progression checkpoints from the former shared config. Legacy preferences still migrate once, while account-specific MIH stage markers are rebuilt from live inventory and quest-tracker state.
+- Added a one-time profile schema upgrade that clears ambiguous legacy MIH flags and saved Bone/Disc baselines from profiles created by the first multi-instance migration. The new profile version is persisted per Roblox UserId.
+- Heaven's Plan recovery now recognizes Jotaro's Disc, Jotaro Kujo [6], Path to Heaven, Heaven Ascension DIO, Heaven Dimension, Dio's Bone, and the live inventory of both required items as proof that Pucci's start dialogue has already been completed.
+- Dio's Bone and Jotaro's Disc are now considered complete whenever at least one copy is actually owned. The automation no longer captures a baseline after the item may already have been obtained, which could make an existing item appear missing and trigger a duplicate farm.
+- Added a live checkpoint diagnostic reporting the exact Bone/Disc counts and whether each is missing or owned. When the checkpoint is recovered, Auto MIH skips the redundant Pucci start dialogue and continues through Jotaro's Tallest Peak / Heaven Dimension path when the Bone is still missing.
+- Main R100 pins CoreServices R11 and CombatFarm R39. Original public loader URL, cache-buster, module order, and initialization order remain unchanged.
+- Source and remote marker checks only; runtime behavior still requires a fresh Volt/Roblox test.
+
 ## Main R99 / CoreServices R10 / CombatFarm R38 — multi-instance profile isolation and Pucci dialogue recovery — 2026-12-01
 
 - Persistent config now uses a per-account `WhiteHubConfig_<UserId>.json` file. When that profile does not exist, the legacy shared `WhiteHubConfig.json` is imported once; all subsequent writes are account-scoped.
