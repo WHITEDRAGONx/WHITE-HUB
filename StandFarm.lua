@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R38-CMOON-DESTRUCTIVE-POWER
+-- STAND-FARM-20261201-R39-GREENBABY-EQUIP-RECOVERY
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -284,6 +284,29 @@ local function getTool(name)
     if charTool and charTool:IsA("Tool") then return charTool end
     local item = backpack and backpack:FindFirstChild(name)
     return item and item:IsA("Tool") and item or nil
+end
+
+-- A consumable must be physically equipped in the current Character before
+-- Activate() is called. EquipTool returning without an error is not proof that
+-- the Tool reached the hand; wait for its actual Parent to become the Character.
+local function equipInteractionTool(token,name,char,humanoid)
+    if not active(token) or not char or player.Character~=char or not humanoid then
+        return nil,"Character is not ready for item equip"
+    end
+    local tool=getTool(name)
+    if not tool then return nil,"Out of "..tostring(name) end
+    if tool.Parent~=char then
+        local ok,reason=pcall(function() humanoid:EquipTool(tool) end)
+        if not ok then return nil,"Could not equip "..tostring(name)..": "..tostring(reason) end
+    end
+    local deadline=os.clock()+2.0
+    while active(token) and player.Character==char and tool.Parent~=char and os.clock()<deadline do
+        task.wait(0.05)
+    end
+    if not active(token) then return nil,"Stopped" end
+    if player.Character~=char then return nil,"Character changed during "..tostring(name).." equip" end
+    if tool.Parent~=char then return nil,tostring(name).." did not reach the Character hand after EquipTool" end
+    return tool
 end
 
 -- A newly rolled Stand can remain summoned and slow down world-item pickup.
@@ -859,11 +882,12 @@ local function interact(token, name, expectedBefore, expectedAfter)
         or (name == "Rokakaka" and before == "None") then
         return false, "Stand state changed before " .. name
     end
-    local tool = getTool(name)
-    if not tool then return false, "Out of " .. name end
-    local equipped = pcall(function() humanoid:EquipTool(tool) end)
-    if not equipped then return false, "Could not equip " .. name end
-    if not waitActive(token, 0.2) then return false, "Stopped" end
+    local tool,equipReason=equipInteractionTool(token,name,char,humanoid)
+    if not tool then return false,equipReason end
+    if not waitActive(token,0.05) then return false,"Stopped" end
+    if name=="Green Baby" then
+        log("INFO","Green Baby equipped in Character hand; one Tool:Activate click will open its evolution dialogue")
+    end
     if name == "Rokakaka" then
         -- Always repeat the authoritative skin check immediately before reset.
         local replace, reason = shouldReplace(before, char, token)
@@ -896,10 +920,15 @@ local function interact(token, name, expectedBefore, expectedAfter)
         clearConfirmedPending()
         return ok, reason
     end
-    -- Exactly one activation per item. A missing GUI is not permission to retry.
+    -- One activation on the current Character, plus at most one guarded recovery
+    -- click after a respawn when the same item remains in inventory and no GUI is open.
+    local activationAttempts=1
     metrics.attempts=(metrics.attempts or 0)+1
-    local activated = pcall(function() tool:Activate() end)
-    if not activated then return finish(false, "Could not activate " .. name .. "; result pending") end
+    local activated,activationError=pcall(function() tool:Activate() end)
+    if not activated then return finish(false,"Could not activate "..name..": "..tostring(activationError).."; result pending") end
+    if name=="Green Baby" then
+        log("INFO","Green Baby Tool:Activate click sent; waiting for the evolution dialogue")
+    end
     local openedAt = os.clock()
     local ownedGui, button, signature, stableSince
     local lastClick, clicks, lastSignature = 0, 0, nil
@@ -925,6 +954,35 @@ local function interact(token, name, expectedBefore, expectedAfter)
                 pageNumber = pageNumber + 1
                 openedAt = os.clock()
                 log("INFO", name .. " pending result resumed after respawn; waiting for server confirmation")
+
+                -- Green Baby's dialogue can be interrupted by the Character reset.
+                -- Only re-click on the NEW Character if the item is still owned,
+                -- Whitesnake is still equipped, and there is no existing dialogue.
+                -- This is one bounded recovery, never a blind duplicate activation.
+                if name=="Green Baby" and activationAttempts<2
+                    and player.Character==char
+                    and readStand()==before
+                    and inventory and inventory:Count(name)>=(pending.countBefore or 1)
+                    and not ownedGui then
+                    local retryTool,retryEquipReason=equipInteractionTool(token,name,char,humanoid)
+                    if retryTool and active(token) and player.Character==char
+                        and readStand()==before and not dialogueGui()
+                        and inventory:Count(name)>=(pending.countBefore or 1) then
+                        activationAttempts=activationAttempts+1
+                        local retryActivated,retryError=pcall(function() retryTool:Activate() end)
+                        if retryActivated then
+                            openedAt=os.clock()
+                            ownedGui=nil
+                            signature,button,stableSince=nil,nil,os.clock()
+                            lastSignature=nil
+                            log("INFO","Green Baby remains in inventory after Character reset; re-equipped and clicked once to reopen its evolution dialogue")
+                        else
+                            log("WARN","Green Baby recovery click failed: "..tostring(retryError))
+                        end
+                    elseif not retryTool then
+                        log("WARN","Green Baby respawn recovery could not equip the still-owned item: "..tostring(retryEquipReason))
+                    end
+                end
             else
                 log("WARN", "Waiting for " .. name .. " respawn recovery: " .. tostring(recoveryReason))
                 task.wait(0.5)
