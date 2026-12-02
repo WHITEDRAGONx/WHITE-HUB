@@ -84,7 +84,7 @@ function Inventory:Init(Modules)
     _remoteAudit = Modules.RemoteAudit
     _config   = Modules.Config
     _movement = Modules.Movement
-    moduleLog("INFO", "[Inventory] Build SALE-20261201-R3-MIH-SAFE-SELL-FILTER; Merchant callback pacing removed")
+    moduleLog("INFO", "[Inventory] Build SALE-20261201-R5-REDEEMED-ROKAKAKA-STOCK-ALIAS; redeemed Rokakaka counts as normal stock and is preferred; Merchant sellable counts remain exact")
 
     -- Pass ownership is a network request and can yield indefinitely on some
     -- Roblox sessions. Never let an optional capacity check block Main.lua boot.
