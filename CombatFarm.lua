@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R45-M1-REMOTE-PACING
+-- COMBAT-STANDFARM-20261201-R46-MIH-LIVE-STAND-GUARD
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -434,7 +434,7 @@ end
 function CombatFarm:Init(Modules)
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R45-M1-REMOTE-PACING; NPC M1 attacks are single-flight and rate-limited")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R46-MIH-LIVE-STAND-GUARD; NPC M1 attacks are single-flight and rate-limited")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -3153,8 +3153,26 @@ function CombatFarm:ExchangeRequiemArrow()
 end
 
 function CombatFarm:RunMIHFinal()
+    local function currentStandName()
+        local stats=Player:FindFirstChild("PlayerStats")
+        local value=stats and stats:FindFirstChild("Stand")
+        return value and tostring(value.Value) or nil
+    end
+    local function resetHeavensPlanCheckpoints()
+        _config:Set("StandFarmMIHHeavenStarted",false)
+        _config:Set("StandFarmMIHGateAccepted",false)
+        _config:Set("StandFarmMIHDiscStarted",false)
+        _config:Set("StandFarmMIHBoneStarted",false)
+        _config:Set("StandFarmMIHDioQuestAccepted",false)
+        mihDimensionEnteredRuntime=false
+    end
     if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
         return false,"Auto MIH is disabled"
+    end
+    if currentStandName()=="Made in Heaven" then
+        resetHeavensPlanCheckpoints()
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven already present in PlayerStats.Stand; skipping Heaven's Plan and all DIO OH farming")
+        return true,"Made in Heaven already owned; Heaven's Plan skipped"
     end
     local statsFolder=Player:FindFirstChild("PlayerStats")
     local standValue=statsFolder and statsFolder:FindFirstChild("Stand")
@@ -3269,6 +3287,11 @@ function CombatFarm:RunMIHFinal()
     if #stillMissing>0 then
         return false,"Corpse shop stage incomplete: "..table.concat(stillMissing,", ")
     end
+    if currentStandName()=="Made in Heaven" then
+        resetHeavensPlanCheckpoints()
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven replicated during the shop stage; cancelled Heaven's Plan before any DIO OH attempt")
+        return true,"Made in Heaven already owned; Heaven's Plan skipped"
+    end
     moduleLog("INFO","[CombatFarm][StandFarm][MIH][Shop] All four Saint's Corpse parts confirmed in inventory")
 
     local token,reason=startStandFarmCombat("Made in Heaven — Heaven's Plan progression")
@@ -3277,6 +3300,31 @@ function CombatFarm:RunMIHFinal()
     local failure=nil
     local pucciPrompt=nil
     local jotaroPrompt=nil
+    local mihWatchActive=true
+
+    local function confirmMIHComplete()
+        if currentStandName()~="Made in Heaven" then return false end
+        if not success then
+            success=true
+            failure=nil
+            resetHeavensPlanCheckpoints()
+            moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven confirmed live during Heaven's Plan; cancelling all remaining quest and DIO OH work")
+            if token==runId and activeMode=="StandFarm" then
+                finishStandFarmCombat(token,"Made in Heaven already confirmed; DIO OH farming cancelled")
+            end
+        end
+        return true
+    end
+
+    -- PlayerStats.Stand may replicate after Pucci closes the final dialogue.
+    -- Watch the authoritative value during every long boss/NPC operation; once
+    -- MIH appears, releasing the Stand Farm combat owner makes XenonLock stop.
+    task.spawn(function()
+        while mihWatchActive and isTokenActive(token,"StandFarm") do
+            if confirmMIHComplete() then return end
+            task.wait(0.15)
+        end
+    end)
 
     -- Heaven's Plan needs one owned copy of each quest item. The item itself
     -- is authoritative across rejoins; a saved baseline captured AFTER pickup
@@ -3448,7 +3496,7 @@ function CombatFarm:RunMIHFinal()
     local function obtainBone()
         _config:Set("StandFarmMIHBoneStarted",true)
         local attempts=0
-        while isTokenActive(token,"StandFarm")
+        while isTokenActive(token,"StandFarm") and not confirmMIHComplete()
             and _inventory:Count("Dio's Bone")<1 do
             attempts=attempts+1
             if attempts>100 then
@@ -3463,22 +3511,31 @@ function CombatFarm:RunMIHFinal()
             if not questReady then return false,questInfo end
 
             local beforeBone=_inventory:Count("Dio's Bone")
+            if confirmMIHComplete() then
+                return false,"Made in Heaven already confirmed; stopped DIO OH farming"
+            end
             local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
                 "Heaven Ascension DIO","Heaven Ascended DIO","DIO (Heaven Ascended)","DIO Heaven Ascension"
             },"Heaven Ascension DIO",90)
+            if confirmMIHComplete() then
+                return false,"Made in Heaven confirmed during DIO OH combat; stopped further attempts"
+            end
             if not defeated then return false,defeatInfo end
 
             dioQuestAccepted=false
             _config:Set("StandFarmMIHDioQuestAccepted",false)
 
             local dropDeadline=tick()+6
-            while isTokenActive(token,"StandFarm") and tick()<dropDeadline
-                and _inventory:Count("Dio's Bone")<=beforeBone do
+            while isTokenActive(token,"StandFarm") and not confirmMIHComplete()
+                and tick()<dropDeadline and _inventory:Count("Dio's Bone")<=beforeBone do
                 task.wait(0.1)
             end
             if _inventory:Count("Dio's Bone")<=beforeBone then
                 moduleLog("INFO","[CombatFarm][StandFarm][MIH] DIO OH defeated without DIO's Bone; reacquiring the in-dimension Jotaro quest before the next attempt")
             end
+        end
+        if confirmMIHComplete() then
+            return false,"Made in Heaven confirmed; no more DIO OH attempts are needed"
         end
         return _inventory:Count("Dio's Bone")>baselineBone,"DIO's Bone count was not increased"
     end
@@ -3490,7 +3547,7 @@ function CombatFarm:RunMIHFinal()
             return false,"Could not reach Jotaro [6]'s documented spawn: "..tostring(teleportInfo)
         end
         local attempts=0
-        while isTokenActive(token,"StandFarm")
+        while isTokenActive(token,"StandFarm") and not confirmMIHComplete()
             and _inventory:Count("Jotaro's Disc")<1 do
             attempts=attempts+1
             if attempts>100 then
@@ -3498,19 +3555,28 @@ function CombatFarm:RunMIHFinal()
             end
 
             local beforeDisc=_inventory:Count("Jotaro's Disc")
+            if confirmMIHComplete() then
+                return false,"Made in Heaven confirmed; stopped Jotaro Disc farming"
+            end
             local defeated,defeatInfo=defeatNPCFarmListedTarget(token,{
                 "Jotaro Kujo","Jotaro Kujo [6]","Jotaro Kujo (6)","Jotaro [6]","Jotaro Part 6"
             },"Jotaro Kujo [6]",90)
+            if confirmMIHComplete() then
+                return false,"Made in Heaven confirmed during Jotaro combat; stopped further attempts"
+            end
             if not defeated then return false,defeatInfo end
 
             local dropDeadline=tick()+6
-            while isTokenActive(token,"StandFarm") and tick()<dropDeadline
-                and _inventory:Count("Jotaro's Disc")<=beforeDisc do
+            while isTokenActive(token,"StandFarm") and not confirmMIHComplete()
+                and tick()<dropDeadline and _inventory:Count("Jotaro's Disc")<=beforeDisc do
                 task.wait(0.1)
             end
             if _inventory:Count("Jotaro's Disc")<=beforeDisc then
                 moduleLog("INFO","[CombatFarm][StandFarm][MIH] Jotaro [6] defeated; Disc not received, waiting for the exact boss to respawn")
             end
+        end
+        if confirmMIHComplete() then
+            return false,"Made in Heaven confirmed; no more Jotaro Disc attempts are needed"
         end
         return _inventory:Count("Jotaro's Disc")>baselineDisc,"Jotaro's Disc count was not increased"
     end
@@ -3553,7 +3619,7 @@ function CombatFarm:RunMIHFinal()
     -- 1) Jotaro outside at Tallest Peak -> Path to Heaven -> dimension entry.
     -- 2) Jotaro inside dimension -> Heaven Ascension DIO Quest.
     -- 3) After every DIO OH kill without a Bone, reacquire only step 2.
-    if not failure and needBone then
+    if not failure and not success and needBone then
         local dimensionReady,dimensionInfo=enterHeavenDimension()
         if not dimensionReady then
             failure="Could not enter Heaven Dimension through Jotaro at Tallest Peak: "..tostring(dimensionInfo)
@@ -3569,14 +3635,14 @@ function CombatFarm:RunMIHFinal()
     end
 
     local objective,objectiveText=detectMIHObjective()
-    if not failure and needBone then
+    if not failure and not success and needBone then
         -- This exact remote is the DIO OH quest giver, so it outranks stale
         -- HUD text left behind by Pucci or the prior Jotaro interaction.
         objective="bone"
         objectiveText="Heaven Ascension DIO Quest accepted from Jotaro inside Heaven Dimension"
         moduleLog("INFO","[CombatFarm][StandFarm][MIH] Exact DIO OH quest remote is authoritative; targeting DIO OH regardless of stale HUD text")
     end
-    if not failure and (not objective or (not needBone and not needDisc)) then
+    if not failure and not success and (not objective or (not needBone and not needDisc)) then
         if needBone or needDisc then
             failure="The live Heaven's Plan objective did not identify exactly one required item after the Jotaro handoff. HUD: "
                 ..tostring(objectiveText):sub(1,260)
@@ -3584,22 +3650,22 @@ function CombatFarm:RunMIHFinal()
     end
 
     local stage=0
-    while not failure and isTokenActive(token,"StandFarm")
+    while not failure and not success and isTokenActive(token,"StandFarm")
         and (needBone or needDisc) and stage<2 do
         stage=stage+1
         if objective=="bone" and needBone then
             moduleLog("INFO","[CombatFarm][StandFarm][MIH] HUD objective requests DIO's Bone; targeting Heaven Ascension DIO")
             local obtained,obtainInfo=obtainBone()
-            if not obtained then failure=obtainInfo
-            else
+            if not obtained and not success then failure=obtainInfo
+            elseif not success then
                 needBone=false
                 moduleLog("INFO","[CombatFarm][StandFarm][MIH] New DIO's Bone confirmed")
             end
         elseif objective=="disc" and needDisc then
             moduleLog("INFO","[CombatFarm][StandFarm][MIH] HUD objective requests Jotaro's Disc; targeting Jotaro Kujo [6]")
             local obtained,obtainInfo=obtainDisc()
-            if not obtained then failure=obtainInfo
-            else
+            if not obtained and not success then failure=obtainInfo
+            elseif not success then
                 needDisc=false
                 moduleLog("INFO","[CombatFarm][StandFarm][MIH] New Jotaro's Disc confirmed")
             end
@@ -3610,7 +3676,7 @@ function CombatFarm:RunMIHFinal()
                 :format(tostring(objective or "unknown"))
         end
 
-        if not failure and (needBone or needDisc) then
+        if not failure and not success and (needBone or needDisc) then
             local turned,turnInfo=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci next Heaven's Plan objective")
             if not turned then
                 failure="Pucci did not advance to the next Heaven's Plan objective: "..tostring(turnInfo)
@@ -3633,7 +3699,7 @@ function CombatFarm:RunMIHFinal()
                             :format(tostring(expectedObjective),tostring(candidate or "not visible yet")))
                     end
                     task.wait(0.25)
-                until tick()>=objectiveDeadline or not isTokenActive(token,"StandFarm")
+                until tick()>=objectiveDeadline or not isTokenActive(token,"StandFarm") or success
 
                 if not objective then
                     failure=("Pucci conversation completed, but the new %s objective was not replicated within 18s. Previous=%s | HUD: %s")
@@ -3646,45 +3712,47 @@ function CombatFarm:RunMIHFinal()
         end
     end
 
-    if not failure and (needBone or needDisc) then
+    if not failure and not success and (needBone or needDisc) then
         failure="Heaven's Plan did not confirm both post-quest items within two detected objective stages"
     end
 
 
-    if not failure and isTokenActive(token,"StandFarm") then
+    if not failure and not success and isTokenActive(token,"StandFarm") then
         local refreshed,refreshInfo=refreshStandAtTallestPeak()
         if not refreshed then
             failure="Tallest Peak C-Moon summon refresh failed: "..tostring(refreshInfo)
         end
     end
 
-    if not failure and isTokenActive(token,"StandFarm") then
+    if not failure and not success and isTokenActive(token,"StandFarm") then
         local pucciFinal,finalInfo=talk(pucciPrompt,"Pucci (Heaven's Plan)","Pucci final Made in Heaven dialogue")
         if not pucciFinal then
             failure="Pucci final dialogue did not complete: "..tostring(finalInfo)
         else
-            local latest=statsFolder and statsFolder:FindFirstChild("Stand")
-            if latest and tostring(latest.Value)=="Made in Heaven" then
-                success=true
-            end
+            local confirmDeadline=tick()+25
+            repeat
+                if confirmMIHComplete() then break end
+                task.wait(0.2)
+            until tick()>=confirmDeadline or not isTokenActive(token,"StandFarm")
         end
     end
 
-    if not failure and not success and isTokenActive(token,"StandFarm") then
-        failure="Pucci dialogue completed, but the server did not confirm Made in Heaven in PlayerStats.Stand; stopping without a summon-only retry"
+    if not success and not failure and isTokenActive(token,"StandFarm") then
+        failure="Pucci dialogue completed, but the server did not confirm Made in Heaven in PlayerStats.Stand within the 25-second replication window"
     end
 
+    mihWatchActive=false
+    if currentStandName()=="Made in Heaven" then
+        confirmMIHComplete()
+    end
+    if success then failure=nil end
+
     if success then
-        _config:Set("StandFarmMIHHeavenStarted",false)
-        _config:Set("StandFarmMIHGateAccepted",false)
-        _config:Set("StandFarmMIHDiscStarted",false)
-        _config:Set("StandFarmMIHBoneStarted",false)
-        mihDimensionEnteredRuntime=false
-        _config:Set("StandFarmMIHDioQuestAccepted",false)
+        resetHeavensPlanCheckpoints()
         moduleLog("INFO","[CombatFarm][StandFarm][MIH] Made in Heaven confirmed")
     end
 
-    if token==runId then
+    if token==runId and activeMode=="StandFarm" then
         finishStandFarmCombat(token,success and "Made in Heaven obtained" or tostring(failure or "Stopped"))
     end
     return success,failure or (success and "Made in Heaven obtained" or "Stopped")
