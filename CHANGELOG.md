@@ -1,3 +1,14 @@
+## Main R92 / Inventory R4 / CombatFarm R37 / StandFarm R31 / GameFeatures R17 — verified Stand toggling and MIH Tallest Peak — 2026-12-01
+
+- Added one shared `Inventory:SetStandSummoned(desired, character, guard)` controller using `Character.RemoteFunction:InvokeServer("ToggleStand","Toggle")`.
+- The controller checks `SummonedStand` and `StandMorph` before toggling, treats a live `StandMorph` as stronger than a stale false flag, waits for server state confirmation, and blocks overlapping/pending ToggleStand requests.
+- Stand Pilot now uses the same RemoteFunction controller instead of the incorrect `RemoteEvent:FireServer` path.
+- Stand Farm post-roll desummon now calls the shared controller and confirms the resulting state.
+- After both Heaven's Plan items are confirmed, Auto MIH teleports to Tallest Peak, explicitly desummons C-Moon if it is currently summoned, then summons it and verifies both state transitions before the final Pucci dialogue.
+- CombatFarm's automatic summon state detection now recognizes a live StandMorph even when the BoolValue has not replicated correctly.
+- Main R92 pins all updated module markers. The original `Main.lua` loader and `?whv3=<runtimeId>` cache-buster remain unchanged.
+- Static source/contract checks only. RemoteFunction behavior, Stand Pilot activation, post-roll desummon, the Tallest Peak cycle and final Made in Heaven confirmation still require live Volt/Roblox validation.
+
 ## Main R91 / CombatFarm R36 — MIH Jotaro NPC Farm integration — 2026-12-01
 
 - The Jotaro's Disc stage now resolves Jotaro through the same live NPC catalogue used by the regular NPC Farm UI: direct `Workspace.Living` children that contain a `Spawn` object.
