@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R35-PERSISTENT-RESUME-SUPERVISOR
+-- STAND-FARM-20261201-R36-FAULT-TOLERANT-RESUME-SUPERVISOR
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -2110,7 +2110,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R35-PERSISTENT-RESUME-SUPERVISOR; keeps ON through errors, conflicts and rejoin")
+    log("INFO","Build STAND-FARM-20261201-R36-FAULT-TOLERANT-RESUME-SUPERVISOR; keeps ON through errors, conflicts and rejoin")
     local tierInfo=nil
     if catalog and type(catalog.GetTierCatalogInfo)=="function" then
         local ok,value=pcall(catalog.GetTierCatalogInfo,catalog)
@@ -2495,16 +2495,17 @@ function StandFarm:ResumeSavedSession()
                         log("INFO",stoppedOn.."; toggle OFF")
                         break
                     end
-                    local ok,reason=self:Start()
-                    if ok then
+                    local callOk,ok,reason=pcall(function() return self:Start() end)
+                    if callOk and ok then
                         started=true
                         log("INFO","[SessionResume] Stand Farm resumed; pity="
                             ..tostring(readPity()).." stand="..tostring(readStand()))
                         break
                     end
+                    if not callOk then reason=ok end
                     if config:Get("StandFarmEnabled")~=true then
                         -- Start turned the toggle OFF only for a confirmed
-                        -- valuable/shiny protection or selected target.
+                        -- valuable/shiny protection, selected target, or pity completion.
                         break
                     end
                     lastWaitReason="Start retry: "..tostring(reason)
