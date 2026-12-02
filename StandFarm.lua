@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R39-GREENBABY-EQUIP-RECOVERY
+-- STAND-FARM-20261201-R40-SHARED-INVENTORY-EQUIP
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -286,27 +286,19 @@ local function getTool(name)
     return item and item:IsA("Tool") and item or nil
 end
 
--- A consumable must be physically equipped in the current Character before
--- Activate() is called. EquipTool returning without an error is not proof that
--- the Tool reached the hand; wait for its actual Parent to become the Character.
+-- Green Baby now uses the exact same shared, confirmed equip routine as
+-- Merchant selling. The only extra steps are its single activation click and
+-- the bounded dialogue driver that follows.
 local function equipInteractionTool(token,name,char,humanoid)
     if not active(token) or not char or player.Character~=char or not humanoid then
         return nil,"Character is not ready for item equip"
     end
-    local tool=getTool(name)
-    if not tool then return nil,"Out of "..tostring(name) end
-    if tool.Parent~=char then
-        local ok,reason=pcall(function() humanoid:EquipTool(tool) end)
-        if not ok then return nil,"Could not equip "..tostring(name)..": "..tostring(reason) end
+    if not inventory or type(inventory.EquipTool)~="function" then
+        return nil,"Shared Inventory:EquipTool service is unavailable"
     end
-    local deadline=os.clock()+2.0
-    while active(token) and player.Character==char and tool.Parent~=char and os.clock()<deadline do
-        task.wait(0.05)
-    end
-    if not active(token) then return nil,"Stopped" end
-    if player.Character~=char then return nil,"Character changed during "..tostring(name).." equip" end
-    if tool.Parent~=char then return nil,tostring(name).." did not reach the Character hand after EquipTool" end
-    return tool
+    return inventory:EquipTool(name,char,2.0,function()
+        return active(token) and player.Character==char
+    end,false)
 end
 
 -- A newly rolled Stand can remain summoned and slow down world-item pickup.
