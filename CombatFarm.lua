@@ -3,7 +3,7 @@
 -- COMBAT-STANDFARM-20261201-R46-MIH-LIVE-STAND-GUARD
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
--- PLAYER TARGET BUILD: PLAYER-TARGET-20261201-R2-LIFECYCLE
+-- PLAYER TARGET BUILD: PLAYER-TARGET-20261201-R3-NPC-STYLE-UNDERGROUND
 -- NPC ATTACK BUILD: R9-BOUNDED-M1-BOOST (NPC only; PvP pacing unchanged)
 -- AUTOPRESTIGE FIX: AutoPrestige-owned Stand summon, Stand camera and safe body hold.
 -- AUTOPRESTIGE VAMPIRE FIX: require actual quest progress before accepting NPC despawn as a kill;
@@ -753,9 +753,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         createdFocusCam = true
     end
 
-    if targetKind ~= "Player" then
-        _movement:SetNoclip(true)
-    end
+    -- Player targets use the same underground owner hold as NPC Farm: the Stand stays at
+    -- the target and the real body hovers 35 studs below it, so the Stand is never too far from its owner.
+    _movement:SetNoclip(true)
     local safeYOffset = (targetName == "The Idol") and 35 or -35
     local lastStatusLogAt=tick()+30
     local killed = false
@@ -1010,7 +1010,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             meleeFallbackGraceUntil = tick() + 1.75
         end
         closeCastWasActive = closeCasting
-        if targetKind ~= "Player" then
+        do
             if closeCasting or playerMeleeFallback then
                 -- Player-centered hitboxes/AOE need the character itself close to an NPC.
                 local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.0
@@ -1073,7 +1073,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                     lastDamageAt = tick()
                     playerMeleeFallback = not hasStand
                     meleeFallbackGraceUntil = closeCastUntil + 1.75
-                    if targetKind ~= "Player" then
+                    do
                         local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 1.8
                         hrp.CFrame = CFrame.lookAt(nearCF.Position, enemyHRP.Position)
                         pcall(function()
@@ -1265,6 +1265,17 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             _movement:SetNoclip(false)
             if not killed and not ownerCharacterLost and hrp and hrp.Parent then
                 pcall(function() hrp.CFrame = oldPos end)
+            end
+        end
+        if targetKind == "Player" then
+            -- Also runs after Stop(): bring the body back from underground to where Player Target started.
+            _movement:SetNoclip(false)
+            if not ownerCharacterLost and Player.Character == character and hrp and hrp.Parent then
+                pcall(function()
+                    hrp.CFrame = oldPos
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                end)
             end
         end
     end
@@ -2349,7 +2360,7 @@ end
 -- One-shot PvP target mode. It reuses XenonLock's Stand positioning and attack
 -- scheduler, but never moves the local player's character root toward the target.
 -- `target` may be a Player, a UserId or an exact Player.Name (legacy API).
--- `onFinished(reason,level)` runs only when the lock ends by itself (not on Stop()).
+-- `onFinished(reason,level)` runs whenever the lock ends, including manual Stop().
 local function resolvePlayerTarget(target)
     if typeof(target)=="Instance" then
         if target:IsA("Player") and target.Parent==Players then return target end
@@ -2496,13 +2507,14 @@ function CombatFarm:StartPlayerTarget(target,onFinished)
         if token==runId and activeMode=="PlayerTarget" then
             isRunning=false
             activeMode=nil
-            -- The local root/collisions are never changed by this mode; only focus/camera are restored.
+            _movement:SetNoclip(false)
             _movement:ClearFocus()
             _movement:FixCamera()
             resumeItemFarmAfterCombat()
             moduleLog("INFO","[CombatFarm][PlayerTarget] State restored; Item Farm resumed when permitted.")
-            if type(onFinished)=="function" then pcall(onFinished,reason,level) end
         end
+        -- Always report the end (manual Stop, another mode taking over, target gone...) so the UI toggle resets.
+        if type(onFinished)=="function" then pcall(onFinished,reason,level) end
     end)
     return true,"Stand-only target lock started for "..targetName
 end
