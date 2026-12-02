@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R44-PUCCI-FAST-TURNIN-FRESH-DIALOGUE
+-- COMBAT-STANDFARM-20261201-R45-M1-REMOTE-PACING
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -434,7 +434,7 @@ end
 function CombatFarm:Init(Modules)
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R44-PUCCI-FAST-TURNIN-FRESH-DIALOGUE; completed stages clear stale dialogue and re-trigger Pucci without a 30-second wait")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R45-M1-REMOTE-PACING; NPC M1 attacks are single-flight and rate-limited")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -758,7 +758,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
     local previousHp = lastKnownHp
     local missingPartsSince = nil
     local attackCallsInFlight = 0
-    local maxAttackCallsInFlight = targetKind == "Player" and 1 or 2
+    -- One M1 request at a time for every target. NPC fights no longer overlap
+    -- two InvokeServer calls while the client is still waiting on the first.
+    local maxAttackCallsInFlight = 1
     local playerMeleeFallback = targetKind ~= "Player" and not hasStand
     local nextSkillAt = 0
     local skillIndex = 1
@@ -1082,16 +1084,15 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             local stateReady = summonedState(character)
             standReadyForVampire = stateReady == true and standPart ~= nil and standPart.Parent ~= nil
         end
-        local canM1 = ((not hasAutoSkills) or (not castedSkillThisFrame and tick() >= suppressM1Until and tick() >= nextM1At))
+        local canM1 = not castedSkillThisFrame
+            and tick() >= suppressM1Until
+            and tick() >= nextM1At
             and standReadyForVampire
-        -- NPCs may keep two bounded M1 RemoteFunction requests in flight so
-        -- network round-trip latency does not leave the Stand idle between hits.
-        -- PlayerTarget remains strictly single-request; no PvP attack pacing changes.
         if canM1 and attackCallsInFlight < maxAttackCallsInFlight then
             attackCallsInFlight = attackCallsInFlight + 1
-            if hasAutoSkills then
-                nextM1At = tick() + (targetKind == "Player" and 0.075 or 0.05)
-            end
+            -- NPC M1 pacing is capped near 8.3 calls/sec; PvP keeps its
+            -- previous 0.075s cadence. This also throttles the no-skill path.
+            nextM1At = tick() + (targetKind == "Player" and 0.075 or 0.12)
             task.spawn(function()
                 pcall(function() auditedInvoke(remoteFunc, "Attack", "m1") end)
                 attackCallsInFlight = math.max(0, attackCallsInFlight - 1)
