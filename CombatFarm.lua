@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R41-PUCCI-DIO-DIARY-SHOP-PREFLIGHT
+-- COMBAT-STANDFARM-20261201-R42-PUCCI-DIO-DIARY-PRICE-20000
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -2748,7 +2748,7 @@ function CombatFarm:RunPucciGreenBabyQuest()
     -- Pucci's Green Baby chain requires the Heaven's Plan unlock item.
     -- Buy it through the same verified Shop remote used by the MIH corpse-part stage.
     local diaryName="Dio's Diary"
-    local diaryPrice=2500
+    local diaryPrice=20000
     if _inventory:Count(diaryName)<1 then
         moduleLog("INFO","[CombatFarm][StandFarm][MIH][Shop] Dio's Diary missing; checking shop purchase before opening Pucci")
         local money=_inventory:GetMoney()
