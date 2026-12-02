@@ -1,3 +1,10 @@
+## Main R102 / CombatFarm R41 — Buy missing Dio's Diary before Pucci Green Baby quest — 2026-12-01
+
+- Added a preflight to Auto MIH's Pucci Green Baby chain: if the account does not own Dio's Diary, the worker funds the shop purchase and requests `PurchaseShopItem` before opening Pucci.
+- Uses the existing inventory count and money farm, confirms the Diary appears in inventory before proceeding, and applies a 60-second duplicate-request guard when the shop result is uncertain.
+- Main R102 pins CombatFarm R41. Existing Pucci dialogue callback handling and MIH progression logic remain intact.
+- Static source validation only; not tested in a live Volt/Roblox session.
+
 ## Main R101 / CombatFarm R40 — Pucci Option1 callback invocation and quest-state confirmation — 2026-12-01
 
 - Fixed a dialogue-driver defect: the old Option1 injection changed the callback's captured selection value but returned success without invoking the callback. The controller could report an option advance even though it had only modified an upvalue.
