@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R39-MIH-ITEM-CHECKPOINT-RECOVERY
+-- COMBAT-STANDFARM-20261201-R40-PUCCI-OPTION1-CALLBACK-FIX
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -434,7 +434,7 @@ end
 function CombatFarm:Init(Modules)
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
-    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R39-MIH-ITEM-CHECKPOINT-RECOVERY; progression uses the shared XenonLock/dialogue engine and verified Stand state controller")
+    moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R40-PUCCI-OPTION1-CALLBACK-FIX; progression uses the shared XenonLock/dialogue engine and verified Stand state controller")
     _config    = Modules.Config
     _inventory = Modules.Inventory
     _movement  = Modules.Movement
@@ -1450,22 +1450,34 @@ local function injectDialogueOption(optionName)
             if structurallyValid then
                 local okSet = pcall(setUp, fn, 1, optionName)
                 if okSet then
+                    local selectedOk, selected = true, nil
                     if getUp then
-                        local okVerify, selected = pcall(getUp, fn, 1)
-                        if okVerify and selected ~= nil and tostring(selected) ~= tostring(optionName) then
-                            -- The callback shape changed; do not claim success.
-                        else
-                            return true, "internal"
-                        end
-                    else
-                        return true, "internal"
+                        selectedOk, selected = pcall(getUp, fn, 1)
+                    end
+                    if not selectedOk or (selected ~= nil and tostring(selected) ~= tostring(optionName)) then
+                        continue
+                    end
+
+                    -- setupvalue only changes the callback's captured selection; it
+                    -- does NOT invoke the callback. Fire the actual event now.
+                    local invoked = false
+                    local fire = nil
+                    pcall(function() fire = connection.Fire end)
+                    if type(fire) == "function" then
+                        invoked = pcall(function() connection:Fire() end)
+                    end
+                    if not invoked then
+                        invoked = pcall(fn)
+                    end
+                    if invoked then
+                        return true, "selected+callback-fired"
                     end
                 end
             end
         end
     end
 
-    return false, "callback-mismatch"
+    return false, "callback-mismatch-or-fire-failed"
 end
 
 local function dialogueStageSignature()
@@ -1858,8 +1870,7 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, 
         local deadline = tick() + math.max(0.35, timeout or 1.50)
         local lastOptionAdvanceAt = 0
         local lastOptionSignature = nil
-        local stuckSince = 0
-        local lastContinueAt = 0
+                local lastContinueAt = 0
         local optionAdvances = 0
         local continueAdvances = 0
         local intentConfirmed = intentTerms == nil
@@ -1931,49 +1942,47 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, 
                 local option = findDialogueOption("Option1")
                 if option and option.Visible then
                     local stage = dialogueStageSignature()
-                    -- A genuinely new option page need not wait for the old
-                    -- page's retry cooldown. Unchanged pages remain throttled.
                     local pageChanged = stage ~= lastOptionSignature
-                    if stage ~= lastOptionSignature then
+                    if pageChanged or tick() - lastOptionAdvanceAt >= 0.60 then
                         lastOptionSignature = stage
-                        stuckSince = tick()
-                    end
-
-                    if pageChanged or tick() - lastOptionAdvanceAt >= 0.10 then
-                        local advanced = false
-                        if tick() - stuckSince < 0.30 then
-                            local okInject = injectDialogueOption("Option1")
-                            advanced = okInject == true
-                        end
-                        -- If the same page is still present after injection, TEST ALL
-                        -- showed connection:Fire can advance it when upvalues cannot.
+                        local advanced, route = injectDialogueOption("Option1")
                         if not advanced then
                             advanced = clickDialogueButton(option)
-                            stuckSince = tick()
+                            route = "button-event-fallback"
                         end
 
                         if advanced then
                             optionAdvances = optionAdvances + 1
                             lastOptionAdvanceAt = tick()
-                            task.wait(0.025)
+                            if optionAdvances <= 4 or optionAdvances % 10 == 0 then
+                                moduleLog("INFO",("[CombatFarm][PucciDialogue] Option1 callback fired | count=%d | route=%s")
+                                    :format(optionAdvances,tostring(route or "unknown")))
+                            end
+                            task.wait(0.08)
                         else
-                            task.wait(0.01)
+                            task.wait(0.05)
                         end
                     else
-                        task.wait(0.01)
+                        task.wait(0.025)
                     end
                 else
-                    if tick() - lastContinueAt >= 0.03 then
-                        local okContinue = fireContinueButton(originalGui)
+                    -- ClickContinue is a page advance, not a held input. Throttle
+                    -- it so one unchanged page cannot consume multiple choices.
+                    if tick() - lastContinueAt >= 0.25 then
+                        local okContinue, route = fireContinueButton(originalGui)
                         if okContinue then
                             continueAdvances = continueAdvances + 1
                             lastContinueAt = tick()
-                            task.wait(0.01)
+                            if continueAdvances <= 4 or continueAdvances % 10 == 0 then
+                                moduleLog("INFO",("[CombatFarm][PucciDialogue] ClickContinue fired | count=%d | route=%s")
+                                    :format(continueAdvances,tostring(route or "unknown")))
+                            end
+                            task.wait(0.08)
                         else
-                            task.wait(0.01)
+                            task.wait(0.05)
                         end
                     else
-                        task.wait(0.005)
+                        task.wait(0.025)
                     end
                 end
             else
@@ -2751,7 +2760,8 @@ function CombatFarm:RunPucciGreenBabyQuest()
         return true
     end
     local function openPucciDialogue(label,isComplete)
-        return runPromptDialogueFast(nil,token,isComplete,12.0,label,"StandFarm",nil,triggerPucciDialogue)
+        moduleLog("INFO","[CombatFarm][PucciDialogue] Using Character.RemoteEvent:FireServer(\"PromptTriggered\", ReplicatedStorage.Dialogue.Pucci); advancing Option1/ClickContinue until the quest state is confirmed")
+        return runPromptDialogueFast(nil,token,isComplete,30.0,label,"StandFarm",nil,triggerPucciDialogue,true)
     end
 
     local progress,maxProgress=readQuestState()
@@ -2809,9 +2819,14 @@ function CombatFarm:RunPucciGreenBabyQuest()
                     local beforeP,beforeM=p,m
                     moduleLog("INFO",("[CombatFarm][StandFarm][Pucci] Objective complete (%d/%d); returning to Pucci")
                         :format(p,m))
-                    local turned,turnInfo=openPucciDialogue("Pucci objective turn-in",nil)
+                    local turned,turnInfo=openPucciDialogue("Pucci objective turn-in",function()
+                        if _inventory:Count("Green Baby")>0 then return true end
+                        local nextP,nextM=readQuestState()
+                        nextP,nextM=tonumber(nextP) or 0,tonumber(nextM) or 0
+                        return nextP~=beforeP or nextM~=beforeM
+                    end)
                     if not turned then
-                        failure="Pucci turn-in dialogue did not complete: "..tostring(turnInfo)
+                        failure="Pucci turn-in dialogue did not confirm a new quest stage/Green Baby: "..tostring(turnInfo)
                         break
                     end
                     local changed=false
