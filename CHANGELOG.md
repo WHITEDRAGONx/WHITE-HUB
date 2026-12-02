@@ -1,3 +1,15 @@
+## Main R98 / StandFarm R36 / Interface R23 / Settings R10 — persistent Stand Farm intent and Low GFX startup retry — 2026-12-01
+
+- Stand Farm now treats `StandFarmEnabled` as the player's persistent intent, not as the transient worker-running flag. Accepted Server Hops and CleanHop teardown leave the saved toggle ON.
+- Added a fault-tolerant resume supervisor. Invalid/missing/expired transfer records, delayed Character replication, item-restock failures, temporary farm conflicts, startup failures and worker exceptions do not clear the saved ON choice; the supervisor waits for safe ownership and retries.
+- A pending restock marker from an older build can restore the saved Stand Farm intent on arrival. A failed owned-transfer resume falls back to the persistent session supervisor instead of telling the player to enable the beta manually.
+- Other user-selected automation modes and Stand Farm selector/protection/restock setting edits pause the Stand Farm worker through `Pause()`; the visible toggle stays ON and resumes after the conflict clears. Only the Stand Farm OFF toggle calls `Stop()`.
+- Persistent ON is cleared only after a configured completion/protection condition: selected target, protected valuable/shiny skin requiring manual storage, or the configured pity limit. Errors, restock failures and temporary unavailability are not completion conditions.
+- Manual storage verification is allowed while the saved toggle remains ON, provided the Stand Farm worker itself is idle.
+- Low GFX now waits up to 40 seconds for YBA's native Settings menu, button and inspectable click handler during startup. When any are still unavailable, it re-probes automatically every five seconds while Low Graphics remains enabled; local graphics reductions stay active in the meantime.
+- Main R98 pins Interface R23 and StandFarm R36. The original public loader URL, module order, exports, initialization order and `?whv3=<runtimeId>` cache-buster remain unchanged.
+- Static source/contract checks only. The persistent rejoin behavior, conflict pause/resume, target/protection completion, and native Low GFX action still require live Volt/Roblox validation.
+
 ## Main R94 / Inventory R5 — Redeemed Rokakaka counts as normal stock — 2026-12-01
 
 - Inventory canonicalization now recognizes Redeemed Rokakaka variants in either word order, as well as the shorter Redeemed Roka naming form.
