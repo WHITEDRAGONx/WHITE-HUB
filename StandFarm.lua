@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R37-PUCCI-TURNIN-FAST-RETRY
+-- STAND-FARM-20261201-R38-CMOON-DESTRUCTIVE-POWER
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -32,6 +32,7 @@ local resumeRetryQueued=false
 local hiddenDialogues, selectedCallbacks = {}, {}
 local callbackInFlight, skillInFlight = 0, 0
 local preparedCharacter, respawnFrom, worthinessCharacter
+local cmoonDamageAttempted, cmoonDamageRetryAt = false, 0
 local cleanupDialogue, prepareCharacter
 
 local function newMetrics()
@@ -1238,6 +1239,83 @@ local function prepareWorthiness(token)
     return false, "Stopped"
 end
 
+local function upgradeCmoonDestructivePower(token)
+    if cmoonDamageAttempted then return true,"already processed" end
+    if os.clock()<cmoonDamageRetryAt then
+        return false,"waiting for the next C-Moon skill-tree retry window"
+    end
+    local char=getCharacter()
+    if not char or player.Character~=char or readStand()~="C-Moon" then
+        return false,"C-Moon/Character is not ready"
+    end
+    local remote=char:FindFirstChild("RemoteFunction")
+    if not remote or not remote:IsA("RemoteFunction") then
+        cmoonDamageRetryAt=os.clock()+5
+        return false,"C-Moon RemoteFunction is unavailable"
+    end
+
+    -- YBA uses the Stand skill tree for Destructive Power ranks.
+    -- Request ranks in prerequisite order; the server remains authoritative.
+    local nodes={
+        "Destructive Power I",
+        "Destructive Power II",
+        "Destructive Power III",
+        "Destructive Power IV",
+        "Destructive Power V",
+    }
+    local accepted,rejected=0,0
+    log("INFO","C-Moon confirmed; investing in Destructive Power I-V for increased Stand damage")
+
+    for _,skill in ipairs(nodes) do
+        while active(token) and skillInFlight>0 do task.wait(0.05) end
+        if not active(token) then return false,"Stopped" end
+        if player.Character~=char or getCharacter()~=char or readStand()~="C-Moon" then
+            cmoonDamageRetryAt=os.clock()+5
+            return false,"C-Moon/Character changed during Destructive Power upgrades"
+        end
+
+        local finished,requestOk,result=false,false,nil
+        skillInFlight=skillInFlight+1
+        task.spawn(function()
+            if active(token) and player.Character==char and readStand()=="C-Moon" then
+                requestOk,result=pcall(function()
+                    return remote:InvokeServer("LearnSkill",{
+                        Skill=skill,
+                        SkillTreeType="Stand",
+                    })
+                end)
+            else
+                requestOk=false
+                result="C-Moon/Character changed before LearnSkill"
+            end
+            finished=true
+            skillInFlight=math.max(0,skillInFlight-1)
+        end)
+
+        while active(token) and not finished do task.wait(0.05) end
+        if not active(token) then return false,"Stopped" end
+        if not finished or not requestOk then
+            cmoonDamageRetryAt=os.clock()+15
+            log("WARN","Destructive Power request failed for "..skill.."; will retry after the remote recovers: "..tostring(result))
+            return false,"LearnSkill failed for "..skill..": "..tostring(result)
+        end
+
+        if result==false then
+            rejected=rejected+1
+            log("WARN","Destructive Power "..skill.." was declined by the server (possibly already unlocked, unavailable, or insufficient skill points)")
+        else
+            accepted=accepted+1
+            log("INFO","Destructive Power request accepted: "..skill.." | response="..tostring(result))
+        end
+        task.wait(0.10)
+    end
+
+    cmoonDamageAttempted=true
+    log("INFO",("C-Moon Destructive Power pass finished | accepted=%d rejected=%d; continuing Heaven's Plan")
+        :format(accepted,rejected))
+    return true,("accepted=%d rejected=%d"):format(accepted,rejected)
+end
+
 local function waitPendingResolution(token, sourceReason)
     local nextStatusAt = os.clock() + 30
     while active(token) and pending do
@@ -1879,6 +1957,7 @@ local function loop(token, mode)
                 end
             end
 
+            log("INFO","Green Baby confirmed in inventory; preparing immediate Whitesnake -> C-Moon evolution")
             local skillReady,skillReason=prepareWorthiness(token)
             if not active(token) then break end
             if not skillReady then
@@ -1917,6 +1996,12 @@ local function loop(token, mode)
             if not combatFarm or type(combatFarm.RunMIHFinal)~="function" then
                 deferMIHRetry("Auto MIH final quest controller is unavailable")
                 continue
+            end
+
+            local dpReady,dpReason=upgradeCmoonDestructivePower(token)
+            if not active(token) then break end
+            if not dpReady then
+                log("WARN","C-Moon Destructive Power upgrade deferred without blocking MIH: "..tostring(dpReason))
             end
 
             log("INFO","Auto MIH: C-Moon preserved; the shared MIH shop/money stage will buy every missing Saint's Corpse part")
