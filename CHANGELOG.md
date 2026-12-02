@@ -1,3 +1,10 @@
+## Main R105 / CombatFarm R44 / StandFarm R37 — Fast Pucci stage handoff — 2026-12-01
+
+- On completed Pucci objectives, clear the stale local DialogueGui and fire a fresh Pucci prompt instead of spending up to 30 seconds adopting an orphaned dialogue page.
+- Reduced the Pucci dialogue confirmation window to 6 seconds while preserving authoritative quest-progress / Green Baby confirmation.
+- If a Pucci turn-in dialogue still fails, Stand Farm retries that specific handoff after 5 seconds instead of 15; other Auto MIH failures retain their existing retry delay.
+- Main R105 pins CombatFarm R44 and StandFarm R37. Static source validation only; not tested in a live Volt/Roblox session.
+
 ## Main R104 / CombatFarm R43 — Use exact DIO's Diary shop item name — 2026-12-01
 
 - Updated the Auto MIH shop request to send the exact server item name supplied from the in-game RemoteEvent: `1x DIO's Diary`.
