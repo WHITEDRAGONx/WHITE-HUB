@@ -1,3 +1,9 @@
+## Main R103 / CombatFarm R42 — Correct Dio's Diary shop price to $20,000 — 2026-12-01
+
+- Corrected Auto MIH's Dio's Diary purchase budget from $2,500 to $20,000, matching the in-game shop price reported by the user.
+- The existing money-funding flow, PurchaseShopItem request, inventory confirmation, and 60-second duplicate-request guard remain unchanged.
+- Main R103 now pins CombatFarm R42. Static source validation only; not tested in a live Volt/Roblox session.
+
 ## Main R102 / CombatFarm R41 — Buy missing Dio's Diary before Pucci Green Baby quest — 2026-12-01
 
 - Added a preflight to Auto MIH's Pucci Green Baby chain: if the account does not own Dio's Diary, the worker funds the shop purchase and requests `PurchaseShopItem` before opening Pucci.
