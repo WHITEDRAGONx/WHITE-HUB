@@ -1147,11 +1147,11 @@ function UI:Init(Modules)
     _remoteAudit = Modules.RemoteAudit
 end
 
-local function stopPrestigeForSwitch(label)
+local function stopPrestigeForSwitch(label, keepToggleOn)
     if not _prestigeRuntime then return true end
     _prestigeRuntime:Stop()
     if _prestigeRuntime:IsBusy() then
-        UI:SetToggleValue(label,false)
+        if not keepToggleOn then UI:SetToggleValue(label,false) end
         UI:ShowPopup("Auto Prestige result pending. Wait for confirmation before switching.",6)
         return false
     end
@@ -2258,14 +2258,19 @@ function UI:Create()
     MakeSection(FarmPage, "AUTOMATION")
     MakeToggle(FarmPage, "Stand Farm (BETA)",
         _config and _config:Get("StandFarmEnabled")==true, function(enabled)
+        if enabled and _config then _config:Set("StandFarmEnabled",true) end
         if enabled and _config and _config:Get("EventItemsFarmEnabled") then
-            UI:SetToggleValue("Stand Farm (BETA)", false)
-            UI:ShowPopup("Disable Events Items Farm before starting Stand Farm.", 5)
+            if _standFarm then _standFarm:ResumeSavedSession() end
+            UI:ShowPopup("Stand Farm remains ON; it will resume after Events Items Farm finishes.", 5)
             return
         end
-        if enabled and not stopPrestigeForSwitch("Stand Farm (BETA)") then return end
+        if enabled and not stopPrestigeForSwitch("Stand Farm (BETA)",true) then
+            if _standFarm then _standFarm:ResumeSavedSession() end
+            return
+        end
         if not _standFarm then
-            UI:SetToggleValue("Stand Farm (BETA)", false)
+            runtimeLog("WARN","StandFarm module unavailable; saved Stand Farm intent remains ON")
+            UI:ShowPopup("Stand Farm module is unavailable; saved ON state was retained.", 5)
             return
         end
         if enabled then
