@@ -1,3 +1,11 @@
+## Main R109 / Inventory R7 / StandFarm R40 — Shared confirmed Tool equip for Green Baby — 2026-12-01
+
+- Extracted Merchant's proven `Humanoid:EquipTool` + `Tool.Parent == Character` confirmation into shared `Inventory:EquipTool`.
+- Merchant now uses that shared method in exact-only mode, preserving the rule that redeemed/alias items are never sold as ordinary stock.
+- Green Baby evolution now uses the same shared equip method with a Stand Farm owner guard, then sends its single Tool activation click and advances the dialogue.
+- Main R109 validates the new Inventory API and pins Inventory R7 / StandFarm R40. Existing Green Baby one-time respawn recovery, Auto MIH Diary protection, and CombatFarm R45 M1 pacing remain enabled.
+- Static source validation only; not tested in a live Volt/Roblox session.
+
 ## Main R108 / StandFarm R39 / CombatFarm R45 — Green Baby equip recovery and paced M1 remotes — 2026-12-01
 
 - Green Baby now waits until `EquipTool` is reflected by `Tool.Parent == Character` before sending its one activation click to open the evolution dialogue.
