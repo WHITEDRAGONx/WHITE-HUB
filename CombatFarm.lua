@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R34-MIH-PUCCI-OBJECTIVE-REPLICATION-WAIT
+-- COMBAT-STANDFARM-20261201-R35-MIH-NPC-FOLDER-RESOLUTION
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -560,24 +560,64 @@ local function getClosestNPCByAliases(names, excludeTarget)
     local wanted = {}
     if type(names) == "string" then names = {names} end
     for _, name in ipairs(names or {}) do
-        wanted[normalizeCombatName(name)] = true
+        local normalized=normalizeCombatName(name)
+        if normalized~="" then wanted[normalized] = true end
     end
-    local closest, closestDist = nil, math.huge
+
     local hrp = _movement and _movement:GetCharacter("HumanoidRootPart")
-    local living = workspace:FindFirstChild("Living")
-    if not hrp or not living then return nil end
-    for _, npc in ipairs(living:GetChildren()) do
-        if npc~=excludeTarget and isNPCAlive(npc) and wanted[normalizeCombatName(npc.Name)] then
-            local root = npc:FindFirstChild("HumanoidRootPart")
-            if root then
-                local distance = (hrp.Position - root.Position).Magnitude
-                if distance < closestDist then
-                    closest, closestDist = npc, distance
-                end
+    if not hrp then return nil end
+
+    local closest, closestDist, closestSource = nil, math.huge, nil
+    local visited = {}
+    local function consider(npc, source)
+        if not npc or npc==excludeTarget or visited[npc] then return end
+        visited[npc]=true
+        if not npc:IsA("Model") or not wanted[normalizeCombatName(npc.Name)] then return end
+        -- XenonLock requires the same live rig parts used by killTarget.
+        local root=npc:FindFirstChild("HumanoidRootPart")
+        local humanoid=npc:FindFirstChildWhichIsA("Humanoid")
+        if not root or not humanoid or not isNPCAlive(npc) then return end
+        local distance=(hrp.Position-root.Position).Magnitude
+        if distance<closestDist then
+            closest,closestDist,closestSource=npc,distance,source
+        end
+    end
+
+    -- Keep the original fast path: most YBA enemies are direct children of Living.
+    local living=workspace:FindFirstChild("Living")
+    if living then
+        for _,npc in ipairs(living:GetChildren()) do
+            consider(npc,"Workspace.Living")
+        end
+        -- Some quest/boss models are nested beneath Living instead of being direct children.
+        if not closest then
+            local scanned=0
+            for _,npc in ipairs(living:GetDescendants()) do
+                scanned=scanned+1
+                if scanned>2500 then break end
+                consider(npc,"Workspace.Living descendants")
             end
         end
     end
-    return closest
+
+    -- Quest NPCs can be parented under Dialogues rather than Living. Search only
+    -- when the fast Living lookup failed, and accept exact normalized aliases only.
+    if not closest then
+        for _,folderName in ipairs({"Dialogues","NPCs"}) do
+            local folder=workspace:FindFirstChild(folderName)
+            if folder then
+                local scanned=0
+                for _,npc in ipairs(folder:GetDescendants()) do
+                    scanned=scanned+1
+                    if scanned>2500 then break end
+                    consider(npc,"Workspace."..folderName)
+                end
+                if closest then break end
+            end
+        end
+    end
+
+    return closest,closestSource
 end
 
 local function isTokenActive(token, expectedMode)
@@ -2842,19 +2882,21 @@ end
 local function defeatOneStandFarmTarget(token,aliases,label,timeout)
     local deadline=tick()+(tonumber(timeout) or 90)
     local nextLog=tick()+20
-    local target=getClosestNPCByAliases(aliases)
+    local target,source=getClosestNPCByAliases(aliases)
     while isTokenActive(token,"StandFarm") and not target and tick()<deadline do
         if tick()>=nextLog then
             nextLog=tick()+20
             moduleLog("INFO","[CombatFarm][StandFarm] Waiting for boss/NPC: "..tostring(label))
         end
         task.wait(0.25)
-        target=getClosestNPCByAliases(aliases)
+        target,source=getClosestNPCByAliases(aliases)
     end
     if not isTokenActive(token,"StandFarm") then return false,"Stopped" end
     if not target then return false,"No live model matched the documented target: "..tostring(label) end
     local exactName=tostring(target.Name)
-    moduleLog("INFO","[CombatFarm][StandFarm] XenonLock boss target confirmed: "..exactName)
+    local targetPath="unknown"
+    pcall(function() targetPath=target:GetFullName() end)
+    moduleLog("INFO","[CombatFarm][StandFarm] XenonLock boss target confirmed: "..exactName.." | source="..tostring(source or "Workspace.Living").." | path="..targetPath)
     local ok,result=pcall(killTarget,exactName,token,nil,target)
     if not ok then return false,tostring(result) end
     if result~=true then return false,"Shared XenonLock did not confirm the defeat of "..exactName end
