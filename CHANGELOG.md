@@ -1,3 +1,12 @@
+## Main R99 / CoreServices R10 / CombatFarm R38 — multi-instance profile isolation and Pucci dialogue recovery — 2026-12-01
+
+- Persistent config now uses a per-account `WhiteHubConfig_<UserId>.json` file. When that profile does not exist, the legacy shared `WhiteHubConfig.json` is imported once; all subsequent writes are account-scoped.
+- Server-hop history now uses `NotSameServers_<UserId>.json`, seeded from the legacy history when available, so concurrent clients do not overwrite one another's visited-server list.
+- Stand Farm transfer state now uses `WHITE_STAND_TRANSFER_<UserId>.json`, preventing one account's restock transfer from replacing the other account's record.
+- Pucci dialogue acceptance now gets a 12-second confirmation window instead of 5 seconds. After a completed objective, the controller waits up to 12 seconds for the next quest state or Green Baby replication and records before/after progress plus a short tracker snapshot if the transition is still unconfirmed.
+- Main R99 pins the CoreServices R10 and CombatFarm R38 markers. Original `main` loader URL, runtime cache-buster, module ordering, and initialization order are preserved.
+- Source and marker checks only; the new build has not yet been tested in Volt/Roblox.
+
 ## Main R98 / StandFarm R36 / Interface R23 / Settings R10 — persistent Stand Farm intent and Low GFX startup retry — 2026-12-01
 
 - Stand Farm now treats `StandFarmEnabled` as the player's persistent intent, not as the transient worker-running flag. Accepted Server Hops and CleanHop teardown leave the saved toggle ON.
