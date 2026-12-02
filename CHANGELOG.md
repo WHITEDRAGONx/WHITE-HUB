@@ -1,3 +1,12 @@
+## Main R93 / StandFarm R32 — selection-based Made in Heaven preservation — 2026-12-01
+
+- Removed the unconditional Stand Farm stop after Auto MIH completes. An equipped Made in Heaven now goes through the normal replacement decision and may be Rokakaka'd / rerolled.
+- Protect Made in Heaven only when its Stand name is selected, its currently equipped skin is selected, its skin is classified A-tier or higher with Keep Valuable Skin enabled, or Keep Any Shiny is enabled.
+- An unselected low-tier or unclassified MIH skin is not protected by the generic unknown-skin fallback; it remains eligible for Rokakaka and the selected roll consumables.
+- Auto MIH still intercepts Whitesnake and C-Moon while the evolution progression is pending. The automation toggle alone no longer permanently reserves the completed Made in Heaven.
+- Main R93 pins StandFarm R32. The original public loader, runtime cache-buster, module order, exports, and initialization order remain unchanged.
+- Static source/contract checks only. Selection persistence, the exact live skin classification, and actual Rokakaka/roll behavior require Volt/Roblox validation.
+
 ## Main R92 / Inventory R4 / CombatFarm R37 / StandFarm R31 / GameFeatures R17 — verified Stand toggling and MIH Tallest Peak — 2026-12-01
 
 - Added one shared `Inventory:SetStandSummoned(desired, character, guard)` controller using `Character.RemoteFunction:InvokeServer("ToggleStand","Toggle")`.
