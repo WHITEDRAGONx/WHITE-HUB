@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R91-MIH-NPCFARM-LIST-ENGINE")
+LOG("BOOT", "Main loader build MAIN-20261201-R92-MIH-TALLEST-PEAK-STAND-REFRESH")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1323,22 +1323,22 @@ local moduleFiles = {
     {
         key = "Inventory",
         file = "Inventory.lua",
-        expectedMarker = "SALE-20261201-R3-MIH-SAFE-SELL-FILTER",
+        expectedMarker = "SALE-20261201-R4-VERIFIED-STAND-STATE-TOGGLE",
     },
     {
         key = "CombatFarm",
         file = "CombatFarm.lua",
-        expectedMarker = "COMBAT-STANDFARM-20261201-R36-MIH-NPCFARM-LIST-ENGINE",
+        expectedMarker = "COMBAT-STANDFARM-20261201-R37-MIH-TALLEST-PEAK-STAND-REFRESH",
     },
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R30-OFFICIAL-TIERLIST-V181-PROTECTION",
+        expectedMarker = "STAND-FARM-20261201-R31-SHARED-VERIFIED-STAND-STATE",
     },
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R16-OFFICIAL-TIERLIST-COUNTED-ROWS",
+        expectedMarker = "GAMEFEATURES-20261201-R17-VERIFIED-STAND-PILOT-SUMMON",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
