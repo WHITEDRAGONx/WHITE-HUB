@@ -1,6 +1,6 @@
 -- =====================
 -- Inventory.lua
--- SALE-20261201-R5-REDEEMED-ROKAKAKA-STOCK-ALIAS
+-- SALE-20261201-R6-AUTOMIH-DIOS-DIARY-SELL-PROTECTION
 -- BUILD: ZERO-DELAY-2026.09.14-R1
 -- Handles item counting, selling, buying, and keep-item logic.
 -- Updated for YBA's new dialogue system (v1.7974+).
@@ -202,12 +202,23 @@ function Inventory:Count(name)
     return count
 end
 
--- Merchant selling intentionally counts only the exact ordinary item name.
--- Redeemed items and Stand Arrow cannot be sold/traded and must never be offered.
+-- Auto MIH must retain Dio's Diary for the Pucci Green Baby chain.
+-- This is a hard sale guard: it overrides SellItems config and manual Sell All.
+local function isAutoMIHProtectedSellItem(name)
+    if not _config or _config:Get("StandFarmAutoMIH")~=true then return false end
+    local normalized=tostring(name or ""):lower():gsub("’","'"):gsub("%s+"," ")
+    return normalized=="dio's diary" or normalized=="1x dio's diary"
+end
+
+-- Merchant selling intentionally counts only exact ordinary item names.
+-- Redeemed items, Stand Arrow, and the Auto MIH Diary are never sellable.
 function Inventory:CountSellable(name)
+    if isAutoMIHProtectedSellItem(name) then return 0 end
     local count = 0
     for _, tool in ipairs(inventoryTools()) do
-        if tool.Name == name then count = count + 1 end
+        if tool.Name == name and not isAutoMIHProtectedSellItem(tool.Name) then
+            count = count + 1
+        end
     end
     return count
 end
@@ -1648,12 +1659,19 @@ function Inventory:SellAll(manualRequest, onlyNames)
 
     local sellItems = _config:GetSellItems()
     local toSell = {}
+    local protectedDiaryPresent = _config:Get("StandFarmAutoMIH")==true
+        and self:Count("Dio's Diary")>0
 
     for name, sell in pairs(sellItems) do
-        if sell and (type(onlyNames) ~= "table" or onlyNames[name] == true)
+        if isAutoMIHProtectedSellItem(name) then
+            -- Always exclude even when the saved SellItems config says true.
+        elseif sell and (type(onlyNames) ~= "table" or onlyNames[name] == true)
             and self:CountSellable(name) > 0 then
             table.insert(toSell, name)
         end
+    end
+    if protectedDiaryPresent then
+        moduleLog("INFO","[Inventory][AutoMIH] Dio's Diary protected from Merchant sale; reserved for Pucci Green Baby.")
     end
 
     if #toSell == 0 then
