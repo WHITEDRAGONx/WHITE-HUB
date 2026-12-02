@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R97-STANDFARM-R35-LOWGFX-R22")
+LOG("BOOT", "Main loader build MAIN-20261201-R98-STANDFARM-R36-LOWGFX-R23")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1317,7 +1317,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R22-LOWGFX-PROBE-RETRY-STANDFARM-INTENT",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R23-FAULT-TOLERANT-STANDFARM",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1333,7 +1333,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R35-PERSISTENT-RESUME-SUPERVISOR",
+        expectedMarker = "STAND-FARM-20261201-R36-FAULT-TOLERANT-RESUME-SUPERVISOR",
     },
     {
         key = "GameFeatures",
