@@ -28,8 +28,6 @@ local chain = {hops=0,visited={}}
 local metrics, metricClock = {}, nil
 local interactionBusy, pending = false, nil
 local manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-local resumeRetryPending = false
-local lastResumeRetryLogAt = 0
 local hiddenDialogues, selectedCallbacks = {}, {}
 local callbackInFlight, skillInFlight = 0, 0
 local preparedCharacter, respawnFrom, worthinessCharacter
@@ -2409,7 +2407,9 @@ function StandFarm:RecoverTransfer()
     recovering=true
     log("INFO","Owned transfer claimed once; waiting for player state before optional resume")
     task.spawn(function()
-        local ok=pcall(function()
+        local resumed=false
+        local failureReason=nil
+        local ok,err=pcall(function()
             local deadline=os.clock()+30
             while settingsMatch() and os.clock()<deadline and os.time()<record.expires do
                 local char=getCharacter()
@@ -2419,16 +2419,33 @@ function StandFarm:RecoverTransfer()
                     claimedResume=record
                     local started,startReason=self:Start(record)
                     claimedResume=nil
-                    if not started and runToken==token then log("WARN","Resume held: " .. tostring(startReason)) end
+                    if started then
+                        resumed=true
+                    else
+                        failureReason=startReason
+                        if config:Get("StandFarmEnabled")==true then
+                            log("WARN","Transfer resume held: "..tostring(startReason).."; falling back to persistent Stand Farm intent")
+                        end
+                    end
                     return
                 end
                 task.wait(0.2)
             end
-            if runToken==token then log("WARN","Arrival state unconfirmed or settings changed; no automatic consumption") end
+            failureReason="Arrival state/transfer requirements were not confirmed before timeout"
         end)
         recovering=false
         claimedResume=nil
-        if not ok and runToken==token then log("WARN","Arrival recovery failed safely; enable beta manually") end
+        if not ok then failureReason="Arrival recovery error: "..tostring(err) end
+        if not resumed and runToken==token and config:Get("StandFarmEnabled")==true
+            and not running and not awaitingTransfer then
+            log("WARN","[SessionResume] Owned transfer did not resume ("..tostring(failureReason).."); persistent Stand Farm intent remains ON")
+            task.delay(1,function()
+                if runToken==token and config:Get("StandFarmEnabled")==true
+                    and not running and not recovering and not awaitingTransfer then
+                    self:ResumeSavedSession()
+                end
+            end)
+        end
     end)
     return true
 end
