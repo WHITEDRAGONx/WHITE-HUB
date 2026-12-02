@@ -1,3 +1,12 @@
+## Main R94 / Inventory R5 — Redeemed Rokakaka counts as normal stock — 2026-12-01
+
+- Inventory canonicalization now recognizes Redeemed Rokakaka variants in either word order, as well as the shorter Redeemed Roka naming form.
+- `Inventory:Count("Rokakaka")`, `HasMax`, and the shared Farm restock confirmation count normal and Redeemed Rokakaka together, preventing Auto Restock from requesting an ordinary Rokakaka when a Redeemed one is already owned.
+- `FindConsumableTool("Rokakaka")` now prefers the Redeemed Rokakaka tool when both variants are present; both remain usable through the same Rokakaka interaction.
+- Pure Rokakaka is deliberately excluded from the Redeemed normal-Roka alias. Merchant `CountSellable` remains exact-name only, so Redeemed items are not newly treated as sellable.
+- Main R94 pins Inventory R5 and retains the prior StandFarm R32 MIH selection-protection change, the original public loader, and the runtime cache-buster.
+- Static source checks only. Actual redeemed tool names and Auto Restock behavior still require Volt/Roblox validation.
+
 ## Main R93 / StandFarm R32 — selection-based Made in Heaven preservation — 2026-12-01
 
 - Removed the unconditional Stand Farm stop after Auto MIH completes. An equipped Made in Heaven now goes through the normal replacement decision and may be Rokakaka'd / rerolled.
