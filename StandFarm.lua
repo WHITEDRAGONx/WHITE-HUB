@@ -1,5 +1,5 @@
 -- WHITE HUB V5 - STAND FARM
--- STAND-FARM-20261201-R33-PERSISTENT-INTENT-RETRY-SUPERVISOR
+-- STAND-FARM-20261201-R34-PERSISTENT-INTENT-TRANSFER-FALLBACK
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
@@ -2062,7 +2062,7 @@ local function loop(token, mode)
                 config:Set("StandFarmEnabled",true)
                 stoppedOn=nil
                 log("WARN","Stand Farm worker ended without user Stop or a completion requirement; saved toggle remains ON and guarded retry is scheduled")
-                task.delay(1,function()
+                task.delay(5,function()
                     if runToken==token and config:Get("StandFarmEnabled")==true
                         and not running and not awaitingTransfer then
                         self:ResumeSavedSession()
@@ -2098,7 +2098,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-    log("INFO","Build STAND-FARM-20261201-R30-OFFICIAL-TIERLIST-V181-PROTECTION; Keep Valuable Skin uses the official 255-skin points catalog")
+    log("INFO","Build STAND-FARM-20261201-R34-PERSISTENT-INTENT-TRANSFER-FALLBACK; keeps ON through errors, conflicts and rejoin")
     local tierInfo=nil
     if catalog and type(catalog.GetTierCatalogInfo)=="function" then
         local ok,value=pcall(catalog.GetTierCatalogInfo,catalog)
@@ -2273,7 +2273,7 @@ function StandFarm:Start(resumeRecord)
             stoppedOn = "Stand Farm runtime failed; automatic retry pending"
             config:Set("StandFarmEnabled", true)
             log("ERROR", "Stand Farm runtime failed: " .. tostring(err):sub(1, 240) .. "; saved toggle remains ON")
-            task.delay(2,function()
+            task.delay(5,function()
                 if runToken==token and config:Get("StandFarmEnabled")==true
                     and not running and not awaitingTransfer then
                     self:ResumeSavedSession()
