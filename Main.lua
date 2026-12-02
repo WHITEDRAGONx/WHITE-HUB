@@ -957,7 +957,7 @@ local runtimeId = env.__WhiteHubRuntimeId
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
-LOG("BOOT", "Main loader build MAIN-20261201-R94-REDEEMED-ROKAKAKA-STOCK")
+LOG("BOOT", "Main loader build MAIN-20261201-R95-PERSISTENT-STANDFARM-LOWGFX-HANDLER-WAIT")
 
 local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"
 local Modules = { RuntimeLog = RuntimeLog }
@@ -1192,7 +1192,7 @@ local moduleRequirements = {
     Inventory  = {"Init", "Count", "GetMax", "FindConsumableTool", "CountSellable", "GetMoney"},
     CombatFarm = {"Init", "DefeatTarget", "StartPlayerTarget", "IsRunning", "RunPucciGreenBabyQuest",
         "DefeatStandFarmTarget", "RunStandFarmDialogue", "ExchangeRequiemArrow", "RunMIHFinal"},
-    StandFarm  = {"Init", "Start", "Stop", "IsRunning", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
+    StandFarm  = {"Init", "Start", "Stop", "Pause", "IsRunning", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
     StandTransfer = {"Init", "Issue", "Claim", "Invalidate"},
     GameCatalog = {"Init", "Names", "GetSkins", "GetQuests", "GetStandForSkin", "IsInfo", "Destroy"},
     UIComponents = {"Init", "Destroy"},
@@ -1317,7 +1317,7 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R20-SKIN-TIER-LABELS",
+        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R21-LOWGFX-HANDLER-WAIT-STANDFARM-INTENT",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
@@ -1333,7 +1333,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R32-MIH-SELECTIVE-PRESERVATION",
+        expectedMarker = "STAND-FARM-20261201-R34-PERSISTENT-INTENT-TRANSFER-FALLBACK",
     },
     {
         key = "GameFeatures",
