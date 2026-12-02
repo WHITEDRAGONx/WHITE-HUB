@@ -1,3 +1,10 @@
+## Main R106 / StandFarm R38 — Auto-use Green Baby and upgrade C-Moon Destructive Power — 2026-12-01
+
+- Kept the inventory gate: Auto MIH only starts the Green Baby interaction after the item is confirmed in inventory, then confirms Whitesnake -> C-Moon through the authoritative Stand state.
+- After C-Moon is confirmed, Stand Farm sends sequential `LearnSkill` requests for Destructive Power I-V through the Stand skill tree.
+- Rejected skill nodes are logged without blocking the Made in Heaven quest; remote failures receive a guarded retry window.
+- Main R106 pins StandFarm R38 and retains CombatFarm R44. Static source validation only; not tested in a live Volt/Roblox session.
+
 ## Main R105 / CombatFarm R44 / StandFarm R37 — Fast Pucci stage handoff — 2026-12-01
 
 - On completed Pucci objectives, clear the stale local DialogueGui and fire a fresh Pucci prompt instead of spending up to 30 seconds adopting an orphaned dialogue page.
