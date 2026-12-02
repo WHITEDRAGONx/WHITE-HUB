@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- GAMEFEATURES-20261201-R16-OFFICIAL-TIERLIST-COUNTED-ROWS
+-- GAMEFEATURES-20261201-R17-VERIFIED-STAND-PILOT-SUMMON
 -- OFFICIAL-TIERLIST-20261201-V1.81: all 255 PDF skin rows indexed by original Stand, rarity, points and tier.
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R15-OFFICIAL-TIERLIST-UNICODE-KEY-FALLBACK
 -- LEGACY-COMPAT: GAMEFEATURES-20261201-R7-UNDERGROUND-STAND-PHYSICS
@@ -1654,16 +1654,23 @@ function Community:StartPilot()
 
     local stand=c:FindFirstChild("StandMorph")
     if not stand then
-        local remote=c:FindFirstChild("RemoteEvent")
-        if not remote then return abort("No Stand summoned and ToggleStand remote is unavailable.") end
-        local requested,requestError=pcall(function()
-            remote:FireServer("ToggleStand","Toggle")
+        local inv=modules and modules.Inventory
+        if not inv or type(inv.SetStandSummoned)~="function" then
+            return abort("Shared verified Stand summon controller is unavailable.")
+        end
+        local requested,requestInfo=inv:SetStandSummoned(true,c,function()
+            return Player.Character==c and not self._pilotStartCancelled
         end)
         if not requested then
-            return abort("Could not request Stand summon: "..tostring(requestError))
+            return abort("Could not confirm Stand summon: "..tostring(requestInfo))
         end
-        local waitOk,result=pcall(function() return c:WaitForChild("StandMorph",3) end)
-        stand=waitOk and result or nil
+        local deadline=os.clock()+3
+        repeat
+            if Player.Character~=c then break end
+            stand=c:FindFirstChild("StandMorph")
+            if stand then break end
+            task.wait(0.05)
+        until os.clock()>=deadline
     end
 
     if self._pilotStartCancelled then return abort("Pilot activation cancelled.") end
