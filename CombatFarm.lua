@@ -1,6 +1,6 @@
 -- =====================
 -- CombatFarm.lua
--- COMBAT-STANDFARM-20261201-R40-PUCCI-OPTION1-CALLBACK-FIX
+-- COMBAT-STANDFARM-20261201-R41-PUCCI-DIO-DIARY-SHOP-PREFLIGHT
 -- Unified combat: NPC and Quest farming.
 -- QUEST/COMBAT BUILD: R15-COMBAT-STABLE-LOCAL-DIALOGUE
 -- PLAYER TARGET BUILD: PLAYER-TARGET-20261127-R1
@@ -2744,6 +2744,66 @@ function CombatFarm:RunPucciGreenBabyQuest()
         return false,"Auto MIH is disabled"
     end
     if _inventory:Count("Green Baby")>0 then return true,"Green Baby already in inventory" end
+
+    -- Pucci's Green Baby chain requires the Heaven's Plan unlock item.
+    -- Buy it through the same verified Shop remote used by the MIH corpse-part stage.
+    local diaryName="Dio's Diary"
+    local diaryPrice=2500
+    if _inventory:Count(diaryName)<1 then
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH][Shop] Dio's Diary missing; checking shop purchase before opening Pucci")
+        local money=_inventory:GetMoney()
+        if money<diaryPrice then
+            local modules=_G.WhiteHubModules
+            local farm=modules and modules.Farm
+            if not farm or type(farm.FarmMoney)~="function" then
+                return false,("Dio's Diary is missing and the shop budget is unavailable: have $%d, need $%d")
+                    :format(money,diaryPrice)
+            end
+            local function moneyOwnerActive()
+                return standFarmModeActive()
+                    and _config:Get("StandFarmAutoMIH")==true
+                    and not _config:Get("FarmEnabled")
+            end
+            moduleLog("INFO",("[CombatFarm][StandFarm][MIH][Money] Funding Dio's Diary shop purchase: $%d / $%d")
+                :format(money,diaryPrice))
+            local funded,fundReason=farm:FarmMoney(moneyOwnerActive,diaryPrice)
+            if not funded or _inventory:GetMoney()<diaryPrice then
+                return false,"Could not fund Dio's Diary purchase: "..tostring(fundReason)
+            end
+        end
+
+        local retryAt=mihShopRetryAfter[diaryName] or 0
+        if tick()<retryAt then
+            return false,"Waiting for the previous Dio's Diary shop request to resolve; no duplicate purchase sent"
+        end
+        local beforeCount=_inventory:Count(diaryName)
+        local beforeMoney=_inventory:GetMoney()
+        local character=Player.Character
+        local remote=character and character:FindFirstChild("RemoteEvent")
+        if not remote or not remote:IsA("RemoteEvent") then
+            return false,"Character.RemoteEvent unavailable for Dio's Diary shop purchase"
+        end
+        mihShopRetryAfter[diaryName]=tick()+60
+        local requestOk,requestErr=pcall(function()
+            auditedFire(remote,"PurchaseShopItem",{ItemName="1x "..diaryName})
+        end)
+        if not requestOk then
+            return false,"Dio's Diary PurchaseShopItem request failed: "..tostring(requestErr)
+        end
+        local deadline=tick()+6.0
+        while tick()<deadline and Player.Character==character
+            and _inventory:Count(diaryName)<=beforeCount do
+            task.wait(0.1)
+        end
+        if _inventory:Count(diaryName)<=beforeCount then
+            local afterMoney=_inventory:GetMoney()
+            return false,("Dio's Diary shop result is unconfirmed (cash $%d -> $%d); holding a 60s duplicate-request guard")
+                :format(beforeMoney,afterMoney)
+        end
+        mihShopRetryAfter[diaryName]=nil
+        moduleLog("INFO","[CombatFarm][StandFarm][MIH][Shop] Dio's Diary purchased and confirmed in inventory")
+    end
+
     local token,reason=startStandFarmCombat("Pucci Green Baby chain — shared Quest/NPC combat")
     if not token then return false,reason end
     local success=false
