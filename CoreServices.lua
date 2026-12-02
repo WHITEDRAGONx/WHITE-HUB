@@ -1,5 +1,5 @@
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
--- CORE-SERVICES-20261201-R10-USER-SCOPED-MULTI-INSTANCE-STATE
+-- CORE-SERVICES-20261201-R11-ACCOUNT-PROFILE-CHECKPOINT-ISOLATION
 local Bundle = {}
 
 do
@@ -227,6 +227,23 @@ local function ApplyDefaults(data)
     return data
 end
 
+local ACCOUNT_PROGRESS_CHECKPOINTS = {
+    StandFarmMIHHeavenStarted = true,
+    StandFarmMIHGateAccepted = true,
+    StandFarmMIHDiscStarted = true,
+    StandFarmMIHBoneStarted = true,
+    StandFarmMIHDioQuestAccepted = true,
+    StandFarmMIHBaseBoneCount = true,
+    StandFarmMIHBaseDiscCount = true,
+}
+
+local function resetUnscopedProgressCheckpoints(data)
+    for key in pairs(ACCOUNT_PROGRESS_CHECKPOINTS) do
+        data[key] = nil
+    end
+    data.WhiteHubAccountProfileVersion = 1
+end
+
 function Config:Load()
     if _data then return true end
 
@@ -243,8 +260,8 @@ function Config:Load()
             return scoped, false
         end
 
-        -- One-time, read-only migration from the old shared file. All future
-        -- writes go only to this Roblox account's UserId-scoped file.
+        -- Import ordinary preferences once, but never copy progression
+        -- checkpoints whose account ownership is unknown in the old shared file.
         local legacy = readConfig(LEGACY_CONFIG_FILE)
         return legacy, type(legacy) == "table"
     end)
@@ -260,10 +277,19 @@ function Config:Load()
             or result.StandFarmKeepValuableSkin == nil
             or result.StandFarmKeepAnyShiny == nil
             or result.StandFarmTargets == nil or result.StandFarmSkinTargets == nil
+        local profileVersion = tonumber(result.WhiteHubAccountProfileVersion) or 0
+        local resetProgress = importedLegacy == true or profileVersion < 1
+
         _data = ApplyDefaults(result)
-        if importedLegacy or migrateStandFarm then self:Save() end
+        if resetProgress then
+            resetUnscopedProgressCheckpoints(_data)
+        end
+
+        if importedLegacy or migrateStandFarm or resetProgress then self:Save() end
         if importedLegacy then
-            print("[Config] Imported legacy shared settings into this UserId profile; future writes are isolated.")
+            print("[Config] Imported legacy preferences into this UserId profile; account progression checkpoints will be recovered from live inventory/objectives.")
+        elseif resetProgress then
+            print("[Config] Upgraded account profile; unscoped MIH progress checkpoints cleared for live-state recovery.")
         else
             print("[Config] Loaded account-scoped settings.")
         end
@@ -271,6 +297,7 @@ function Config:Load()
     end
 
     _data = ApplyDefaults({})
+    resetUnscopedProgressCheckpoints(_data)
     if not ok then
         warn("[Config] Failed to read config: " .. tostring(result))
     else
