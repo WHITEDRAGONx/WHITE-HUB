@@ -1627,6 +1627,78 @@ local function friendServerSet()
     return set
 end
 
+-- Alts on the same device share the executor workspace, so a short-lived claims file
+-- lets them avoid picking the same JobId at the same time (and API errors/429 from
+-- several clients on one IP are retried with jitter instead of aborting the hop).
+local CLAIMS_FILE = "WhiteHubServerClaims.json"
+local CLAIM_TTL = 180
+local function myClaimId() return tostring(Player and Player.UserId or "0") end
+
+local function readClaims()
+    local claims = {}
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(CLAIMS_FILE) then
+            local data = HttpService:JSONDecode(readfile(CLAIMS_FILE))
+            if type(data) == "table" then
+                local now = os.time()
+                for id, c in pairs(data) do
+                    if type(id) == "string" and type(c) == "table" and tonumber(c.t) and now - tonumber(c.t) <= CLAIM_TTL then
+                        claims[id] = { u = tostring(c.u), t = tonumber(c.t) }
+                    end
+                end
+            end
+        end
+    end)
+    return claims
+end
+
+local function writeClaims(claims)
+    pcall(function()
+        if type(writefile) == "function" then writefile(CLAIMS_FILE, HttpService:JSONEncode(claims)) end
+    end)
+end
+
+local function claimServer(id)
+    if type(writefile) ~= "function" or type(readfile) ~= "function" then return true end
+    local me = myClaimId()
+    local claims = readClaims()
+    if claims[id] and claims[id].u ~= me then return false end
+    claims[id] = { u = me, t = os.time() }
+    writeClaims(claims)
+    task.wait(0.3 + math.random() * 0.2) -- let a simultaneous alt write, then verify who kept it
+    local check = readClaims()[id]
+    return check ~= nil and check.u == me
+end
+
+local function releaseClaim(id)
+    pcall(function()
+        local claims = readClaims()
+        if claims[id] and claims[id].u == myClaimId() then
+            claims[id] = nil
+            writeClaims(claims)
+        end
+    end)
+end
+
+local function fetchServerPage(url, canContinue)
+    local lastErr = "unknown"
+    for attempt = 1, 3 do
+        local ok, site = pcall(function() return HttpService:JSONDecode(game:HttpGet(url)) end)
+        if ok and type(site) == "table" and type(site.data) == "table" then return site end
+        if not ok then lastErr = tostring(site)
+        elseif type(site) == "table" and site.errors then lastErr = "server list API returned errors (rate limit?)"
+        else lastErr = "unexpected server list response" end
+        if moduleLog then
+            moduleLog("WARN", "[ServerHop] Server list attempt " .. attempt .. "/3 failed: " .. lastErr)
+        end
+        if attempt < 3 then
+            task.wait(1.5 * attempt + math.random() * 1.5)
+            if canContinue and not canContinue() then break end
+        end
+    end
+    error("server list request failed: " .. lastErr, 0)
+end
+
 local function TPReturner(canContinue, onDestination)
     if canContinue and not canContinue() then
         lastHopFailureReason = "Owner/feature guard rejected the hop before server search"
@@ -1649,7 +1721,7 @@ local function TPReturner(canContinue, onDestination)
         Site = preparedSite
         preparedSite, preparedURL = nil, nil
     else
-        Site = HttpService:JSONDecode(game:HttpGet(url))
+        Site = fetchServerPage(url, canContinue)
     end
     -- HttpGet can yield: a Stop during the request must prevent the teleport.
     if canContinue and not canContinue() then
@@ -1669,6 +1741,8 @@ local function TPReturner(canContinue, onDestination)
         return false
     end
     local avoid = loadAvoidServers()
+    local claims = readClaims()
+    local me = myClaimId()
     local now = os.time()
     local visited = {}
     for i = 2, #AllIDs do visited[tostring(AllIDs[i])] = true end
@@ -1677,7 +1751,7 @@ local function TPReturner(canContinue, onDestination)
     -- almost-full ones (slot can vanish before arrival). Ties are shuffled so several
     -- hub users do not all pick the same server.
     local ranked = {}
-    local skipped = { seen = 0, friends = 0, avoid = 0, full = 0 }
+    local skipped = { seen = 0, friends = 0, avoid = 0, full = 0, claimed = 0 }
     for _, server in ipairs(Site.data or {}) do
         local id = tostring(server.id)
         local playing, maxPlayers = tonumber(server.playing), tonumber(server.maxPlayers)
@@ -1690,6 +1764,8 @@ local function TPReturner(canContinue, onDestination)
                 skipped.friends = skipped.friends + 1
             elseif avoid[id] and avoid[id] > now then
                 skipped.avoid = skipped.avoid + 1
+            elseif claims[id] and claims[id].u ~= me then
+                skipped.claimed = skipped.claimed + 1
             else
                 local tier = 3
                 if playing >= 2 and maxPlayers - playing >= 2 then tier = 1
@@ -1704,45 +1780,70 @@ local function TPReturner(canContinue, onDestination)
         return a.tie < b.tie
     end)
 
-    local pick = ranked[1]
-    if pick then
+    -- Randomize inside the lowest-population window so alts/users started together do
+    -- not all take the same server, then claim the pick so same-device alts avoid it.
+    local order = {}
+    if #ranked > 0 then
+        local tier = ranked[1].tier
+        local pool = {}
+        for _, c in ipairs(ranked) do
+            if c.tier == tier and #pool < 12 then pool[#pool + 1] = c end
+        end
+        for i = #pool, 2, -1 do
+            local j = math.random(1, i)
+            pool[i], pool[j] = pool[j], pool[i]
+        end
+        local inPool = {}
+        for _, c in ipairs(pool) do inPool[c.id] = true; order[#order + 1] = c end
+        for _, c in ipairs(ranked) do
+            if not inPool[c.id] and #order < 20 then order[#order + 1] = c end
+        end
+    end
+
+    for _, pick in ipairs(order) do
         local id = pick.id
         if canContinue and not canContinue() then
             lastHopFailureReason = "Owner/feature guard changed before destination selection"
             return false
         end
-        table.insert(AllIDs, id)
-        saveIds()
-        if canContinue and not canContinue() then
-            lastHopFailureReason = "Owner/feature guard changed after destination selection"
-            forgetServer(id)
-            return false
+        if claimServer(id) then -- yields briefly; re-check guard afterwards
+            if canContinue and not canContinue() then
+                lastHopFailureReason = "Owner/feature guard changed during destination claim"
+                releaseClaim(id)
+                return false
+            end
+            table.insert(AllIDs, id)
+            saveIds()
+            lastHopFailureReason = nil
+            if onDestination and not onDestination(id) then
+                -- Keep the specific reason set by the destination callback, if any.
+                lastHopFailureReason = lastHopFailureReason
+                    or "Destination callback rejected the server (transfer queue/guard not ready)"
+                forgetServer(id)
+                releaseClaim(id)
+                return false
+            end
+            if canContinue and not canContinue() then
+                lastHopFailureReason = "Owner/feature guard changed before teleport submission"
+                forgetServer(id)
+                releaseClaim(id)
+                return false
+            end
+            if moduleLog then
+                moduleLog("INFO", string.format(
+                    "[ServerHop] Selected %s (%d players, tier %d) of %d candidates; skipped seen=%d friends=%d avoid=%d claimed=%d full=%d",
+                    id, pick.playing, pick.tier, #ranked, skipped.seen, skipped.friends, skipped.avoid, skipped.claimed, skipped.full))
+            end
+            TeleportService:TeleportToPlaceInstance(PlaceID, id, Player)
+            lastHopFailureReason = "Teleport request submitted to " .. id
+            return true
+        else
+            skipped.claimed = skipped.claimed + 1
         end
-        lastHopFailureReason = nil
-        if onDestination and not onDestination(id) then
-            -- Keep the specific reason set by the destination callback, if any.
-            lastHopFailureReason = lastHopFailureReason
-                or "Destination callback rejected the server (transfer queue/guard not ready)"
-            forgetServer(id)
-            return false
-        end
-        if canContinue and not canContinue() then
-            lastHopFailureReason = "Owner/feature guard changed before teleport submission"
-            forgetServer(id)
-            return false
-        end
-        if moduleLog then
-            moduleLog("INFO", string.format(
-                "[ServerHop] Selected %s (%d players, tier %d) of %d candidates; skipped seen=%d friends=%d avoid=%d full=%d",
-                id, pick.playing, pick.tier, #ranked, skipped.seen, skipped.friends, skipped.avoid, skipped.full))
-        end
-        TeleportService:TeleportToPlaceInstance(PlaceID, id, Player)
-        lastHopFailureReason = "Teleport request submitted to " .. id
-        return true
     end
     lastHopFailureReason = string.format(
-        "No eligible server on this page (skipped: already-visited=%d, friends=%d, avoid-list=%d, full=%d)",
-        skipped.seen, skipped.friends, skipped.avoid, skipped.full)
+        "No eligible server on this page (skipped: already-visited=%d, friends=%d, avoid-list=%d, claimed-by-alt=%d, full=%d)",
+        skipped.seen, skipped.friends, skipped.avoid, skipped.claimed, skipped.full)
     return false
 end
 
