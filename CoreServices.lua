@@ -1561,8 +1561,15 @@ local function resetHourlyCacheIfNeeded()
     end
 end
 
+local searchOrder, orderRolled = "Asc", false
 local function serverListURL()
-    local url = "https://games.roblox.com/v1/games/" .. PlaceID .. "/servers/Public?sortOrder=Asc&limit=100"
+    -- A cursor is tied to its sort order, so the order is rolled only when a new search
+    -- starts (no cursor) and kept while paging; Prepare and TPReturner see the same value.
+    if foundAnything == "" and not orderRolled then
+        searchOrder = (math.random() < 0.5) and "Asc" or "Desc"
+        orderRolled = true
+    end
+    local url = "https://games.roblox.com/v1/games/" .. PlaceID .. "/servers/Public?sortOrder=" .. searchOrder .. "&limit=100"
     if foundAnything ~= "" then url = url .. "&cursor=" .. foundAnything end
     return url
 end
@@ -1630,6 +1637,9 @@ end
 -- Alts on the same device share the executor workspace, so a short-lived claims file
 -- lets them avoid picking the same JobId at the same time (and API errors/429 from
 -- several clients on one IP are retried with jitter instead of aborting the hop).
+-- Pure random selection: no size preference. Extra server-list pages walked per fresh
+-- search (0..N, each costs one API request); 0 disables the extra pages.
+local MAX_EXTRA_PAGES = 2
 local CLAIMS_FILE = "WhiteHubServerClaims.json"
 local CLAIM_TTL = 180
 local function myClaimId() return tostring(Player and Player.UserId or "0") end
@@ -1706,7 +1716,9 @@ local function TPReturner(canContinue, onDestination)
     end
     resetHourlyCacheIfNeeded()
 
+    local freshSearch = (foundAnything == "")
     local url = serverListURL()
+    if freshSearch then orderRolled = false end -- next new search rolls a new order
     -- Never duplicate an in-flight API request, but do not expire an AFK
     -- AutoPrestige/Stand Farm hop merely because the prefetched server-list request is slow.
     while prepareBusy do
@@ -1734,6 +1746,31 @@ local function TPReturner(canContinue, onDestination)
         foundAnything = ""
     end
 
+    -- Medium/large servers live on later pages (sortOrder=Asc). On a fresh search, walk a
+    -- random 0..MAX_EXTRA_PAGES more pages and merge them so those servers can be picked too.
+    local servers = {}
+    for _, server in ipairs(Site.data or {}) do servers[#servers + 1] = server end
+    if freshSearch and MAX_EXTRA_PAGES > 0 then
+        local roll = math.random()
+        local extra = roll < 0.45 and 0 or (roll < 0.80 and 1 or 2)
+        extra = math.min(extra, MAX_EXTRA_PAGES)
+        for _ = 1, extra do
+            if foundAnything == "" then break end
+            local okPage, page = pcall(fetchServerPage, serverListURL(), canContinue)
+            if not okPage then break end -- keep what page 1 gave; do not abort the hop
+            if canContinue and not canContinue() then
+                lastHopFailureReason = "Owner/feature guard changed while reading extra server pages"
+                return false
+            end
+            for _, server in ipairs(page.data) do servers[#servers + 1] = server end
+            if page.nextPageCursor and page.nextPageCursor ~= "null" then
+                foundAnything = page.nextPageCursor
+            else
+                foundAnything = ""
+            end
+        end
+    end
+
     local currentJob = tostring(game.JobId)
     local friendJobs = friendServerSet() -- may yield
     if canContinue and not canContinue() then
@@ -1747,15 +1784,16 @@ local function TPReturner(canContinue, onDestination)
     local visited = {}
     for i = 2, #AllIDs do visited[tostring(AllIDs[i])] = true end
 
-    -- Rank: fewest players first, but not 0-1 player servers (often closing) and not
-    -- almost-full ones (slot can vanish before arrival). Ties are shuffled so several
-    -- hub users do not all pick the same server.
+    -- Candidates: any public server with a free slot that is not the current one, not
+    -- visited this hour, not a friend's, not on the avoid-list and not claimed by an alt.
     local ranked = {}
     local skipped = { seen = 0, friends = 0, avoid = 0, full = 0, claimed = 0 }
-    for _, server in ipairs(Site.data or {}) do
+    local listed = {}
+    for _, server in ipairs(servers) do
         local id = tostring(server.id)
         local playing, maxPlayers = tonumber(server.playing), tonumber(server.maxPlayers)
-        if playing and maxPlayers and id ~= currentJob then
+        if playing and maxPlayers and id ~= currentJob and not listed[id] then
+            listed[id] = true
             if maxPlayers <= playing then
                 skipped.full = skipped.full + 1
             elseif visited[id] then
@@ -1767,37 +1805,18 @@ local function TPReturner(canContinue, onDestination)
             elseif claims[id] and claims[id].u ~= me then
                 skipped.claimed = skipped.claimed + 1
             else
-                local tier = 3
-                if playing >= 2 and maxPlayers - playing >= 2 then tier = 1
-                elseif playing >= 1 then tier = 2 end
-                ranked[#ranked + 1] = { id = id, playing = playing, tier = tier, tie = math.random() }
+                ranked[#ranked + 1] = { id = id, playing = playing, maxPlayers = maxPlayers }
             end
         end
     end
-    table.sort(ranked, function(a, b)
-        if a.tier ~= b.tier then return a.tier < b.tier end
-        if a.playing ~= b.playing then return a.playing < b.playing end
-        return a.tie < b.tie
-    end)
-
-    -- Randomize inside the lowest-population window so alts/users started together do
-    -- not all take the same server, then claim the pick so same-device alts avoid it.
+    -- Uniform random order over every eligible server (any size, at least one free slot).
+    for i = #ranked, 2, -1 do
+        local j = math.random(1, i)
+        ranked[i], ranked[j] = ranked[j], ranked[i]
+    end
     local order = {}
-    if #ranked > 0 then
-        local tier = ranked[1].tier
-        local pool = {}
-        for _, c in ipairs(ranked) do
-            if c.tier == tier and #pool < 12 then pool[#pool + 1] = c end
-        end
-        for i = #pool, 2, -1 do
-            local j = math.random(1, i)
-            pool[i], pool[j] = pool[j], pool[i]
-        end
-        local inPool = {}
-        for _, c in ipairs(pool) do inPool[c.id] = true; order[#order + 1] = c end
-        for _, c in ipairs(ranked) do
-            if not inPool[c.id] and #order < 20 then order[#order + 1] = c end
-        end
+    for _, c in ipairs(ranked) do
+        if #order < 20 then order[#order + 1] = c end
     end
 
     for _, pick in ipairs(order) do
@@ -1831,8 +1850,8 @@ local function TPReturner(canContinue, onDestination)
             end
             if moduleLog then
                 moduleLog("INFO", string.format(
-                    "[ServerHop] Selected %s (%d players, tier %d) of %d candidates; skipped seen=%d friends=%d avoid=%d claimed=%d full=%d",
-                    id, pick.playing, pick.tier, #ranked, skipped.seen, skipped.friends, skipped.avoid, skipped.claimed, skipped.full))
+                    "[ServerHop] Selected %s (%d/%d players) of %d candidates; skipped seen=%d friends=%d avoid=%d claimed=%d full=%d",
+                    id, pick.playing, pick.maxPlayers, #ranked, skipped.seen, skipped.friends, skipped.avoid, skipped.claimed, skipped.full))
             end
             TeleportService:TeleportToPlaceInstance(PlaceID, id, Player)
             lastHopFailureReason = "Teleport request submitted to " .. id
