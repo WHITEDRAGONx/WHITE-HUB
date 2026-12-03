@@ -1568,6 +1568,64 @@ local function serverListURL()
 end
 
 local lastHopFailureReason = nil
+local moduleLog -- assigned below; forward-declared so selection helpers can log
+
+-- ===== Destination filters (friends / avoid-list) =====
+-- The public server list only exposes id/playing/maxPlayers/ping/playerTokens, so
+-- other players' identities (friends, exploiters) cannot be read before joining.
+-- Friends are excluded through Player:GetFriendsOnline() (GameId == JobId); known-bad
+-- JobIds are kept in a local 24h avoid-list. Both are best-effort and never block a hop
+-- when the API is unavailable.
+local AVOID_SERVERS_FILE = (SERVER_HISTORY_FILE:gsub("NotSameServers", "AvoidServers"))
+local AVOID_TTL = 24 * 3600
+local avoidServers, avoidLoaded = {}, false
+local friendCache, friendCacheAt, friendWarned = {}, 0, false
+
+local function loadAvoidServers()
+    if avoidLoaded then return avoidServers end
+    avoidLoaded = true
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(AVOID_SERVERS_FILE) then
+            local data = HttpService:JSONDecode(readfile(AVOID_SERVERS_FILE))
+            if type(data) == "table" then
+                local now = os.time()
+                for id, expiry in pairs(data) do
+                    if type(id) == "string" and tonumber(expiry) and tonumber(expiry) > now then
+                        avoidServers[id] = tonumber(expiry)
+                    end
+                end
+            end
+        end
+    end)
+    return avoidServers
+end
+
+local function saveAvoidServers()
+    pcall(function()
+        if type(writefile) == "function" then
+            writefile(AVOID_SERVERS_FILE, HttpService:JSONEncode(avoidServers))
+        end
+    end)
+end
+
+local function friendServerSet()
+    if friendCacheAt > 0 and tick() - friendCacheAt <= 45 then return friendCache end
+    local set = {}
+    local ok, list = pcall(function() return Player:GetFriendsOnline(200) end)
+    if ok and type(list) == "table" then
+        for _, friend in ipairs(list) do
+            local jobId = type(friend) == "table" and friend.GameId or nil
+            if jobId ~= nil and tostring(jobId) ~= "" then set[tostring(jobId)] = true end
+        end
+        friendCache, friendCacheAt = set, tick()
+    elseif not friendWarned then
+        friendWarned = true
+        if moduleLog then
+            moduleLog("WARN", "[ServerHop] GetFriendsOnline unavailable; friend-server filter inactive")
+        end
+    end
+    return set
+end
 
 local function TPReturner(canContinue, onDestination)
     if canContinue and not canContinue() then
@@ -1604,55 +1662,93 @@ local function TPReturner(canContinue, onDestination)
         foundAnything = ""
     end
 
+    local currentJob = tostring(game.JobId)
+    local friendJobs = friendServerSet() -- may yield
+    if canContinue and not canContinue() then
+        lastHopFailureReason = "Owner/feature guard changed during friend-server lookup"
+        return false
+    end
+    local avoid = loadAvoidServers()
+    local now = os.time()
+    local visited = {}
+    for i = 2, #AllIDs do visited[tostring(AllIDs[i])] = true end
+
+    -- Rank: fewest players first, but not 0-1 player servers (often closing) and not
+    -- almost-full ones (slot can vanish before arrival). Ties are shuffled so several
+    -- hub users do not all pick the same server.
+    local ranked = {}
+    local skipped = { seen = 0, friends = 0, avoid = 0, full = 0 }
     for _, server in ipairs(Site.data or {}) do
         local id = tostring(server.id)
-        if tonumber(server.maxPlayers) > tonumber(server.playing) then
-            local seen = false
-            for i = 2, #AllIDs do
-                if tostring(AllIDs[i]) == id then
-                    seen = true
-                    break
-                end
-            end
-
-            if not seen and id ~= tostring(game.JobId) then
-                if canContinue and not canContinue() then
-                    lastHopFailureReason = "Owner/feature guard changed before destination selection"
-                    return false
-                end
-                table.insert(AllIDs, id)
-                saveIds()
-                if canContinue and not canContinue() then
-                    lastHopFailureReason = "Owner/feature guard changed after destination selection"
-                    forgetServer(id)
-                    return false
-                end
-                lastHopFailureReason = nil
-                if onDestination and not onDestination(id) then
-                    -- Keep the specific reason set by the destination callback, if any.
-                    lastHopFailureReason = lastHopFailureReason
-                        or "Destination callback rejected the server (transfer queue/guard not ready)"
-                    forgetServer(id)
-                    return false
-                end
-                if canContinue and not canContinue() then
-                    lastHopFailureReason = "Owner/feature guard changed before teleport submission"
-                    forgetServer(id)
-                    return false
-                end
-                TeleportService:TeleportToPlaceInstance(PlaceID, id, Player)
-                lastHopFailureReason = "Teleport request submitted to " .. id
-                return true
+        local playing, maxPlayers = tonumber(server.playing), tonumber(server.maxPlayers)
+        if playing and maxPlayers and id ~= currentJob then
+            if maxPlayers <= playing then
+                skipped.full = skipped.full + 1
+            elseif visited[id] then
+                skipped.seen = skipped.seen + 1
+            elseif friendJobs[id] then
+                skipped.friends = skipped.friends + 1
+            elseif avoid[id] and avoid[id] > now then
+                skipped.avoid = skipped.avoid + 1
+            else
+                local tier = 3
+                if playing >= 2 and maxPlayers - playing >= 2 then tier = 1
+                elseif playing >= 1 then tier = 2 end
+                ranked[#ranked + 1] = { id = id, playing = playing, tier = tier, tie = math.random() }
             end
         end
     end
-    lastHopFailureReason = "No eligible different public server with a free slot was found on this page"
+    table.sort(ranked, function(a, b)
+        if a.tier ~= b.tier then return a.tier < b.tier end
+        if a.playing ~= b.playing then return a.playing < b.playing end
+        return a.tie < b.tie
+    end)
+
+    local pick = ranked[1]
+    if pick then
+        local id = pick.id
+        if canContinue and not canContinue() then
+            lastHopFailureReason = "Owner/feature guard changed before destination selection"
+            return false
+        end
+        table.insert(AllIDs, id)
+        saveIds()
+        if canContinue and not canContinue() then
+            lastHopFailureReason = "Owner/feature guard changed after destination selection"
+            forgetServer(id)
+            return false
+        end
+        lastHopFailureReason = nil
+        if onDestination and not onDestination(id) then
+            -- Keep the specific reason set by the destination callback, if any.
+            lastHopFailureReason = lastHopFailureReason
+                or "Destination callback rejected the server (transfer queue/guard not ready)"
+            forgetServer(id)
+            return false
+        end
+        if canContinue and not canContinue() then
+            lastHopFailureReason = "Owner/feature guard changed before teleport submission"
+            forgetServer(id)
+            return false
+        end
+        if moduleLog then
+            moduleLog("INFO", string.format(
+                "[ServerHop] Selected %s (%d players, tier %d) of %d candidates; skipped seen=%d friends=%d avoid=%d full=%d",
+                id, pick.playing, pick.tier, #ranked, skipped.seen, skipped.friends, skipped.avoid, skipped.full))
+        end
+        TeleportService:TeleportToPlaceInstance(PlaceID, id, Player)
+        lastHopFailureReason = "Teleport request submitted to " .. id
+        return true
+    end
+    lastHopFailureReason = string.format(
+        "No eligible server on this page (skipped: already-visited=%d, friends=%d, avoid-list=%d, full=%d)",
+        skipped.seen, skipped.friends, skipped.avoid, skipped.full)
     return false
 end
 
 local _runtimeLog = nil
 local _rawPrint, _rawWarn = print, warn
-local function moduleLog(level, ...)
+function moduleLog(level, ...)
     if _runtimeLog and type(_runtimeLog.Write) == "function" then
         pcall(_runtimeLog.Write, _runtimeLog, level, "ServerHop", ...)
     end
@@ -1679,6 +1775,7 @@ function ServerHop:Prepare()
         prepareBusy = false
         if ok and type(site) == "table" and type(site.data) == "table" then
             preparedSite, preparedURL, preparedAt = site, url, tick()
+            pcall(friendServerSet) -- warm the friend cache while Merchant work is running
         else
             moduleLog("WARN", "[ServerHop] Server list preparation failed; Hop will use its normal request")
         end
@@ -1934,6 +2031,17 @@ end
 function ServerHop:Hop(canContinue, onDestination)
     -- Mandatory CleanHop: no classic/dirty server-transfer path remains.
     return self:CleanHop(canContinue,onDestination)
+end
+
+-- Add a JobId (default: the current server) to the 24h avoid-list so no hop picks it again.
+function ServerHop:MarkBad(jobId, reason)
+    local id = tostring(jobId or game.JobId)
+    if id == "" then return false end
+    loadAvoidServers()
+    avoidServers[id] = os.time() + AVOID_TTL
+    saveAvoidServers()
+    moduleLog("INFO", "[ServerHop] Avoid-list: " .. id .. " (" .. tostring(reason or "marked") .. ")")
+    return true
 end
 
 function ServerHop:Rejoin()
