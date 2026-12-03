@@ -153,6 +153,13 @@ end
 local function eventModeEnabled()
     return _config and _config:Get("EventItemsFarmEnabled") == true
 end
+-- StandFarmEnabled is a persistent INTENT: StandFarm logs "remains ON while Item Farm owns
+-- collection". Stand only owns the character when Item Farm is OFF, so Item Farm hops and
+-- Jack checkpoints must not be blocked by the saved intent alone.
+local function standOwnsCollection()
+    return _config ~= nil and _config:Get("StandFarmEnabled") == true
+        and _config:Get("FarmEnabled") ~= true
+end
 local function eventModeReady()
     return eventModeEnabled() and not stopRequested
         and _config:Get("FarmEnabled") ~= true
@@ -536,7 +543,7 @@ local function DoHop()
     if manualSellBusy or stopRequested or not _config:Get("FarmEnabled") then return end
     local hopRequested, hopReason = _serverHop:Hop(function()
         return not stopRequested and not manualSellBusy and _config:Get("FarmEnabled")
-            and not _config:Get("AutoPrestige") and not _config:Get("StandFarmEnabled")
+            and not _config:Get("AutoPrestige") and not standOwnsCollection()
     end)
     -- A refused hop (API error, no eligible server) must not stall a full dry timeout;
     -- retry in ~5s. A hop already in flight keeps the normal wait.
@@ -563,7 +570,7 @@ end
 local function startupFarmActive()
     if eventModeEnabled() then return eventModeReady() end
     return _config:Get("FarmEnabled") == true and not stopRequested
-        and not _config:Get("AutoPrestige") and not _config:Get("StandFarmEnabled")
+        and not _config:Get("AutoPrestige") and not standOwnsCollection()
         and not _config:Get("QuestFarmEnabled") and not _config:Get("NPCFarmEnabled")
         and not prestigePending()
 end
@@ -923,7 +930,7 @@ runAutoHalloween=function(source)
     if not (_halloween and _config) or halloweenTradeBusy or collectBusy or manualSellBusy
         or sellBusy or restockBusy or prestigeSaleBusy or startupBusy or stopRequested
         or prestigePending() then return false end
-    if _config:Get("StandFarmEnabled") or _config:Get("QuestFarmEnabled")
+    if standOwnsCollection() or _config:Get("QuestFarmEnabled")
         or _config:Get("NPCFarmEnabled") or _config:Get("AutoPrestige") then return false end
     if source=="event-farm" and not eventModeReady() then return false end
     if source=="farm-checkpoint" and
