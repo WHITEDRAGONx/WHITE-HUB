@@ -2569,6 +2569,76 @@ local function candies()
     return total,counts
 end
 function Trade:GetCandyTotal() return candies() end
+-- Jack's own result page ("You now have N points") is a verified balance even when the
+-- client exposes no point stat. The last such value is remembered per account (file) and
+-- is cleared whenever a purchase cannot be confirmed.
+local HttpService=game:GetService("HttpService")
+local POINTS_FILE="WhiteHubHalloweenPoints_"..string.format("%.0f",tonumber(Player.UserId) or 0)..".json"
+local POINTS_MAX_AGE=14*24*3600
+local rememberedPoints=nil
+local rememberedLoaded=false
+local function savePoints()
+    pcall(function()
+        if type(writefile)~="function" then return end
+        if rememberedPoints then
+            writefile(POINTS_FILE,HttpService:JSONEncode(rememberedPoints))
+        else
+            writefile(POINTS_FILE,"{}")
+        end
+    end)
+end
+local function loadRememberedPoints()
+    if rememberedLoaded then return rememberedPoints end
+    rememberedLoaded=true
+    pcall(function()
+        if type(isfile)=="function" and type(readfile)=="function" and isfile(POINTS_FILE) then
+            local data=HttpService:JSONDecode(readfile(POINTS_FILE))
+            if type(data)=="table" and tonumber(data.value) and tonumber(data.at)
+                and os.time()-tonumber(data.at)<=POINTS_MAX_AGE then
+                rememberedPoints={value=tonumber(data.value),at=tonumber(data.at)}
+            end
+        end
+    end)
+    return rememberedPoints
+end
+local function rememberPoints(value,source)
+    loadRememberedPoints()
+    local changed=not rememberedPoints or rememberedPoints.value~=value
+    rememberedPoints={value=value,at=os.time()}
+    if changed then
+        savePoints()
+        log("INFO","[Balance] Event points="..tostring(value).." source="..tostring(source))
+    end
+end
+local function forgetPoints(reason)
+    loadRememberedPoints()
+    if rememberedPoints then
+        rememberedPoints=nil
+        savePoints()
+        log("WARN","[Balance] Remembered event points cleared: "..tostring(reason))
+    end
+end
+local function parsePointsText(text)
+    if type(text)~="string" then return nil end
+    local t=(text:lower():gsub("<[^>]->",""))
+    local digits=t:match("you now have%s+([%d,%.]+)%s*point")
+    if not digits then return nil end
+    local n=tonumber((digits:gsub("[,%.]","")))
+    if n and n>=0 and n==math.floor(n) then return n end
+    return nil
+end
+-- Reads the balance from the exact Jack dialogue opened by this module, if it shows one.
+local function scanJackPoints()
+    local gui=activeJackGui
+    if not gui or not gui.Parent then return nil end
+    for _,node in ipairs(gui:GetDescendants()) do
+        if node:IsA("TextLabel") or node:IsA("TextButton") or node:IsA("TextBox") then
+            local n=parsePointsText(node.Text)
+            if n then return n end
+        end
+    end
+    return nil
+end
 -- Only explicitly named event/candy point balances qualify; generic skill points do not.
 -- Prefer a real event-specific numeric value; never confuse combat or skill points.
 local function observedPoints()
@@ -2603,6 +2673,14 @@ end
 function Trade:GetPoints()
     return observedPoints()
 end
+-- Live stat first; otherwise the last balance Jack himself reported ("You now have N points").
+function Trade:GetVerifiedPoints()
+    local live,path=observedPoints()
+    if live then return live,path end
+    loadRememberedPoints()
+    if rememberedPoints then return rememberedPoints.value,"Jack message (last seen)" end
+    return nil
+end
 -- Read-only gate for the user's one-time auto-buy authorization. Being armed
 -- does not authorize guessing a balance or repeating an unresolved purchase.
 function Trade:AutoBuyReadiness()
@@ -2619,15 +2697,17 @@ function Trade:AutoBuyReadiness()
         end
     end
     if not price then return false,"Select a listed reward before enabling Auto Buy" end
-    local points=self:GetPoints()
-    if points==nil then return false,"Waiting for verified Halloween event points" end
+    local points=self:GetVerifiedPoints()
+    if points==nil then
+        return false,"Waiting for verified Halloween event points: finish one candy turn-in so Jack reports your balance"
+    end
     if points<price then
         return false,("Waiting for event points: %d/%d"):format(points,price)
     end
     return true,("Enough verified points: %d/%d"):format(points,price)
 end
 function Trade:InspectPoints()
-    local found,path=self:GetPoints()
+    local found,path=self:GetVerifiedPoints()
     if found then
         log("INFO","[Balance] Event points="..tostring(found).." source="..tostring(path))
         return true,("Verified event point balance: %d"):format(found)
@@ -2925,6 +3005,8 @@ local function jackFinalPageState(owned)
             local t=clean(node.Text)
             if t:find("you now have",1,true) and t:find("point",1,true) then
                 textVerified=true
+                local n=parsePointsText(node.Text)
+                if n then rememberPoints(n,"Jack final page") end
                 break
             end
         end
@@ -3119,7 +3201,7 @@ function Trade:BuySelectedReward(source)
             if itemSelection==full then chosen=entry;price=entry.price;label=name;break end
         end
         if not chosen then return false,"Choose a reward from the verified preview first" end
-        local points,path=self:GetPoints()
+        local points,path=self:GetVerifiedPoints()
         if not points then
             log("WARN","[Buy] No verified Halloween point balance; abort before selecting an item")
             self:InspectPoints()
@@ -3138,7 +3220,7 @@ function Trade:BuySelectedReward(source)
         if not selected then return false,route end
         local itemChoice=awaitOption(chosen.option,label.." - "..tostring(price),6)
         if not itemChoice then return false,"Reward/price page changed; stopped without buying" end
-        local currentPoints=self:GetPoints()
+        local currentPoints=self:GetVerifiedPoints()
         if currentPoints~=points then return false,"Point balance changed during navigation; purchase cancelled" end
         -- This may spend points immediately. One explicit action; never press
         -- unknown confirmation screens and never retry an uncertain transaction.
@@ -3151,13 +3233,15 @@ function Trade:BuySelectedReward(source)
         log("INFO",("[Buy] Requested once: %s for %d points via %s"):format(label,price,route))
         local deadline=tick()+6
         while tick()<deadline do
-            local after=self:GetPoints()
+            local after=self:GetPoints() or scanJackPoints()
             if after and after<=points-price then
+                rememberPoints(after,"Jack purchase result")
                 log("INFO",("[Buy] Point deduction confirmed: %s -> %s, reward=%s"):format(points,after,label))
                 return true,"Purchased "..label.."; point deduction confirmed"
             end
             task.wait(0.2)
         end
+        forgetPoints("purchase deduction not verified")
         blockedUntilReload=true
         log("WARN","[Buy] Item selection sent, but point deduction not verified. No retry or confirmation click.")
         return false,"Purchase result unresolved. Check inventory/points manually; no retry this runtime"
