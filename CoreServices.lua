@@ -1132,9 +1132,16 @@ local Webhook = {}
 local _config = nil
 local _runtimeLog = nil
 
+local startCandyWatch, stopCandyWatch -- assigned below (need Send/log)
+
 function Webhook:Init(Modules)
     _config = Modules.Config
     _runtimeLog = Modules.RuntimeLog
+    if startCandyWatch then pcall(startCandyWatch) end
+end
+
+function Webhook:Destroy()
+    if stopCandyWatch then pcall(stopCandyWatch) end
 end
 
 local function log(level, message)
@@ -1183,6 +1190,115 @@ local function Send(message, safeResult)
         log("ERROR", "Discord webhook failed: " .. tostring(err))
     end
     return ok
+end
+
+-- ===== Event candy cap notification =====
+-- One Discord message when a candy color reaches its inventory cap (or all four do).
+-- Only transitions seen during this session notify: candy already at the cap when the
+-- hub loads is recorded silently, so reloads/Clean Hops do not repeat the message.
+local CANDY_NAMES = { "Yellow Candy", "Blue Candy", "Green Candy", "Red Candy" }
+-- 45 per color (YBA wiki/Trello). Whether the 2x Inventory gamepass raises candy caps is
+-- unconfirmed; set this to 90 if it does for your account.
+local CANDY_CAP = 45
+local candyConns, candyCharConn = {}, nil
+local candyEpoch, candyState, candyCheckQueued = 0, {}, false
+
+local function countCandy(name)
+    local n = 0
+    local function scan(container)
+        if not container then return end
+        for _, tool in ipairs(container:GetChildren()) do
+            if tool:IsA("Tool") and tool.Name == name then n = n + 1 end
+        end
+    end
+    scan(Player:FindFirstChild("Backpack"))
+    scan(Player.Character)
+    return n
+end
+
+function Webhook:SendCandyMax(newlyFull, counts, total, atCap)
+    local lines = {}
+    for _, name in ipairs(CANDY_NAMES) do
+        lines[#lines + 1] = name .. ": `" .. tostring(counts[name]) .. "/" .. CANDY_CAP .. "`"
+    end
+    local header = (atCap == #CANDY_NAMES)
+        and "🏁 **All Halloween candy at maximum!**"
+        or ("🍬 **" .. table.concat(newlyFull, ", ") .. " at maximum!**")
+    Send(
+        header .. "\nPlayer: `" .. Player.Name .. "`\n"
+        .. table.concat(lines, "\n")
+        .. "\nTotal: `" .. tostring(total) .. "/" .. (CANDY_CAP * #CANDY_NAMES) .. "`"
+    )
+end
+
+local function checkCandyCaps(silent)
+    local counts, total, atCap, newlyFull = {}, 0, 0, {}
+    for _, name in ipairs(CANDY_NAMES) do
+        local n = countCandy(name)
+        counts[name] = n
+        total = total + n
+        if n >= CANDY_CAP then
+            atCap = atCap + 1
+            if not candyState[name] then
+                candyState[name] = true
+                newlyFull[#newlyFull + 1] = name
+            end
+        else
+            candyState[name] = nil
+        end
+    end
+    if silent or #newlyFull == 0 then return end
+    log("INFO", "Candy cap reached: " .. table.concat(newlyFull, ", "))
+    task.spawn(function() pcall(Webhook.SendCandyMax, Webhook, newlyFull, counts, total, atCap) end)
+end
+
+local function queueCandyCheck()
+    if candyCheckQueued then return end
+    candyCheckQueued = true
+    local epoch = candyEpoch
+    task.delay(0.6, function()
+        candyCheckQueued = false
+        if epoch == candyEpoch then pcall(checkCandyCaps, false) end
+    end)
+end
+
+local function disconnectCandyContainers()
+    for _, connection in ipairs(candyConns) do pcall(function() connection:Disconnect() end) end
+    table.clear(candyConns)
+end
+
+local function connectCandyContainers()
+    disconnectCandyContainers()
+    for _, container in ipairs({ Player:FindFirstChild("Backpack"), Player.Character }) do
+        if container then
+            table.insert(candyConns, container.ChildAdded:Connect(queueCandyCheck))
+            table.insert(candyConns, container.ChildRemoved:Connect(queueCandyCheck))
+        end
+    end
+end
+
+startCandyWatch = function()
+    candyEpoch = candyEpoch + 1
+    local epoch = candyEpoch
+    table.clear(candyState)
+    pcall(checkCandyCaps, true)
+    connectCandyContainers()
+    if candyCharConn then pcall(function() candyCharConn:Disconnect() end) end
+    candyCharConn = Player.CharacterAdded:Connect(function()
+        -- Respawn moves tools out and back in: rewire and re-baseline silently.
+        task.wait(1)
+        if epoch ~= candyEpoch then return end
+        connectCandyContainers()
+        task.delay(3, function()
+            if epoch == candyEpoch then pcall(checkCandyCaps, true) end
+        end)
+    end)
+end
+
+stopCandyWatch = function()
+    candyEpoch = candyEpoch + 1
+    disconnectCandyContainers()
+    if candyCharConn then pcall(function() candyCharConn:Disconnect() end); candyCharConn = nil end
 end
 
 local function resultText(value, limit)
