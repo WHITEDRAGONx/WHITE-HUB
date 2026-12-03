@@ -23,6 +23,7 @@ local _modules = nil
 
 local SpawnedItems    = {}
 local ItemSpawnFolder = nil
+local NO_ITEM_TIMEOUT = 20 -- Seconds without a confirmed item before a dry-server hop (README: 20s).
 local STAND_NO_SPAWN_HOP_AFTER = 7 -- Stand Auto Restock changes server quickly when a required roll item is absent.
 local STAND_NO_PROGRESS_HOP_AFTER = 12 -- Also hop if the required spawn exists but cannot produce confirmed inventory progress.
 local STAND_HOP_RETRY_INTERVAL = 12 -- On failed/unavailable transfer, stay here and retry at this interval.
@@ -533,11 +534,17 @@ local function DoHop()
     -- observe updated candy/point state and process a separately armed reward.
     if runAutoHalloween and runAutoHalloween("farm-checkpoint") then return end
     if manualSellBusy or stopRequested or not _config:Get("FarmEnabled") then return end
-    _serverHop:Hop(function()
+    local hopRequested, hopReason = _serverHop:Hop(function()
         return not stopRequested and not manualSellBusy and _config:Get("FarmEnabled")
             and not _config:Get("AutoPrestige") and not _config:Get("StandFarmEnabled")
     end)
-    lastItemTime = tick()
+    -- A refused hop (API error, no eligible server) must not stall a full dry timeout;
+    -- retry in ~5s. A hop already in flight keeps the normal wait.
+    if hopRequested == false and not tostring(hopReason):find("already busy", 1, true) then
+        lastItemTime = tick() - math.max(0, NO_ITEM_TIMEOUT - 5)
+    else
+        lastItemTime = tick()
+    end
 end
 
 local function SetupWebhookListener()
@@ -1028,8 +1035,12 @@ local function runEventCycle()
                 lastItemTime = tick()
             else
                 moduleLog("INFO", "[EventFarm] Server dry; hopping without selling or buying.")
-                _serverHop:Hop(function() return eventModeReady() end)
-                lastItemTime = tick()
+                local hopRequested, hopReason = _serverHop:Hop(function() return eventModeReady() end)
+                if hopRequested == false and not tostring(hopReason):find("already busy", 1, true) then
+                    lastItemTime = tick() - math.max(0, NO_ITEM_TIMEOUT - 5)
+                else
+                    lastItemTime = tick()
+                end
             end
         end
         task.wait(0.7)
