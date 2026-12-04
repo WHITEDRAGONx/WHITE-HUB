@@ -1193,7 +1193,7 @@ local function Send(message, safeResult)
 end
 
 -- ===== Event candy cap notification =====
--- One Discord message when a candy color reaches its inventory cap (or all four do).
+-- One Discord message when ALL four candy colors reach their inventory cap.
 -- Only transitions seen during this session notify: candy already at the cap when the
 -- hub loads is recorded silently, so reloads/Clean Hops do not repeat the message.
 local CANDY_NAMES = { "Yellow Candy", "Blue Candy", "Green Candy", "Red Candy" }
@@ -1201,7 +1201,7 @@ local CANDY_NAMES = { "Yellow Candy", "Blue Candy", "Green Candy", "Red Candy" }
 -- unconfirmed; set this to 90 if it does for your account.
 local CANDY_CAP = 45
 local candyConns, candyCharConn = {}, nil
-local candyEpoch, candyState, candyCheckQueued = 0, {}, false
+local candyEpoch, candyAllFull, candyCheckQueued = 0, false, false
 
 local function countCandy(name)
     local n = 0
@@ -1216,40 +1216,32 @@ local function countCandy(name)
     return n
 end
 
-function Webhook:SendCandyMax(newlyFull, counts, total, atCap)
+function Webhook:SendCandyMax(counts, total)
     local lines = {}
     for _, name in ipairs(CANDY_NAMES) do
         lines[#lines + 1] = name .. ": `" .. tostring(counts[name]) .. "/" .. CANDY_CAP .. "`"
     end
-    local header = (atCap == #CANDY_NAMES)
-        and "🏁 **All Halloween candy at maximum!**"
-        or ("🍬 **" .. table.concat(newlyFull, ", ") .. " at maximum!**")
     Send(
-        header .. "\nPlayer: `" .. Player.Name .. "`\n"
+        "🏁 **All Halloween candy at maximum!**\nPlayer: `" .. Player.Name .. "`\n"
         .. table.concat(lines, "\n")
         .. "\nTotal: `" .. tostring(total) .. "/" .. (CANDY_CAP * #CANDY_NAMES) .. "`"
     )
 end
 
 local function checkCandyCaps(silent)
-    local counts, total, atCap, newlyFull = {}, 0, 0, {}
+    local counts, total, atCap = {}, 0, 0
     for _, name in ipairs(CANDY_NAMES) do
         local n = countCandy(name)
         counts[name] = n
         total = total + n
-        if n >= CANDY_CAP then
-            atCap = atCap + 1
-            if not candyState[name] then
-                candyState[name] = true
-                newlyFull[#newlyFull + 1] = name
-            end
-        else
-            candyState[name] = nil
-        end
+        if n >= CANDY_CAP then atCap = atCap + 1 end
     end
-    if silent or #newlyFull == 0 then return end
-    log("INFO", "Candy cap reached: " .. table.concat(newlyFull, ", "))
-    task.spawn(function() pcall(Webhook.SendCandyMax, Webhook, newlyFull, counts, total, atCap) end)
+    local allFull = atCap == #CANDY_NAMES
+    local shouldSend = allFull and not candyAllFull -- only on the transition to full
+    candyAllFull = allFull -- re-arms once any color drops below the cap
+    if silent or not shouldSend then return end
+    log("INFO", "All candy colors at cap (" .. total .. "/" .. (CANDY_CAP * #CANDY_NAMES) .. ")")
+    task.spawn(function() pcall(Webhook.SendCandyMax, Webhook, counts, total) end)
 end
 
 local function queueCandyCheck()
@@ -1280,8 +1272,8 @@ end
 startCandyWatch = function()
     candyEpoch = candyEpoch + 1
     local epoch = candyEpoch
-    table.clear(candyState)
-    pcall(checkCandyCaps, true)
+    candyAllFull = false
+    pcall(checkCandyCaps, true) -- baseline: already-full on load does not notify
     connectCandyContainers()
     if candyCharConn then pcall(function() candyCharConn:Disconnect() end) end
     candyCharConn = Player.CharacterAdded:Connect(function()
