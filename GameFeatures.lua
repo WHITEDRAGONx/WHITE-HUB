@@ -2518,6 +2518,18 @@ local function restoreJackRendering()
 end
 local boughtThisRuntime=false
 local CANDIES={"Yellow Candy","Blue Candy","Green Candy","Red Candy"}
+local CANDY_CAP=45 -- per color (YBA wiki/Trello); keep in sync with the Webhook CANDY_CAP.
+local function toolCount(name)
+    local n=0
+    for _,root in ipairs({Player:FindFirstChild("Backpack"),Player.Character}) do
+        if root then
+            for _,tool in ipairs(root:GetChildren()) do
+                if tool:IsA("Tool") and tool.Name==name then n=n+1 end
+            end
+        end
+    end
+    return n
+end
 local SHOP={
     ["2026 Halloween Event Items"]={option="Option1",items={
         ["Boxing Blobs (Boxing Gloves Skin)"]={option="Option1",price=60},
@@ -2577,14 +2589,14 @@ local POINTS_FILE="WhiteHubHalloweenPoints_"..string.format("%.0f",tonumber(Play
 local POINTS_MAX_AGE=14*24*3600
 local rememberedPoints=nil
 local rememberedLoaded=false
+local learnedRate=nil -- points gained per candy, learned from real turn-ins
+local pendingTurnIn=nil -- {candies=,before=,at=} set by a confirmed turn-in
 local function savePoints()
     pcall(function()
         if type(writefile)~="function" then return end
-        if rememberedPoints then
-            writefile(POINTS_FILE,HttpService:JSONEncode(rememberedPoints))
-        else
-            writefile(POINTS_FILE,"{}")
-        end
+        local data={rate=learnedRate}
+        if rememberedPoints then data.value=rememberedPoints.value;data.at=rememberedPoints.at end
+        writefile(POINTS_FILE,HttpService:JSONEncode(data))
     end)
 end
 local function loadRememberedPoints()
@@ -2593,9 +2605,13 @@ local function loadRememberedPoints()
     pcall(function()
         if type(isfile)=="function" and type(readfile)=="function" and isfile(POINTS_FILE) then
             local data=HttpService:JSONDecode(readfile(POINTS_FILE))
-            if type(data)=="table" and tonumber(data.value) and tonumber(data.at)
-                and os.time()-tonumber(data.at)<=POINTS_MAX_AGE then
-                rememberedPoints={value=tonumber(data.value),at=tonumber(data.at)}
+            if type(data)=="table" then
+                local rate=tonumber(data.rate)
+                if rate and rate>=0.05 and rate<=100 then learnedRate=rate end
+                if tonumber(data.value) and tonumber(data.at)
+                    and os.time()-tonumber(data.at)<=POINTS_MAX_AGE then
+                    rememberedPoints={value=tonumber(data.value),at=tonumber(data.at)}
+                end
             end
         end
     end)
@@ -2605,6 +2621,17 @@ local function rememberPoints(value,source)
     loadRememberedPoints()
     local changed=not rememberedPoints or rememberedPoints.value~=value
     rememberedPoints={value=value,at=os.time()}
+    if pendingTurnIn and os.time()-pendingTurnIn.at<=60 and pendingTurnIn.candies>0
+        and value>pendingTurnIn.before then
+        local rate=(value-pendingTurnIn.before)/pendingTurnIn.candies
+        if rate>=0.05 and rate<=100 then
+            learnedRate=rate
+            changed=true
+            log("INFO",("[Balance] Learned %.3f points per candy (%d candy -> +%d)"):format(
+                rate,pendingTurnIn.candies,value-pendingTurnIn.before))
+        end
+        pendingTurnIn=nil
+    end
     if changed then
         savePoints()
         log("INFO","[Balance] Event points="..tostring(value).." source="..tostring(source))
@@ -2622,6 +2649,7 @@ local function parsePointsText(text)
     if type(text)~="string" then return nil end
     local t=(text:lower():gsub("<[^>]->",""))
     local digits=t:match("you now have%s+([%d,%.]+)%s*point")
+        or t:match("you currently have%s+([%d,%.]+)%s*point")
     if not digits then return nil end
     local n=tonumber((digits:gsub("[,%.]","")))
     if n and n>=0 and n==math.floor(n) then return n end
@@ -2704,6 +2732,65 @@ function Trade:AutoBuyReadiness()
     if points<price then
         return false,("Waiting for event points: %d/%d"):format(points,price)
     end
+    return true,("Enough verified points: %d/%d"):format(points,price)
+end
+function Trade:GetPointsPerCandy()
+    loadRememberedPoints()
+    return learnedRate or 1 -- default until a real turn-in teaches the rate
+end
+-- Cheapest active target: Lucky Arrow auto-buy and/or the armed selected reward.
+function Trade:TargetPrice()
+    if not config then return nil end
+    local best,label=nil,nil
+    if config:Get("HalloweenAutoBuyLucky")==true then
+        best,label=SHOP["Normal Items"].items["Lucky Arrow"].price,"Lucky Arrow"
+    end
+    if config:Get("HalloweenAutoBuy")==true then
+        local category=SHOP[config:Get("HalloweenRewardCategory")]
+        local selected=tostring(config:Get("HalloweenRewardTarget") or "")
+        if category then
+            for name,item in pairs(category.items) do
+                if selected==name.." - "..tostring(item.price).." points" and (not best or item.price<best) then
+                    best,label=item.price,name
+                end
+            end
+        end
+    end
+    return best,label
+end
+-- Smart Turn-In: only when all four candy colors are at the cap, or the candy in hand
+-- is enough to reach the active target's price. A turn-in submits all candy, so this
+-- decides WHEN to go to Jack. Unknown balance + a target => one turn-in to learn it.
+function Trade:TurnInPlan()
+    if not config then return false,"Halloween Exchange not initialized" end
+    local total,counts=candies()
+    if total<=0 then return false,"No event candy" end
+    if config:Get("HalloweenTurnInSmart")~=true then return true,"Smart turn-in off" end
+    local allFull=true
+    for _,name in ipairs(CANDIES) do
+        if (counts[name] or 0)<CANDY_CAP then allFull=false break end
+    end
+    if allFull then return true,"All candy colors at cap" end
+    local price,label=self:TargetPrice()
+    if not price then return false,"Waiting for all four candy colors at cap (no target item set)" end
+    local points=self:GetVerifiedPoints()
+    if points==nil then return true,"Balance unknown: one turn-in to learn it" end
+    local missing=price-points
+    if missing<=0 then return false,"Enough points already for "..tostring(label) end
+    local need=math.ceil(missing/self:GetPointsPerCandy())
+    if total>=need then return true,("Enough candy for %s: %d/%d"):format(tostring(label),total,need) end
+    return false,("Waiting for candy for %s: %d/%d"):format(tostring(label),total,need)
+end
+function Trade:LuckyBuyReadiness()
+    if not config then return false,"Halloween Exchange not initialized" end
+    if config:Get("HalloweenAutoBuyLucky")~=true then return false,"Auto Buy Lucky (Candy) is off" end
+    if blockedUntilReload then return false,"Previous transaction unresolved; reload before buying again" end
+    local price=SHOP["Normal Items"].items["Lucky Arrow"].price
+    local points=self:GetVerifiedPoints()
+    if points==nil then
+        return false,"Waiting for verified Halloween event points: finish one candy turn-in so Jack reports your balance"
+    end
+    if points<price then return false,("Waiting for event points: %d/%d"):format(points,price) end
     return true,("Enough verified points: %d/%d"):format(points,price)
 end
 function Trade:InspectPoints()
@@ -3155,6 +3242,8 @@ function Trade:TurnInCandy(source)
         local before=candies()
         if before<=0 then return false,"No event candy in Backpack/Character" end
         local beforePoints=self:GetPoints()
+        local verifiedBefore=self:GetVerifiedPoints()
+        pendingTurnIn=nil
         local opened,info=openJack()
         if not opened then return false,info end
         local choice=awaitOption("Option2","I want to turn in my candy.",6)
@@ -3174,6 +3263,9 @@ function Trade:TurnInCandy(source)
                     and ("; points "..tostring(beforePoints).." -> "..tostring(points))
                     or "; event-point counter not exposed"
                 log("INFO",("[TurnIn] Inventory decreased by %d candy%s"):format(reduction,pointsNote))
+                if verifiedBefore then
+                    pendingTurnIn={candies=reduction,before=verifiedBefore,at=os.time()}
+                end
                 return true,"Candy count decreased by "..reduction..pointsNote
             end
             task.wait(0.16)
@@ -3188,63 +3280,96 @@ function Trade:TurnInCandy(source)
         return false,"Turn-In result unresolved; no automatic retry this runtime"
     end,"turn-in")
 end
+-- Shared purchase flow. repeatable=true (Lucky Arrow auto-buy) allows another purchase after
+-- a CONFIRMED one; any unconfirmed result still locks buying until reload.
+local function buyReward(self,catName,label,repeatable)
+    local category=SHOP[catName]
+    local chosen=category and category.items[label]
+    if not chosen then return false,"Reward is not in the verified catalog" end
+    local price=chosen.price
+    if repeatable then
+        if blockedUntilReload then return false,"Previous transaction unresolved; reload before buying again" end
+    elseif boughtThisRuntime then
+        return false,"Only one purchase attempt per runtime (reload for another)"
+    end
+    local points=self:GetVerifiedPoints()
+    if not points then
+        log("WARN","[Buy] No verified Halloween point balance; abort before selecting an item")
+        self:InspectPoints()
+        return false,"Halloween point balance not exposed; purchase locked, no points spent"
+    end
+    if points<price then return false,("Not enough event points: %d/%d"):format(points,price) end
+    local opened,info=openJack()
+    if not opened then return false,info end
+    local root=awaitOption("Option3","I want to use my points!",6)
+    if not root then return false,"Shop Option3 not confirmed" end
+    local selected,route=clickOnce(root)
+    if not selected then return false,route end
+    local catChoice=awaitOption(category.option,catName,6)
+    if not catChoice then return false,"Category not confirmed; stopped without buying" end
+    selected,route=clickOnce(catChoice)
+    if not selected then return false,route end
+    local itemChoice=awaitOption(chosen.option,label.." - "..tostring(price),6)
+    if not itemChoice then return false,"Reward/price page changed; stopped without buying" end
+    -- The shop page itself says "You currently have N points." Trust that live number.
+    local shown=scanJackPoints()
+    if shown then
+        rememberPoints(shown,"Jack shop page")
+        if shown<price then return false,("Not enough event points on Jack's page: %d/%d"):format(shown,price) end
+        points=shown
+    else
+        local currentPoints=self:GetVerifiedPoints()
+        if currentPoints~=points then return false,"Point balance changed during navigation; purchase cancelled" end
+    end
+    local countBefore=(catName=="Normal Items") and toolCount(label) or nil
+    -- This may spend points immediately. One explicit action; never press
+    -- unknown confirmation screens and never retry an uncertain transaction.
+    if not repeatable then boughtThisRuntime=true end
+    selected,route=clickOnce(itemChoice)
+    if not selected then
+        blockedUntilReload=true
+        return false,"Purchase callback failed; retry locked for this runtime"
+    end
+    log("INFO",("[Buy] Requested once: %s for %d points via %s"):format(label,price,route))
+    local deadline=tick()+6
+    while tick()<deadline do
+        local after=self:GetPoints() or scanJackPoints()
+        if after and after<=points-price then
+            rememberPoints(after,"Jack purchase result")
+            log("INFO",("[Buy] Point deduction confirmed: %s -> %s, reward=%s"):format(points,after,label))
+            return true,"Purchased "..label.."; point deduction confirmed"
+        end
+        -- Normal Items arrive as a Tool: a higher count is a second independent confirmation.
+        if countBefore and toolCount(label)>countBefore then
+            rememberPoints(points-price,"Jack purchase (inventory confirmed)")
+            log("INFO",("[Buy] %s received (inventory %d -> %d); balance %d -> %d"):format(
+                label,countBefore,toolCount(label),points,points-price))
+            return true,"Purchased "..label.."; item received"
+        end
+        task.wait(0.2)
+    end
+    forgetPoints("purchase deduction not verified")
+    blockedUntilReload=true
+    log("WARN","[Buy] Item selection sent, but point deduction not verified. No retry or confirmation click.")
+    return false,"Purchase result unresolved. Check inventory/points manually; no retry this runtime"
+end
 function Trade:BuySelectedReward(source)
     return action(source,function()
-        if boughtThisRuntime then return false,"Only one purchase attempt per runtime (reload for another)" end
         local catName=config:Get("HalloweenRewardCategory")
         local itemSelection=tostring(config:Get("HalloweenRewardTarget") or "")
         local category=SHOP[catName]
         if not category then return false,"Choose a valid Halloween category" end
-        local chosen,price,label
+        local label
         for name,entry in pairs(category.items) do
-            local full=name.." - "..tostring(entry.price).." points"
-            if itemSelection==full then chosen=entry;price=entry.price;label=name;break end
+            if itemSelection==name.." - "..tostring(entry.price).." points" then label=name break end
         end
-        if not chosen then return false,"Choose a reward from the verified preview first" end
-        local points,path=self:GetVerifiedPoints()
-        if not points then
-            log("WARN","[Buy] No verified Halloween point balance; abort before selecting an item")
-            self:InspectPoints()
-            return false,"Halloween point balance not exposed; purchase locked, no points spent"
-        end
-        if points<price then return false,("Not enough event points: %d/%d"):format(points,price) end
-        local opened,info=openJack()
-        if not opened then return false,info end
-        local root=awaitOption("Option3","I want to use my points!",6)
-        if not root then return false,"Shop Option3 not confirmed" end
-        local selected,route=clickOnce(root)
-        if not selected then return false,route end
-        local catChoice=awaitOption(category.option,catName,6)
-        if not catChoice then return false,"Category not confirmed; stopped without buying" end
-        selected,route=clickOnce(catChoice)
-        if not selected then return false,route end
-        local itemChoice=awaitOption(chosen.option,label.." - "..tostring(price),6)
-        if not itemChoice then return false,"Reward/price page changed; stopped without buying" end
-        local currentPoints=self:GetVerifiedPoints()
-        if currentPoints~=points then return false,"Point balance changed during navigation; purchase cancelled" end
-        -- This may spend points immediately. One explicit action; never press
-        -- unknown confirmation screens and never retry an uncertain transaction.
-        boughtThisRuntime=true
-        selected,route=clickOnce(itemChoice)
-        if not selected then
-            blockedUntilReload=true
-            return false,"Purchase callback failed; retry locked for this runtime"
-        end
-        log("INFO",("[Buy] Requested once: %s for %d points via %s"):format(label,price,route))
-        local deadline=tick()+6
-        while tick()<deadline do
-            local after=self:GetPoints() or scanJackPoints()
-            if after and after<=points-price then
-                rememberPoints(after,"Jack purchase result")
-                log("INFO",("[Buy] Point deduction confirmed: %s -> %s, reward=%s"):format(points,after,label))
-                return true,"Purchased "..label.."; point deduction confirmed"
-            end
-            task.wait(0.2)
-        end
-        forgetPoints("purchase deduction not verified")
-        blockedUntilReload=true
-        log("WARN","[Buy] Item selection sent, but point deduction not verified. No retry or confirmation click.")
-        return false,"Purchase result unresolved. Check inventory/points manually; no retry this runtime"
+        if not label then return false,"Choose a reward from the verified preview first" end
+        return buyReward(self,catName,label,false)
+    end)
+end
+function Trade:BuyLuckyArrow(source)
+    return action(source,function()
+        return buyReward(self,"Normal Items","Lucky Arrow",true)
     end)
 end
 function Trade:IsBusy() return busy end
