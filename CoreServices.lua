@@ -36,10 +36,9 @@ local Defaults = {
     Phase3Notified = false,
     FarmEnabled = false,
     EventItemsFarmEnabled = false, -- Exclusive candy-only collection; separate from normal Item Farm.
-    HalloweenAutoTurnIn = false, -- Opt-in conversion at serialized farm or idle checkpoints.
+    HalloweenAutoTurnIn = false, -- Opt-in, smart: turns in only with all four candies at the cap or enough for the target item.
     HalloweenAutoBuy = false, -- Explicit opt-in per runtime, never resumed after hop.
     HalloweenAutoBuyLucky = false, -- Farm tab: repeatable Lucky Arrow purchase (100 pts); persisted, every buy verified.
-    HalloweenTurnInSmart = true, -- Auto Turn-In only when all four candies are at the cap or enough for the target item.
     HalloweenRewardCategory = "2026 Halloween Event Items",
     HalloweenRewardTarget = "", -- Saved wishlist only; purchases are not enabled.
     AutoPrestige = false,
@@ -124,7 +123,6 @@ local function ApplyDefaults(data)
     end
     if type(data.HalloweenAutoTurnIn) ~= "boolean" then data.HalloweenAutoTurnIn = false end
     if type(data.HalloweenAutoBuyLucky) ~= "boolean" then data.HalloweenAutoBuyLucky = false end
-    if type(data.HalloweenTurnInSmart) ~= "boolean" then data.HalloweenTurnInSmart = true end
     if type(data.FastPickupEnabled) ~= "boolean" then data.FastPickupEnabled = false end
     if type(data.HalloweenFastDialogue) ~= "boolean" then data.HalloweenFastDialogue = false end
     -- R55: quick-travel positions resolve from live map/NPC anchors.
