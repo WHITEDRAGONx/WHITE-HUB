@@ -2758,14 +2758,13 @@ function Trade:TargetPrice()
     end
     return best,label
 end
--- Smart Turn-In: only when all four candy colors are at the cap, or the candy in hand
+-- Auto Turn-In is always smart: only when all four candy colors are at the cap, or the candy in hand
 -- is enough to reach the active target's price. A turn-in submits all candy, so this
 -- decides WHEN to go to Jack. Unknown balance + a target => one turn-in to learn it.
 function Trade:TurnInPlan()
     if not config then return false,"Halloween Exchange not initialized" end
     local total,counts=candies()
     if total<=0 then return false,"No event candy" end
-    if config:Get("HalloweenTurnInSmart")~=true then return true,"Smart turn-in off" end
     local allFull=true
     for _,name in ipairs(CANDIES) do
         if (counts[name] or 0)<CANDY_CAP then allFull=false break end
