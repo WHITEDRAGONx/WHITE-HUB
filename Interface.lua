@@ -1963,6 +1963,16 @@ function UI:Create()
     MakeToggle(FarmPage, "Auto Buy Lucky", _config and _config:Get("BuyLucky"), function(v)
         if _config then _config:Set("BuyLucky", v) end
     end)
+    -- Event currency: Lucky Arrow from Jack's "Normal Items" shop (100 points). Persisted.
+    MakeToggle(FarmPage, "Auto Buy Lucky (Candy)", _config and _config:Get("HalloweenAutoBuyLucky")==true, function(v)
+        if _config then _config:Set("HalloweenAutoBuyLucky", v==true) end
+        runtimeLog("INFO", "[Halloween] Auto Buy Lucky Arrow (candy) "..(v and "ON" or "OFF"))
+        if v and _halloween and type(_halloween.LuckyBuyReadiness)=="function" then
+            local ok,ready,why=pcall(_halloween.LuckyBuyReadiness,_halloween)
+            UI:ShowPopup(ready and "Auto Buy Lucky (Candy) armed: buys a Lucky Arrow at each safe checkpoint while you have 100+ points."
+                or ("Auto Buy Lucky (Candy) armed, pending: "..tostring(ok and why or "not ready")..". No points spent."),7)
+        end
+    end)
 
     MakeToggle(FarmPage, "Stay in Private Server", _config and _config:Get("StayInPrivateServer"), function(v)
         if _config then _config:Set("StayInPrivateServer", v) end
@@ -2772,6 +2782,13 @@ function UI:Create()
             runtimeLog("INFO", "[Halloween] Auto Turn-In "..(on and "ON" or "OFF"))
             UI:ShowPopup(on and "Candy turn-in armed for Item Farm, Event Farm or idle. Runs only at a safe checkpoint."
                 or "Auto Turn-In disabled.",6)
+        end)
+    MakeToggle(EventsPage, "Smart Turn-In (only when full / enough)",
+        _config and _config:Get("HalloweenTurnInSmart")~=false, function(on)
+            if _config then _config:Set("HalloweenTurnInSmart",on==true) end
+            runtimeLog("INFO", "[Halloween] Smart Turn-In "..(on and "ON" or "OFF"))
+            UI:ShowPopup(on and "Auto Turn-In waits for all four candies at the cap, or enough candy for the Lucky Arrow / armed reward."
+                or "Auto Turn-In will turn in any candy at each checkpoint.",7)
         end)
     MakeToggle(EventsPage, "Auto Buy Selected Reward (once)",
         false, function(on)
