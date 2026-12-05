@@ -941,16 +941,23 @@ runAutoHalloween=function(source)
 
     local turnIn=_config:Get("HalloweenAutoTurnIn")==true
         and (_halloween:GetCandyTotal() or 0)>0
+        and (type(_halloween.TurnInPlan)~="function" or _halloween:TurnInPlan()==true)
+    local canBuyLucky=false
+    if not turnIn and _config:Get("HalloweenAutoBuyLucky")==true
+        and type(_halloween.LuckyBuyReadiness)=="function"
+        and type(_halloween.BuyLuckyArrow)=="function" then
+        canBuyLucky=_halloween:LuckyBuyReadiness()==true
+    end
     local canBuy=false
-    if not turnIn and _config:Get("HalloweenAutoBuy")==true
+    if not turnIn and not canBuyLucky and _config:Get("HalloweenAutoBuy")==true
         and type(_halloween.AutoBuyReadiness)=="function" then
         canBuy=_halloween:AutoBuyReadiness()==true
     end
-    if not turnIn and not canBuy then return false end
+    if not turnIn and not canBuyLucky and not canBuy then return false end
 
     halloweenTradeBusy=true
     lastHalloweenAttemptAt=tick()
-    moduleLog("INFO","[JackAuto] Starting guarded "..(turnIn and "candy turn-in" or "one-shot reward").." from "..source)
+    moduleLog("INFO","[JackAuto] Starting guarded "..(turnIn and "candy turn-in" or (canBuyLucky and "Lucky Arrow purchase" or "one-shot reward")).." from "..source)
     local ok,success,message
     if turnIn then
         ok,success,message=pcall(_halloween.TurnInCandy,_halloween,source)
@@ -959,9 +966,17 @@ runAutoHalloween=function(source)
         -- If a reward was explicitly armed, permit the NEXT checkpoint to
         -- attempt it after a 10s cooldown instead of hopping while armed.
         -- Do not click the next shop page in the same dialogue transaction.
-        if ok and success and _config:Get("HalloweenAutoBuy")==true then
+        if ok and success and (_config:Get("HalloweenAutoBuy")==true
+            or _config:Get("HalloweenAutoBuyLucky")==true) then
             lastHalloweenAttemptAt=tick()-25
         end
+    elseif canBuyLucky then
+        -- Lucky Arrow auto-buy is a persistent opt-in; each purchase is verified by Jack's
+        -- balance or the received Tool, and any unverified result locks buying until reload.
+        ok,success,message=pcall(_halloween.BuyLuckyArrow,_halloween,source)
+        moduleLog(ok and success and "INFO" or "WARN",
+            "[JackAuto][BuyLucky] "..tostring(ok and message or "Purchase exception; no retry"))
+        if ok and success then lastHalloweenAttemptAt=tick()-25 end
     else
         -- Consume exactly one buy authorization BEFORE any network/UI action.
         -- An uncertain purchase must never be retried automatically.
@@ -1225,7 +1240,8 @@ function Farm:Start()
             or halloweenTradeBusy or prestigePending()
             or (not _config:Get("FarmEnabled") and not eventModeEnabled()
                 and _config:Get("HalloweenAutoTurnIn")~=true
-                and _config:Get("HalloweenAutoBuy")~=true)
+                and _config:Get("HalloweenAutoBuy")~=true
+                and _config:Get("HalloweenAutoBuyLucky")~=true)
             or (eventModeEnabled() and not eventModeReady())) do
             task.wait(0.5)
         end
