@@ -2780,15 +2780,8 @@ function UI:Create()
         _config and _config:Get("HalloweenAutoTurnIn")==true, function(on)
             if _config then _config:Set("HalloweenAutoTurnIn",on==true) end
             runtimeLog("INFO", "[Halloween] Auto Turn-In "..(on and "ON" or "OFF"))
-            UI:ShowPopup(on and "Candy turn-in armed for Item Farm, Event Farm or idle. Runs only at a safe checkpoint."
-                or "Auto Turn-In disabled.",6)
-        end)
-    MakeToggle(EventsPage, "Smart Turn-In (only when full / enough)",
-        _config and _config:Get("HalloweenTurnInSmart")~=false, function(on)
-            if _config then _config:Set("HalloweenTurnInSmart",on==true) end
-            runtimeLog("INFO", "[Halloween] Smart Turn-In "..(on and "ON" or "OFF"))
-            UI:ShowPopup(on and "Auto Turn-In waits for all four candies at the cap, or enough candy for the Lucky Arrow / armed reward."
-                or "Auto Turn-In will turn in any candy at each checkpoint.",7)
+            UI:ShowPopup(on and "Auto Turn-In armed: goes to Jack only with all four candies at the cap, or enough candy for the Lucky Arrow / armed reward. Runs only at a safe checkpoint."
+                or "Auto Turn-In disabled.",7)
         end)
     MakeToggle(EventsPage, "Auto Buy Selected Reward (once)",
         false, function(on)
