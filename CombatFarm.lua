@@ -1,3 +1,11 @@
+-- Shared task facade; bind after dependency initialization, never override global task.
+local rawTask=task
+local taskScope=nil
+local task=setmetatable({
+    spawn=function(fn,...) if taskScope then return taskScope.spawn(fn,...) end;return rawTask.spawn(fn,...) end,
+    delay=function(seconds,fn,...) if taskScope then return taskScope.delay(seconds,fn,...) end;return rawTask.delay(seconds,fn,...) end,
+    defer=function(fn,...) if taskScope then return taskScope.defer(fn,...) end;return rawTask.defer(fn,...) end,
+},{__index=rawTask})
 -- =====================
 -- CombatFarm.lua
 -- COMBAT-STANDFARM-20261201-R46-MIH-LIVE-STAND-GUARD
@@ -433,6 +441,7 @@ local function goToSafeSpot(reason, preserveCamera, forceTeleport)
 end
 
 function CombatFarm:Init(Modules)
+    if Modules.TaskManager and type(Modules.TaskManager.Scope)=="function" then taskScope=Modules.TaskManager:Scope("CombatFarm") end
     mihDimensionEnteredRuntime=false
     _runtimeLog = Modules.RuntimeLog
     moduleLog("INFO", "[CombatFarm] COMBAT-STANDFARM-20261201-R46-MIH-LIVE-STAND-GUARD; NPC M1 attacks are single-flight and rate-limited")
