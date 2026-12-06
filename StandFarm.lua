@@ -464,7 +464,10 @@ local function selectedMIHStandOrSkin(skin)
     return false
 end
 
-local function selectedRequiemTargetForBase(stand)
+local function selectedRequiemTargetForBase(stand, skin)
+    -- Auto Requiem is only allowed on a confirmed skinless base Stand.
+    -- Skinned bases must follow the normal target/skin protection and Roka rules.
+    if skin ~= "None" then return nil end
     if not config or config:Get("StandFarmAutoRequiem") ~= true then return nil end
     -- A failed/unavailable Arrowsmith purchase should not freeze Stand Farm.
     -- Skip Auto Requiem for this run, but resume automatically if the Arrow is
@@ -551,7 +554,7 @@ local function shouldReplace(stand, char, token)
         end
     end
 
-    local requiemTarget = selectedRequiemTargetForBase(stand)
+    local requiemTarget = selectedRequiemTargetForBase(stand, skin)
     if requiemTarget then
         return false, nil, {kind="requiem_pending",stand=stand,target=requiemTarget,skin=skin}
     end
@@ -886,6 +889,20 @@ local function interact(token, name, expectedBefore, expectedAfter)
     if not waitActive(token,0.05) then return false,"Stopped" end
     if name=="Green Baby" then
         log("INFO","Green Baby equipped in Character hand; one Tool:Activate click will open its evolution dialogue")
+    end
+    if name == "Requiem Arrow" then
+        -- Recheck after equipping/worthiness preparation, before any activation.
+        local skin, skinReason = getSkin(char, token)
+        if not active(token) then return false, "Stopped" end
+        if getCharacter() ~= char or readStand() ~= before then
+            return false, "Stand/character changed before Requiem activation; nothing consumed", true
+        end
+        if not skin or skin == "" then
+            return false, skinReason or "Stand skin check inconclusive; Requiem Arrow not consumed"
+        end
+        if skin ~= "None" then
+            return false, "Skinned base Stand; Auto Requiem skipped, rechecking normal Stand Farm requirements", true
+        end
     end
     if name == "Rokakaka" then
         -- Always repeat the authoritative skin check immediately before reset.
@@ -1932,7 +1949,17 @@ local function loop(token, mode)
             break
         end
 
-        local requiemTarget = selectedRequiemTargetForBase(stand)
+        local replace, reason, result
+        local requiemTarget
+        if config:Get("StandFarmAutoRequiem") == true
+            and (REQUIEM_EVOLUTIONS[stand] or stand == "Crazy Diamond") then
+            -- Use the same authoritative skin/target decision as the startup and reset guards.
+            replace, reason, result = shouldReplace(stand, char, token)
+            if not active(token) then break end
+            if result and result.kind == "requiem_pending" then
+                requiemTarget = result.target
+            end
+        end
         if requiemTarget == "Crazy Diamond Requiem" then
             stoppedOn = "Crazy Diamond Requiem uses Suno's separate four-stage quest (3,000 healing, 40 criminals, 25 villain-Stand players, then Yoshikage Kira). The quest is not auto-completed; no Requiem Arrow was used."
             log("WARN", stoppedOn)
@@ -1972,9 +1999,13 @@ local function loop(token, mode)
                 break
             end
 
-            local used, useReason = interact(token, "Requiem Arrow", stand, requiemTarget)
+            local used, useReason, recheck = interact(token, "Requiem Arrow", stand, requiemTarget)
             if not active(token) then break end
             if not used then
+                if recheck and not pending then
+                    log("INFO", "[AutoRequiem] " .. tostring(useReason))
+                    continue
+                end
                 if pending then
                     log("WARN", "Requiem Arrow result is unresolved; waiting without a second activation")
                     if not waitPendingResolution(token, useReason) then break end
@@ -2073,7 +2104,9 @@ local function loop(token, mode)
             continue
         end
 
-        local replace, reason, result = shouldReplace(stand, char, token)
+        if replace == nil then
+            replace, reason, result = shouldReplace(stand, char, token)
+        end
         if not active(token) then break end
         if reason then
             outcome = result
