@@ -965,7 +965,7 @@ local Modules = { RuntimeLog = RuntimeLog }
 local function cleanupLoadedModules()
     env.AutoPrestigeEnabled = false
 
-    for _, name in ipairs({"RemoteAudit", "HalloweenExchange", "CommunityFeatures", "AutoPrestigeRuntime", "Settings", "GameCatalog", "UIComponents", "UI", "StandFarm", "CombatFarm", "Farm", "ServerHop", "Movement", "Inventory", "Webhook", "Config"}) do
+    for _, name in ipairs({"TaskManager", "RemoteAudit", "HalloweenExchange", "CommunityFeatures", "AutoPrestigeRuntime", "Settings", "GameCatalog", "UIComponents", "UI", "StandFarm", "CombatFarm", "Farm", "ServerHop", "Movement", "Inventory", "Webhook", "StateManager", "Config"}) do
         local module = Modules[name]
         if module then
             if type(module.Destroy) == "function" then
@@ -1185,6 +1185,8 @@ end
 
 local moduleRequirements = {
     Config     = {"Load", "Get", "Set"},
+    StateManager = {"Init", "StandConflict", "GetSnapshot", "Destroy"},
+    TaskManager = {"Init", "Spawn", "Delay", "GetStats", "Destroy"},
     RemoteAudit = {"Init", "Destroy", "Scan", "Fire", "Invoke", "Stage", "GetReport", "GetConsoleText", "GetFlowRecords", "Subscribe"},
     Webhook    = {"Init"},
     Movement   = {"Init"},
@@ -1312,7 +1314,7 @@ local moduleFiles = {
         key = "CoreServices",
         file = "CoreServices.lua",
         expectedMarker = "WH-RUNTIME-20261206-CORE-R1",
-        exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
+        exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer", "StateManager", "TaskManager"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
     -- module can apply Low GFX before the remaining feature modules are fetched.
@@ -1453,7 +1455,7 @@ LOG("COMPILE", "AutoPrestige.lua compiled successfully")
 -- ============================================================
 -- CONFIG + INIT
 -- ============================================================
-local initOrder = {"RemoteAudit", "Webhook", "Movement", "ServerHop", "Inventory", "CombatFarm", "StandTransfer", "StandFarm", "Farm", "AutoPrestigeRuntime", "GameCatalog", "UIComponents", "CommunityFeatures", "HalloweenExchange", "UI"}
+local initOrder = {"StateManager", "TaskManager", "RemoteAudit", "Webhook", "Movement", "ServerHop", "Inventory", "CombatFarm", "StandTransfer", "StandFarm", "Farm", "AutoPrestigeRuntime", "GameCatalog", "UIComponents", "CommunityFeatures", "HalloweenExchange", "UI"}
 for _, name in ipairs(initOrder) do
     local module = Modules[name]
     local ok, initResult = xpcall(function()
@@ -1485,7 +1487,7 @@ LOG("UI", "Main UI created")
 -- LONG-RUNNING WORKERS
 -- ============================================================
 -- Item farm controller remains alive and pauses itself for Auto Prestige.
-task.spawn(function()
+Modules.TaskManager:Spawn("Farm.Worker",function()
     local ok, result = xpcall(function()
         Modules.Farm:Start()
     end, tracebackFor)
@@ -1499,10 +1501,14 @@ end)
 -- and compiled above. Runtime errors are promoted to the same diagnostic UI.
 env.AutoPrestigeEnabled = Modules.Config:Get("AutoPrestige") == true
 
-task.spawn(function()
+Modules.TaskManager:Spawn("AutoPrestige.Worker",function()
     local ok, result = xpcall(autoPrestigeFunc, tracebackFor)
     if not ok and env.__WhiteHubRuntimeId == runtimeId then
-        runtimeFatal("AutoPrestige", "START / RUNTIME", result)
+        -- A crash in an optional worker should not cover a healthy UI.
+        env.AutoPrestigeEnabled=false
+        pcall(function() Modules.AutoPrestigeRuntime:Stop("Worker failed") end)
+        pcall(function() Modules.Config:Set("AutoPrestige",false) end)
+        ERR("AutoPrestige","Optional worker stopped: "..tostring(result))
     end
 end)
 
