@@ -1,3 +1,4 @@
+-- WH-RUNTIME-20261206-CORE-R2
 -- WH-RUNTIME-20261206-CORE-R1
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
 -- CORE-SERVICES-20261201-R11-ACCOUNT-PROFILE-CHECKPOINT-ISOLATION
@@ -2554,7 +2555,7 @@ function StateManager:GetSnapshot()
             local method=mod.GetStatus or mod.IsRunning or mod.IsBusy
             if type(method)=="function" then
                 local ok,value=pcall(method,mod)
-                result.features[name]=ok and value or "unavailable"
+                if ok then result.features[name]=value else result.features[name]="unavailable" end
             end
         end
     end
