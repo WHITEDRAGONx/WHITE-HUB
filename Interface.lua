@@ -1,3 +1,11 @@
+-- Shared task facade; bind after dependency initialization, never override global task.
+local rawTask=task
+local taskScope=nil
+local task=setmetatable({
+    spawn=function(fn,...) if taskScope then return taskScope.spawn(fn,...) end;return rawTask.spawn(fn,...) end,
+    delay=function(seconds,fn,...) if taskScope then return taskScope.delay(seconds,fn,...) end;return rawTask.delay(seconds,fn,...) end,
+    defer=function(fn,...) if taskScope then return taskScope.defer(fn,...) end;return rawTask.defer(fn,...) end,
+},{__index=rawTask})
 -- WH-RUNTIME-20261206-INTERFACE-R1
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
 -- SILVER-V5-PUBLIC-20261201-UX-R23-FAULT-TOLERANT-STANDFARM
@@ -977,6 +985,7 @@ function Settings:Build(page,owner,makeToggle,theme)
     ui=owner; refresh()
 end
 function Settings:Init(modules)
+    if modules.TaskManager and type(modules.TaskManager.Scope)=="function" then taskScope=modules.TaskManager:Scope("Interface") end
     self:Destroy()
     config,logger=modules.Config,modules.RuntimeLog
     alive=true
