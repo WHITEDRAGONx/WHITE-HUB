@@ -1,3 +1,11 @@
+-- Shared task facade; bind after dependency initialization, never override global task.
+local rawTask=task
+local taskScope=nil
+local task=setmetatable({
+    spawn=function(fn,...) if taskScope then return taskScope.spawn(fn,...) end;return rawTask.spawn(fn,...) end,
+    delay=function(seconds,fn,...) if taskScope then return taskScope.delay(seconds,fn,...) end;return rawTask.delay(seconds,fn,...) end,
+    defer=function(fn,...) if taskScope then return taskScope.defer(fn,...) end;return rawTask.defer(fn,...) end,
+},{__index=rawTask})
 -- WH-RUNTIME-20261206-STANDFARM-R2
 -- WH-RUNTIME-20261206-STANDFARM-R1
 -- WHITE HUB V5 - STAND FARM
@@ -2297,6 +2305,7 @@ local function loop(token, mode)
 end
 
 function StandFarm:Init(modules)
+    if modules.TaskManager and type(modules.TaskManager.Scope)=="function" then taskScope=modules.TaskManager:Scope("StandFarm") end
     runToken = runToken + 1
     running=false
     clearTransfer() -- Cancels an old instance; new module has no transfer reference yet.
