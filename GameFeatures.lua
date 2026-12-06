@@ -2802,44 +2802,12 @@ local function candies()
     return total,counts
 end
 function Trade:GetCandyTotal() return candies() end
--- Jack's own result page ("You now have N points") is a verified balance even when the
--- client exposes no point stat. The last such value is remembered per account (file) and
--- is cleared whenever a purchase cannot be confirmed.
-local HttpService=game:GetService("HttpService")
-local POINTS_FILE="WhiteHubHalloweenPoints_"..string.format("%.0f",tonumber(Player.UserId) or 0)..".json"
-local POINTS_MAX_AGE=14*24*3600
+-- Event points reset on leaving the server. Never restore a balance from disk,
+-- even when rejoining the same JobId. Only live stats/current-session Jack replies count.
 local rememberedPoints=nil
-local rememberedLoaded=false
-local learnedRate=nil -- points gained per candy, learned from real turn-ins
-local pendingTurnIn=nil -- {candies=,before=,at=} set by a confirmed turn-in
-local function savePoints()
-    pcall(function()
-        if type(writefile)~="function" then return end
-        local data={rate=learnedRate}
-        if rememberedPoints then data.value=rememberedPoints.value;data.at=rememberedPoints.at end
-        writefile(POINTS_FILE,HttpService:JSONEncode(data))
-    end)
-end
-local function loadRememberedPoints()
-    if rememberedLoaded then return rememberedPoints end
-    rememberedLoaded=true
-    pcall(function()
-        if type(isfile)=="function" and type(readfile)=="function" and isfile(POINTS_FILE) then
-            local data=HttpService:JSONDecode(readfile(POINTS_FILE))
-            if type(data)=="table" then
-                local rate=tonumber(data.rate)
-                if rate and rate>=0.05 and rate<=100 then learnedRate=rate end
-                if tonumber(data.value) and tonumber(data.at)
-                    and os.time()-tonumber(data.at)<=POINTS_MAX_AGE then
-                    rememberedPoints={value=tonumber(data.value),at=tonumber(data.at)}
-                end
-            end
-        end
-    end)
-    return rememberedPoints
-end
+local learnedRate=nil
+local pendingTurnIn=nil
 local function rememberPoints(value,source)
-    loadRememberedPoints()
     local changed=not rememberedPoints or rememberedPoints.value~=value
     rememberedPoints={value=value,at=os.time()}
     if pendingTurnIn and os.time()-pendingTurnIn.at<=60 and pendingTurnIn.candies>0
@@ -2854,15 +2822,13 @@ local function rememberPoints(value,source)
         pendingTurnIn=nil
     end
     if changed then
-        savePoints()
         log("INFO","[Balance] Event points="..tostring(value).." source="..tostring(source))
     end
 end
 local function forgetPoints(reason)
-    loadRememberedPoints()
+    pendingTurnIn=nil
     if rememberedPoints then
         rememberedPoints=nil
-        savePoints()
         log("WARN","[Balance] Remembered event points cleared: "..tostring(reason))
     end
 end
@@ -2926,8 +2892,7 @@ end
 function Trade:GetVerifiedPoints()
     local live,path=observedPoints()
     if live then return live,path end
-    loadRememberedPoints()
-    if rememberedPoints then return rememberedPoints.value,"Jack message (last seen)" end
+    if rememberedPoints then return rememberedPoints.value,"Jack message (current session)" end
     return nil
 end
 -- Read-only gate for the user's one-time auto-buy authorization. Being armed
@@ -2956,7 +2921,6 @@ function Trade:AutoBuyReadiness()
     return true,("Enough verified points: %d/%d"):format(points,price)
 end
 function Trade:GetPointsPerCandy()
-    loadRememberedPoints()
     return learnedRate or 1 -- default until a real turn-in teaches the rate
 end
 -- Cheapest active target: Lucky Arrow auto-buy and/or the armed selected reward.
@@ -2979,27 +2943,17 @@ function Trade:TargetPrice()
     end
     return best,label
 end
--- Auto Turn-In is always smart: only when all four candy colors are at the cap, or the candy in hand
--- is enough to reach the active target's price. A turn-in submits all candy, so this
--- decides WHEN to go to Jack. Unknown balance + a target => one turn-in to learn it.
+-- Automatic delivery is permitted only when every candy color is full.
 function Trade:TurnInPlan()
     if not config then return false,"Halloween Exchange not initialized" end
+    if blockedUntilReload then return false,"Previous Halloween result unresolved; reload to retry" end
     local total,counts=candies()
-    if total<=0 then return false,"No event candy" end
-    local allFull=true
     for _,name in ipairs(CANDIES) do
-        if (counts[name] or 0)<CANDY_CAP then allFull=false break end
+        if (counts[name] or 0)<CANDY_CAP then
+            return false,("Waiting for full candy inventory: %d/%d (each color must reach %d)"):format(total,#CANDIES*CANDY_CAP,CANDY_CAP)
+        end
     end
-    if allFull then return true,"All candy colors at cap" end
-    local price,label=self:TargetPrice()
-    if not price then return false,"Waiting for all four candy colors at cap (no target item set)" end
-    local points=self:GetVerifiedPoints()
-    if points==nil then return true,"Balance unknown: one turn-in to learn it" end
-    local missing=price-points
-    if missing<=0 then return false,"Enough points already for "..tostring(label) end
-    local need=math.ceil(missing/self:GetPointsPerCandy())
-    if total>=need then return true,("Enough candy for %s: %d/%d"):format(tostring(label),total,need) end
-    return false,("Waiting for candy for %s: %d/%d"):format(tostring(label),total,need)
+    return true,("All candy colors at cap: %d/%d"):format(total,#CANDIES*CANDY_CAP)
 end
 function Trade:LuckyBuyReadiness()
     if not config then return false,"Halloween Exchange not initialized" end
@@ -3254,13 +3208,14 @@ local function waitForJackOptions(timeout)
     end
     return false
 end
-local function openJack()
+local function openJack(remoteOnly)
     -- Wait until previous dialogues finish, but do not overwrite other NPC conversations.
     local deadline=tick()+3
     while dialogue() and tick()<deadline do task.wait(0.12) end
     if dialogue() then return false,"Close any existing dialogue before using Jack" end
     restoreJackRendering()
-    local prompt,path=jackPrompt()
+    local prompt,path
+    if not remoteOnly then prompt,path=jackPrompt() end
     if prompt and type(fireproximityprompt)=="function" then
         log("INFO","[Jack] Opening via live ProximityPrompt: "..path)
         local ok,err=pcall(fireproximityprompt,prompt)
@@ -3408,7 +3363,7 @@ local function action(source,job,operation)
     busy=true
     activeJackGui=nil
     local original,character,hrp=nil,nil,nil
-    if source=="event-farm" or source=="farm-checkpoint" or source=="auto-idle" then
+    if operation~="turn-in" and (source=="event-farm" or source=="farm-checkpoint" or source=="auto-idle") then
         character=Player.Character
         hrp=character and character:FindFirstChild("HumanoidRootPart")
         if not hrp then busy=false;return false,"Player root not available for Jack trip" end
@@ -3451,23 +3406,36 @@ local function action(source,job,operation)
         end
     end
     if stuckResult then
-        log("WARN","[TurnIn][Close] Stayed near Jack for manual dialogue recovery")
+        log("WARN","[TurnIn][Close] Final dialogue left visible for manual recovery; no teleport performed")
     end
     busy=false
     if not ok then log("WARN","[Trade] "..tostring(success));return false,"Halloween transaction failed; check Console" end
     return success,message
 end
 function Trade:TurnInCandy(source)
+    local auto=source=="event-farm" or source=="farm-checkpoint" or source=="auto-idle"
     return action(source,function()
+        if auto then
+            if config:Get("HalloweenAutoTurnIn")~=true then return false,"Auto Turn-In disabled" end
+            local ready,why=self:TurnInPlan()
+            if not ready then return false,why end
+        end
         local before=candies()
         if before<=0 then return false,"No event candy in Backpack/Character" end
         local beforePoints=self:GetPoints()
         local verifiedBefore=self:GetVerifiedPoints()
         pendingTurnIn=nil
-        local opened,info=openJack()
+        local opened,info=openJack(auto)
         if not opened then return false,info end
         local choice=awaitOption("Option2","I want to turn in my candy.",6)
         if not choice then return false,"Expected Jack Option2 not visible; no candy submitted" end
+        if auto then
+            local ready,why=self:TurnInPlan()
+            if config:Get("HalloweenAutoTurnIn")~=true or not ready then
+                return false,why or "Auto Turn-In disabled before submission"
+            end
+        end
+        before=candies()
         local clicked,route=clickOnce(choice)
         if not clicked then return false,route end
         log("INFO",("[TurnIn] Option2 dispatched via %s; candy before=%d; points before=%s"):format(
@@ -3598,6 +3566,8 @@ function Trade:Init(all)
     log("INFO","Halloween Exchange beta loaded; optional Turn-In and guarded one-shot Buy.")
 end
 function Trade:Destroy()
+    rememberedPoints=nil
+    pendingTurnIn=nil
     restoreJackRendering()
     activeJackGui=nil
     blockedUntilReload=true
