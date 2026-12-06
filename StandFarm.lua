@@ -1,3 +1,4 @@
+-- WH-RUNTIME-20261206-STANDFARM-R1
 -- WHITE HUB V5 - STAND FARM
 -- STAND-FARM-20261201-R40-SHARED-INVENTORY-EQUIP
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
@@ -29,6 +30,8 @@ local metrics, metricClock = {}, nil
 local interactionBusy, pending = false, nil
 local manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
 local resumeRetryQueued=false
+local skinRequests={}
+local skinRevision=0
 local hiddenDialogues, selectedCallbacks = {}, {}
 local callbackInFlight, skillInFlight = 0, 0
 local preparedCharacter, respawnFrom, worthinessCharacter
@@ -132,8 +135,10 @@ end
 local function queueResume(delaySeconds)
     if resumeRetryQueued then return end
     resumeRetryQueued=true
+    local queuedToken=runToken
     task.delay(math.max(0.1,tonumber(delaySeconds) or 1),function()
         resumeRetryQueued=false
+        if runToken~=queuedToken then return end
         if not config or config:Get("StandFarmEnabled")~=true or running or awaitingTransfer then return end
         if combatFarm and type(combatFarm.IsRunning)=="function" then
             local combatRunning,combatMode=combatFarm:IsRunning()
@@ -359,28 +364,39 @@ local function desummonAfterRoll(token,standName)
     return true
 end
 
+-- At most one outstanding read per character/slot. A timeout must not spawn
+-- another server request until the original finishes. A later, completed read
+-- is only usable if the character and Stand revision are still current.
 local function getSkinAt(char, slot, token)
-    local remote = char and char:FindFirstChild("RemoteFunction")
-    if not remote then return nil, "Stand skin check unavailable: missing RemoteFunction" end
-    if slot ~= "Stand" and slot ~= "Slot1" and slot ~= "Slot2" and slot ~= "Slot3" then
-        return nil, "Invalid Stand storage slot"
-    end
-    local finished, ok, result = false, false, nil
-    task.spawn(function()
-        ok, result = pcall(function()
-            return remote:InvokeServer("ReturnStandSkin", slot)
+    local remote=char and char:FindFirstChild("RemoteFunction")
+    if not remote then return nil,"Stand skin check unavailable: missing RemoteFunction" end
+    if slot~="Stand" and slot~="Slot1" and slot~="Slot2" and slot~="Slot3" then return nil,"Invalid Stand storage slot" end
+    local stand=readStand()
+    local rec=skinRequests[slot]
+    if rec and (rec.char~=char or rec.remote~=remote) then rec=nil;skinRequests[slot]=nil end
+    if not rec or rec.done then
+        rec={char=char,remote=remote,stand=stand,revision=skinRevision,done=false}
+        skinRequests[slot]=rec
+        task.spawn(function()
+            rec.ok,rec.value=pcall(function() return remote:InvokeServer("ReturnStandSkin",slot) end)
+            rec.done=true
         end)
-        finished = true
-    end)
-    local started = os.clock()
-    while not finished and os.clock() - started < 3 do
-        if token and not active(token) then return nil, "Stopped" end
-        task.wait(0.1)
     end
-    if not finished or not ok or type(result) ~= "string" then
-        return nil, "Stand skin check unavailable; preserving current Stand"
+    local deadline=os.clock()+3
+    while not rec.done and os.clock()<deadline do
+        if token and not active(token) then return nil,"Stopped" end
+        if player.Character~=char or readStand()~=stand then return nil,"Stand/Character changed during skin read" end
+        task.wait(0.05)
     end
-    return result
+    if token and not active(token) then return nil,"Stopped" end
+    if not rec.done then return nil,"Stand skin read still pending; preserving current Stand" end
+    if skinRequests[slot]==rec then skinRequests[slot]=nil end
+    if not rec.ok or type(rec.value)~="string" or rec.value==""
+        or player.Character~=char or readStand()~=stand
+        or rec.stand~=stand or rec.revision~=skinRevision then
+        return nil,"Stand skin check unavailable or state changed; preserving current Stand"
+    end
+    return rec.value
 end
 
 local function getSkin(char, token)
@@ -936,6 +952,7 @@ local function interact(token, name, expectedBefore, expectedAfter)
         return false, "Pity protection changed before activation; nothing consumed"
     end
 
+    skinRevision=skinRevision+1 -- invalidate any in-flight skin read before changing the equipped Stand
     interactionBusy = true
     pending = {
         name = name,
@@ -2135,15 +2152,8 @@ local function loop(token, mode)
             if stand=="Made in Heaven" then
                 log("INFO","Made in Heaven is not selected and has no protected skin; eligible for Rokakaka and reroll")
             end
-            -- Before another roll, drain the full current-world snapshot of
-            -- Stand Farm consumables, even when inventory already meets roll stock.
-            local swept,sweepReason=collectSpawnedConsumables(token)
-            if not active(token) then break end
-            if not swept then
-                stoppedOn="Auto Restock spawned-consumable sweep failed: "..tostring(sweepReason)
-                log("WARN",stoppedOn)
-                break
-            end
+            -- The empty-Stand branch drains all spawned consumables before the next roll.
+            -- Avoid doing that full sweep twice per cycle; missing stock still uses ensureItem.
             local stocked, stockReason, changed = ensureSelectedConsumable(token)
             if not active(token) then break end
             if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
@@ -2242,7 +2252,7 @@ local function loop(token, mode)
                 shortName, rolls, tostring(obtained), tostring(readPity())))
             desummonAfterRoll(token,obtained)
             if not active(token) then break end
-            if not waitActive(token, 0.8) then break end
+            -- The item and Stand result are already confirmed. Do not add a fixed post-roll sleep.
         end
     end
     if runToken == token then
@@ -2302,6 +2312,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
+    skinRequests={};skinRevision=skinRevision+1
     log("INFO","Build STAND-FARM-20261201-R37-PUCCI-TURNIN-FAST-RETRY; keeps ON through errors, conflicts and rejoin")
     local tierInfo=nil
     if catalog and type(catalog.GetTierCatalogInfo)=="function" then
@@ -2828,6 +2839,12 @@ end
 
 function StandFarm:HasPendingWork()
     clearConfirmedPending()
+    if manualStorageCheckpoint and not manualStorageBusy and not running and getCharacter()
+        and readStand()=="None" and not dialogueGui() then
+        manualStorageCheckpoint=nil
+        manualStorageLastVerified=nil
+        log("INFO","[StandFarm] Cleared obsolete protection after equipped Stand became empty")
+    end
     return running or pending~=nil or interactionBusy or callbackInFlight>0 or skillInFlight>0
         or restockInFlight>0 or hopInFlight>0 or recovering or awaitingTransfer
         or manualStorageBusy or manualStorageCheckpoint~=nil
@@ -2841,7 +2858,10 @@ function StandFarm:GetStatus()
     local limit=tonumber(config and config:Get("StandFarmPityLimit")) or 0
     counters.pity_remaining=limit>0 and readPity() and math.max(0,limit-readPity()) or nil
     counters.rolls_per_hour=(counters.elapsed or 0)>0 and (counters.rolls or 0)*3600/counters.elapsed or 0
-    return { running = running, message = status,
+    local phase=running and (pending and "WAITING_RESULT" or restockInFlight>0 and "RESTOCKING" or "RUNNING")
+        or awaitingTransfer and "TRANSFERRING" or recovering and "RECOVERING"
+        or manualStorageCheckpoint and "PROTECTED" or stoppedOn and "STOPPED" or "IDLE"
+    return { running = running, phase=phase, message = status,
         rolls = rolls, pity = readPity(), stand = readStand(), stop_reason = stoppedOn,
         mode = activeMode, consumable = activeConsumable, restocking_item = restockingItem,
         hopping = hopInFlight > 0,
@@ -2859,6 +2879,7 @@ function StandFarm:GetStatus()
 end
 
 function StandFarm:Destroy()
+    skinRevision=skinRevision+1;skinRequests={}
     runToken = runToken + 1
     running = false
     hopFailureRestartPending = false
