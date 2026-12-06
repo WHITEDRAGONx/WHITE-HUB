@@ -1,3 +1,11 @@
+-- Shared task facade; bind after dependency initialization, never override global task.
+local rawTask=task
+local taskScope=nil
+local task=setmetatable({
+    spawn=function(fn,...) if taskScope then return taskScope.spawn(fn,...) end;return rawTask.spawn(fn,...) end,
+    delay=function(seconds,fn,...) if taskScope then return taskScope.delay(seconds,fn,...) end;return rawTask.delay(seconds,fn,...) end,
+    defer=function(fn,...) if taskScope then return taskScope.defer(fn,...) end;return rawTask.defer(fn,...) end,
+},{__index=rawTask})
 -- BEGIN Dialogue
 -- AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES
 local Dialogue = (function()
@@ -1825,6 +1833,7 @@ function Runtime:Watch()
 end
 Runtime.Dialogue=Dialogue
 function Runtime:Init(all)
+    if all.TaskManager and type(all.TaskManager.Scope)=="function" then taskScope=all.TaskManager:Scope("AutoPrestigeRuntime") end
     Dialogue:Init()
     modules=all; registered=nil; current=nil; serial=0; lastPatchDiagnostic=nil
     local env=getgenv and getgenv() or _G
@@ -1848,6 +1857,7 @@ function Runtime:Init(all)
 end
 function Runtime:Register(callback) registered=callback end
 function Runtime:Start()
+    if modules and modules.AutoPrestigeUnavailable then return false,tostring(modules.AutoPrestigeUnavailable) end
     if not registered then return false,'Auto Prestige not registered yet' end
     if self:IsBusy() then return false,'Previous Auto Prestige work/result unresolved' end
     local s=modules.StandFarm:GetStatus()
