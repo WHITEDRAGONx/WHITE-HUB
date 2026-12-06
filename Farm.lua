@@ -924,8 +924,8 @@ function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode, 
 end
 
 -- Jack exchange toggles are independent of which item-collection mode is
--- active. Only the Farm worker may own this automatic teleport; no parallel
--- movement thread is launched while collecting or selling.
+-- active. Turn-in is remote-only; purchases retain their guarded movement path.
+-- Keep transactions serialized with the Farm worker.
 runAutoHalloween=function(source)
     if not (_halloween and _config) or halloweenTradeBusy or collectBusy or manualSellBusy
         or sellBusy or restockBusy or prestigeSaleBusy or startupBusy or stopRequested
@@ -937,11 +937,9 @@ runAutoHalloween=function(source)
         (_config:Get("FarmEnabled")~=true or eventModeEnabled()) then return false end
     if source=="auto-idle" and
         (_config:Get("FarmEnabled")==true or eventModeEnabled()) then return false end
-    if tick()-lastHalloweenAttemptAt<35 then return false end
-
     local turnIn=_config:Get("HalloweenAutoTurnIn")==true
         and (_halloween:GetCandyTotal() or 0)>0
-        and (type(_halloween.TurnInPlan)~="function" or _halloween:TurnInPlan()==true)
+        and type(_halloween.TurnInPlan)=="function" and _halloween:TurnInPlan()==true
     local canBuyLucky=false
     if not turnIn and _config:Get("HalloweenAutoBuyLucky")==true
         and type(_halloween.LuckyBuyReadiness)=="function"
@@ -954,6 +952,12 @@ runAutoHalloween=function(source)
         canBuy=_halloween:AutoBuyReadiness()==true
     end
     if not turnIn and not canBuyLucky and not canBuy then return false end
+    -- Event points vanish on departure: never hop during the cooldown if an
+    -- authorized, affordable purchase (or a full candy delivery) is ready.
+    if tick()-lastHalloweenAttemptAt<35 then
+        lastItemTime=tick()
+        return true
+    end
 
     halloweenTradeBusy=true
     lastHalloweenAttemptAt=tick()
@@ -1039,17 +1043,15 @@ local function runEventCycle()
             end
         end
         if not eventModeReady() then break end
-        if tick() - lastItemTime > NO_ITEM_TIMEOUT then
-            -- Event trade is serialized on this same worker, after all pickups.
-            -- No Merchant sale or normal Farm phases are called here.
-            local jackTradeAttempted=false
-            if _halloween and eventModeReady() then
-                jackTradeAttempted=runAutoHalloween("event-farm")
-            end
-            if not eventModeReady() then break end
-            if jackTradeAttempted then
-                moduleLog("INFO","[EventFarm][JackAuto] Checkpoint processed; deferring server hop.")
-            elseif shouldSkipHop() then
+        -- Check immediately after the pickup batch, not just when the server is dry.
+        -- A full inventory can be delivered remotely, then spent before a hop.
+        local jackTradeAttempted=false
+        if _halloween and eventModeReady() then
+            jackTradeAttempted=runAutoHalloween("event-farm")
+        end
+        if not eventModeReady() then break end
+        if not jackTradeAttempted and tick() - lastItemTime > NO_ITEM_TIMEOUT then
+            if shouldSkipHop() then
                 if not lastWaiting then
                     moduleLog("INFO", "[EventFarm] No confirmed candy for 20s; staying in private server.")
                     lastWaiting = true
