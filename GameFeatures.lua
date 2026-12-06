@@ -1,3 +1,4 @@
+-- WH-RUNTIME-20261206-FEATURES-R1
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
 -- GAMEFEATURES-20261201-R17-VERIFIED-STAND-PILOT-SUMMON
 -- OFFICIAL-TIERLIST-20261201-V1.81: all 255 PDF skin rows indexed by original Stand, rarity, points and tier.
@@ -1357,8 +1358,13 @@ end
 function Catalog:GetTierCatalogInfo()
  return {version="v1.81",count=#skinTierEntries,valuableFloor=925}
 end
+local skinListCache=nil
 function Catalog:GetSkins(saved)
- local names=self:Names(skinNames,saved)
+ local now=os.clock()
+ if skinListCache and now-skinListCache.at<2 then
+    return self:CanonicalSkinTargets(self:Names(skinListCache.names,saved))
+ end
+ local names=self:Names(skinNames)
  for _,info in ipairs(skinTierEntries) do names[#names+1]=info.name end
  for _,info in pairs(skinVariants) do names[#names+1]=info.key end
  if modules then names=self:Names(names,OnlineCatalog:GetNames()) end
@@ -1389,7 +1395,9 @@ function Catalog:GetSkins(saved)
    end
   end
  end
- return self:CanonicalSkinTargets(names)
+ local canonical=self:CanonicalSkinTargets(names)
+ skinListCache={at=now,names=canonical}
+ return self:CanonicalSkinTargets(self:Names(canonical,saved))
 end
 function Catalog:GetQuests(supported)
  local options=self:Names(supported); local known={}
@@ -2788,6 +2796,11 @@ local function log(level,message)
 end
 local function candies()
     local counts,total={},0
+    local inv=modules and modules.Inventory
+    if inv and type(inv.CountExact)=="function" then
+        for _,name in ipairs(CANDIES) do counts[name]=inv:CountExact(name);total=total+counts[name] end
+        return total,counts
+    end
     local roots={}
     local backpack=Player:FindFirstChild("Backpack")
     if backpack then roots[#roots+1]=backpack end
