@@ -26,6 +26,9 @@ local MONEY_STOP  = 1000000
 local GAMEPASS_2X = 14597778
 local _has2x      = false
 local _capsDoubled = false
+local _capacityVerified = false
+local CANDY_BASE_CAP = 45
+local CANDY_NAMES = {["Yellow Candy"]=true,["Blue Candy"]=true,["Green Candy"]=true,["Red Candy"]=true}
 
 -- Maximum item counts per item type (doubled if player owns 2x gamepass)
 local MaxItemAmounts = {
@@ -89,13 +92,16 @@ function Inventory:Init(Modules)
     -- Pass ownership is a network request and can yield indefinitely on some
     -- Roblox sessions. Never let an optional capacity check block Main.lua boot.
     task.spawn(function()
-        local ok, owns = pcall(function()
-            return MarketplaceService:UserOwnsGamePassAsync(Player.UserId, GAMEPASS_2X)
-        end)
-
-        if not ok then
-            _has2x = false
-            moduleLog("WARN", "[Inventory] 2x gamepass check failed; keeping default item caps: " .. tostring(owns))
+        local ok, owns
+        for attempt=1,3 do
+            ok, owns = pcall(function()
+                return MarketplaceService:UserOwnsGamePassAsync(Player.UserId, GAMEPASS_2X)
+            end)
+            if ok and type(owns)=="boolean" then break end
+            if attempt<3 then task.wait(5) end
+        end
+        if not ok or type(owns)~="boolean" then
+            moduleLog("WARN", "[Inventory] 2x gamepass check failed; candy cap remains unverified: " .. tostring(owns))
             return
         end
 
@@ -109,6 +115,7 @@ function Inventory:Init(Modules)
         elseif not _has2x then
             moduleLog("INFO", "[Inventory] 2x gamepass not owned; default item caps retained.")
         end
+        _capacityVerified = true
     end)
 
     moduleLog("INFO", "[Inventory] Initialized; 2x gamepass verification running asynchronously.")
@@ -276,14 +283,20 @@ function Inventory:CountSellable(name)
 end
 
 -- Returns true if the player has reached the max cap for the item
+function Inventory:GetCandyCap()
+    if not _capacityVerified then return nil end
+    return CANDY_BASE_CAP * (_has2x and 2 or 1)
+end
+
 function Inventory:HasMax(name)
-    local cap = MaxItemAmounts[name]
-    if not cap then return false end
+    local cap = self:GetMax(name)
+    if not cap or cap<=0 then return false end
     return self:Count(name) >= cap
 end
 
 -- Returns the max cap for the given item (or 0 if unknown)
 function Inventory:GetMax(name)
+    if CANDY_NAMES[name] then return self:GetCandyCap() or 0 end
     return MaxItemAmounts[name] or 0
 end
 
