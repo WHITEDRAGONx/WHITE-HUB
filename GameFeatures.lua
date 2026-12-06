@@ -2739,7 +2739,12 @@ local function restoreJackRendering()
 end
 local boughtThisRuntime=false
 local CANDIES={"Yellow Candy","Blue Candy","Green Candy","Red Candy"}
-local CANDY_CAP=45 -- per color (YBA wiki/Trello); keep in sync with the Webhook CANDY_CAP.
+-- Candy capacity is shared with Inventory and depends on verified 2x ownership.
+function Trade:GetCandyCap()
+    local inv=modules and modules.Inventory
+    if inv and type(inv.GetCandyCap)=="function" then return inv:GetCandyCap() end
+    return nil
+end
 local function toolCount(name)
     local n=0
     for _,root in ipairs({Player:FindFirstChild("Backpack"),Player.Character}) do
@@ -2947,13 +2952,15 @@ end
 function Trade:TurnInPlan()
     if not config then return false,"Halloween Exchange not initialized" end
     if blockedUntilReload then return false,"Previous Halloween result unresolved; reload to retry" end
+    local cap=self:GetCandyCap()
+    if not cap then return false,"Waiting for verified 2x Inventory gamepass capacity" end
     local total,counts=candies()
     for _,name in ipairs(CANDIES) do
-        if (counts[name] or 0)<CANDY_CAP then
-            return false,("Waiting for full candy inventory: %d/%d (each color must reach %d)"):format(total,#CANDIES*CANDY_CAP,CANDY_CAP)
+        if (counts[name] or 0)<cap then
+            return false,("Waiting for full candy inventory: %d/%d (each color must reach %d)"):format(total,#CANDIES*cap,cap)
         end
     end
-    return true,("All candy colors at cap: %d/%d"):format(total,#CANDIES*CANDY_CAP)
+    return true,("All candy colors at cap: %d/%d"):format(total,#CANDIES*cap)
 end
 function Trade:LuckyBuyReadiness()
     if not config then return false,"Halloween Exchange not initialized" end
