@@ -1134,6 +1134,7 @@ local Webhook = {}
 local _config = nil
 local _runtimeLog = nil
 local _skinCatalog = nil
+local _candyInventory = nil
 
 local startCandyWatch, stopCandyWatch -- assigned below (need Send/log)
 
@@ -1141,12 +1142,14 @@ function Webhook:Init(Modules)
     _config = Modules.Config
     _runtimeLog = Modules.RuntimeLog
     _skinCatalog = Modules.GameCatalog
+    _candyInventory = Modules.Inventory
     if startCandyWatch then pcall(startCandyWatch) end
 end
 
 function Webhook:Destroy()
     if stopCandyWatch then pcall(stopCandyWatch) end
     _skinCatalog = nil
+    _candyInventory = nil
 end
 
 local function log(level, message)
@@ -1202,9 +1205,13 @@ end
 -- Only transitions seen during this session notify: candy already at the cap when the
 -- hub loads is recorded silently, so reloads/Clean Hops do not repeat the message.
 local CANDY_NAMES = { "Yellow Candy", "Blue Candy", "Green Candy", "Red Candy" }
--- 45 per color (YBA wiki/Trello). Whether the 2x Inventory gamepass raises candy caps is
--- unconfirmed; set this to 90 if it does for your account.
-local CANDY_CAP = 45
+-- Shared verified cap: 45 normally, 90 for the 2x Inventory pass.
+local function candyCap()
+    if _candyInventory and type(_candyInventory.GetCandyCap)=="function" then
+        return _candyInventory:GetCandyCap()
+    end
+    return nil
+end
 local candyConns, candyCharConn = {}, nil
 local candyEpoch, candyAllFull, candyCheckQueued = 0, false, false
 
@@ -1221,32 +1228,36 @@ local function countCandy(name)
     return n
 end
 
-function Webhook:SendCandyMax(counts, total)
+function Webhook:SendCandyMax(counts, total, cap)
+    cap=cap or candyCap()
+    if not cap then return false end
     local lines = {}
     for _, name in ipairs(CANDY_NAMES) do
-        lines[#lines + 1] = name .. ": `" .. tostring(counts[name]) .. "/" .. CANDY_CAP .. "`"
+        lines[#lines + 1] = name .. ": `" .. tostring(counts[name]) .. "/" .. cap .. "`"
     end
     Send(
         "🏁 **All Halloween candy at maximum!**\nPlayer: `" .. Player.Name .. "`\n"
         .. table.concat(lines, "\n")
-        .. "\nTotal: `" .. tostring(total) .. "/" .. (CANDY_CAP * #CANDY_NAMES) .. "`"
+        .. "\nTotal: `" .. tostring(total) .. "/" .. (cap * #CANDY_NAMES) .. "`"
     )
 end
 
 local function checkCandyCaps(silent)
+    local cap=candyCap()
+    if not cap then return false end
     local counts, total, atCap = {}, 0, 0
     for _, name in ipairs(CANDY_NAMES) do
         local n = countCandy(name)
         counts[name] = n
         total = total + n
-        if n >= CANDY_CAP then atCap = atCap + 1 end
+        if n >= cap then atCap = atCap + 1 end
     end
     local allFull = atCap == #CANDY_NAMES
     local shouldSend = allFull and not candyAllFull -- only on the transition to full
     candyAllFull = allFull -- re-arms once any color drops below the cap
     if silent or not shouldSend then return end
-    log("INFO", "All candy colors at cap (" .. total .. "/" .. (CANDY_CAP * #CANDY_NAMES) .. ")")
-    task.spawn(function() pcall(Webhook.SendCandyMax, Webhook, counts, total) end)
+    log("INFO", "All candy colors at cap (" .. total .. "/" .. (cap * #CANDY_NAMES) .. ")")
+    task.spawn(function() pcall(Webhook.SendCandyMax, Webhook, counts, total, cap) end)
 end
 
 local function queueCandyCheck()
@@ -1278,7 +1289,11 @@ startCandyWatch = function()
     candyEpoch = candyEpoch + 1
     local epoch = candyEpoch
     candyAllFull = false
-    pcall(checkCandyCaps, true) -- baseline: already-full on load does not notify
+    -- Wait for asynchronous gamepass verification before establishing the baseline.
+    task.spawn(function()
+        while epoch==candyEpoch and not candyCap() do task.wait(0.5) end
+        if epoch==candyEpoch then pcall(checkCandyCaps, true) end
+    end)
     connectCandyContainers()
     if candyCharConn then pcall(function() candyCharConn:Disconnect() end) end
     candyCharConn = Player.CharacterAdded:Connect(function()
