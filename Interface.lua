@@ -2780,7 +2780,7 @@ function UI:Create()
         _config and _config:Get("HalloweenAutoTurnIn")==true, function(on)
             if _config then _config:Set("HalloweenAutoTurnIn",on==true) end
             runtimeLog("INFO", "[Halloween] Auto Turn-In "..(on and "ON" or "OFF"))
-            UI:ShowPopup(on and "Auto Turn-In armed: goes to Jack only with all four candies at the cap, or enough candy for the Lucky Arrow / armed reward. Runs only at a safe checkpoint."
+            UI:ShowPopup(on and "Auto Turn-In armed: remote-only delivery at 45 candy per color (180 total). Points reset when leaving the server. Runs at a safe checkpoint."
                 or "Auto Turn-In disabled.",7)
         end)
     MakeToggle(EventsPage, "Auto Buy Selected Reward (once)",
