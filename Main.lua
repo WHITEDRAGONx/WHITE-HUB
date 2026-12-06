@@ -1189,17 +1189,17 @@ local moduleRequirements = {
     Webhook    = {"Init"},
     Movement   = {"Init"},
     ServerHop  = {"Init"},
-    Inventory  = {"Init", "Count", "GetMax", "FindConsumableTool", "EquipTool", "CountSellable", "GetMoney"},
+    Inventory  = {"Init", "Destroy", "Count", "CountExact", "GetCandyCap", "GetMax", "FindConsumableTool", "EquipTool", "CountSellable", "GetMoney"},
     CombatFarm = {"Init", "DefeatTarget", "StartPlayerTarget", "IsRunning", "RunPucciGreenBabyQuest",
         "DefeatStandFarmTarget", "RunStandFarmDialogue", "ExchangeRequiemArrow", "RunMIHFinal"},
     StandFarm  = {"Init", "Start", "Stop", "Pause", "IsRunning", "GetStatus", "ConfirmManualStorage", "RecoverTransfer", "ResumeSavedSession", "GetResumeSupport", "ResetStatistics"},
     StandTransfer = {"Init", "Issue", "Claim", "Invalidate"},
-    GameCatalog = {"Init", "Names", "GetSkins", "GetQuests", "GetStandForSkin", "IsInfo", "Destroy"},
+    GameCatalog = {"Init", "Names", "GetSkins", "GetQuests", "GetStandForSkin", "GetSkinInfo", "CanonicalSkinTargets", "SkinMatches", "IsInfo", "Destroy"},
     UIComponents = {"Init", "Destroy"},
     Settings = {"Init", "SetOption", "GetStatus", "Build", "Destroy"},
     AutoPrestigeRuntime = {"Init", "Start", "Stop", "IsBusy", "Register", "Watch", "GetStatus", "BuildStatus"},
     CommunityFeatures = {"Init", "Build", "ScanEvent", "StartPilot", "StopPilot", "Destroy", "TeleportToPreset", "TeleportToNPC"},
-    HalloweenExchange = {"Init", "TurnInCandy", "BuySelectedReward", "GetCandyTotal", "GetPoints", "IsBusy", "Destroy"},
+    HalloweenExchange = {"Init", "TurnInCandy", "BuySelectedReward", "GetCandyTotal", "GetCandyCap", "GetPoints", "IsBusy", "Destroy"},
     Farm       = {"Init", "Start", "Restock", "HasSpawn"},
     UI         = {"Init", "Create"},
 }
@@ -1218,8 +1218,10 @@ local function validateModule(moduleName, result)
     return true
 end
 
-local function loadModule(entry)
-    local source, fetchFailure = fetchSourceWithRetry(entry.file, entry.expectedMarker)
+local function loadModule(entry, prefetched)
+    local source, fetchFailure
+    if prefetched then source,fetchFailure=prefetched.source,prefetched.failure
+    else source,fetchFailure=fetchSourceWithRetry(entry.file,entry.expectedMarker) end
     if not source then
         return nil, fetchFailure or {
             stage = "DOWNLOAD",
@@ -1309,7 +1311,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        expectedMarker = "CORE-SERVICES-20261201-R11-ACCOUNT-PROFILE-CHECKPOINT-ISOLATION",
+        expectedMarker = "WH-RUNTIME-20261206-CORE-R1",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
@@ -1317,13 +1319,13 @@ local moduleFiles = {
     {
         key = "Interface",
         file = "Interface.lua",
-        expectedMarker = "SILVER-V5-PUBLIC-20261201-UX-R23-FAULT-TOLERANT-STANDFARM",
+        expectedMarker = "WH-RUNTIME-20261206-INTERFACE-R1",
         exports = {"UIComponents", "Settings", "UI"},
     },
     {
         key = "Inventory",
         file = "Inventory.lua",
-        expectedMarker = "SALE-20261201-R7-SHARED-TOOL-EQUIP-AUTOMIH-DIARY-PROTECTION",
+        expectedMarker = "WH-RUNTIME-20261206-INVENTORY-R1",
     },
     {
         key = "CombatFarm",
@@ -1333,12 +1335,12 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "STAND-FARM-20261201-R40-SHARED-INVENTORY-EQUIP",
+        expectedMarker = "WH-RUNTIME-20261206-STANDFARM-R1",
     },
     {
         key = "GameFeatures",
         file = "GameFeatures.lua",
-        expectedMarker = "GAMEFEATURES-20261201-R17-VERIFIED-STAND-PILOT-SUMMON",
+        expectedMarker = "WH-RUNTIME-20261206-FEATURES-R1",
         exports = {"GameCatalog", "CommunityFeatures", "HalloweenExchange"},
     },
     { key = "AutoPrestigeRuntime", file = "AutoPrestigeRuntime.lua",
@@ -1352,8 +1354,27 @@ local moduleFiles = {
 }
 
 local earlySettingsInitialized = false
-for _, entry in ipairs(moduleFiles) do
-    local mod, failure = loadModule(entry)
+local prefetch={}
+local function beginPrefetch()
+    local nextIndex=3
+    for worker=1,3 do
+        task.spawn(function()
+            while env.__WhiteHubRuntimeId==runtimeId do
+                local i=nextIndex;nextIndex=nextIndex+1
+                local entry=moduleFiles[i]
+                if not entry then break end
+                local ok,source,failure=pcall(fetchSourceWithRetry,entry.file,entry.expectedMarker)
+                prefetch[i]={source=ok and source or nil,failure=ok and failure or {stage="DOWNLOAD",reason=tostring(source),trace=tostring(source)}}
+            end
+        end)
+    end
+end
+for index, entry in ipairs(moduleFiles) do
+    if index>2 then
+        while not prefetch[index] and env.__WhiteHubRuntimeId==runtimeId do task.wait(0.05) end
+        if env.__WhiteHubRuntimeId~=runtimeId then return end
+    end
+    local mod, failure = loadModule(entry,prefetch[index])
     if not mod then
         abortBoot(entry.key, failure.stage, failure.reason, failure.trace)
         return
@@ -1385,6 +1406,7 @@ for _, entry in ipairs(moduleFiles) do
         end
         earlySettingsInitialized = true
         LOG("INIT", "Settings initialized first (Low GFX priority)")
+        beginPrefetch()
     end
 end
 
