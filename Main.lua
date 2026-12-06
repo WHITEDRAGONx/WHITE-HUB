@@ -938,22 +938,27 @@ end
 -- ============================================================
 -- PREVIOUS RUNTIME CLEANUP
 -- ============================================================
-env.AutoPrestigeEnabled = false
-local previous = _G.WhiteHubModules
-if previous then
-    for _, module in pairs(previous) do
-        if module and module.Destroy then
-            pcall(function() module:Destroy() end)
-        elseif module and module.Stop then
-            pcall(function() module:Stop() end)
+local runtimeId=HttpService:GenerateGUID(false)
+env.__WhiteHubRuntimeId=runtimeId
+env.AutoPrestigeEnabled=false
+local function destroyRuntimeModules(all)
+    if not all then return end
+    for _,name in ipairs({"TaskManager","UI","AutoPrestigeRuntime","StandFarm","CombatFarm","Farm",
+        "HalloweenExchange","CommunityFeatures","Settings","GameCatalog","UIComponents",
+        "ServerHop","Movement","Inventory","Webhook","RemoteAudit","StateManager","Config"}) do
+        local module=all[name]
+        if module then
+            local destroy=module.Destroy or module.Stop
+            if type(destroy)=="function" then pcall(destroy,module) end
         end
     end
 end
-_G.WhiteHubModules = nil
-
+local previous=_G.WhiteHubModules
+destroyRuntimeModules(previous)
+if env.__WhiteHubRuntimeId~=runtimeId then return end
+if _G.WhiteHubModules==previous then _G.WhiteHubModules=nil end
 task.wait(0.25)
-env.__WhiteHubRuntimeId = HttpService:GenerateGUID(false)
-local runtimeId = env.__WhiteHubRuntimeId
+if env.__WhiteHubRuntimeId~=runtimeId then return end
 RuntimeLog.RuntimeId = runtimeId
 
 LOG("BOOT", "Starting runtime " .. runtimeId)
@@ -963,22 +968,9 @@ local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/
 local Modules = { RuntimeLog = RuntimeLog }
 
 local function cleanupLoadedModules()
-    env.AutoPrestigeEnabled = false
-
-    for _, name in ipairs({"TaskManager", "RemoteAudit", "HalloweenExchange", "CommunityFeatures", "AutoPrestigeRuntime", "Settings", "GameCatalog", "UIComponents", "UI", "StandFarm", "CombatFarm", "Farm", "ServerHop", "Movement", "Inventory", "Webhook", "StateManager", "Config"}) do
-        local module = Modules[name]
-        if module then
-            if type(module.Destroy) == "function" then
-                pcall(function() module:Destroy() end)
-            elseif type(module.Stop) == "function" then
-                pcall(function() module:Stop() end)
-            end
-        end
-    end
-
-    if _G.WhiteHubModules == Modules then
-        _G.WhiteHubModules = nil
-    end
+    env.AutoPrestigeEnabled=false
+    destroyRuntimeModules(Modules)
+    if _G.WhiteHubModules==Modules then _G.WhiteHubModules=nil end
 end
 
 local function abortBoot(moduleName, stage, reason, trace)
@@ -1186,7 +1178,7 @@ end
 local moduleRequirements = {
     Config     = {"Load", "Get", "Set"},
     StateManager = {"Init", "StandConflict", "GetSnapshot", "Destroy"},
-    TaskManager = {"Init", "Spawn", "Delay", "GetStats", "Destroy"},
+    TaskManager = {"Init", "Spawn", "Delay", "Defer", "Scope", "GetStats", "Destroy"},
     RemoteAudit = {"Init", "Destroy", "Scan", "Fire", "Invoke", "Stage", "GetReport", "GetConsoleText", "GetFlowRecords", "Subscribe"},
     Webhook    = {"Init"},
     Movement   = {"Init"},
@@ -1389,6 +1381,11 @@ for index, entry in ipairs(moduleFiles) do
         Modules[entry.key] = mod
     end
 
+    if entry.key=="CoreServices" then
+        local okTask,taskError=xpcall(function() Modules.TaskManager:Init(Modules) end,tracebackFor)
+        if not okTask then abortBoot("TaskManager","EARLY INIT",tostring(taskError),tostring(taskError));return end
+    end
+
     if entry.key == "Interface" then
         local okConfig, configResult = xpcall(function()
             Modules.Config:Load()
@@ -1417,45 +1414,28 @@ if not earlySettingsInitialized then
     return
 end
 
--- AutoPrestige is a standalone worker rather than a table module. Download and
--- compile it during boot so a missing/broken file aborts before the main UI starts.
-local EXPECTED_AUTO_PRESTIGE_BUILD = "AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD"
-local autoPrestigeSource, autoPrestigeFetchFailure =
-    fetchSourceWithRetry("AutoPrestige.lua", EXPECTED_AUTO_PRESTIGE_BUILD)
-if not autoPrestigeSource then
-    local failure = autoPrestigeFetchFailure or {
-        stage = "DOWNLOAD",
-        reason = "AutoPrestige download failed without a diagnostic.",
-        trace = "AutoPrestige download failed without a diagnostic.",
-    }
-    abortBoot("AutoPrestige", failure.stage, failure.reason, failure.trace)
-    return
+-- Optional worker: compile and verify it independently; a failure does not stop UI.
+local EXPECTED_AUTO_PRESTIGE_BUILD="AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD"
+local autoPrestigeFunc,autoPrestigeUnavailable
+do
+    local source,failure=fetchSourceWithRetry("AutoPrestige.lua",EXPECTED_AUTO_PRESTIGE_BUILD)
+    if not source then autoPrestigeUnavailable=failure and failure.reason or "Download failed"
+    else
+        local compiler=loadstring or load
+        if type(compiler)=="function" then
+            local compiled,err=compiler(source,"@AutoPrestige.lua")
+            autoPrestigeFunc=compiled
+            if not compiled then autoPrestigeUnavailable=tostring(err)
+            else saveValidatedSource("AutoPrestige.lua",source);LOG("COMPILE","AutoPrestige.lua compiled successfully") end
+        else autoPrestigeUnavailable="No Lua compiler available" end
+    end
+    if autoPrestigeUnavailable then ERR("AutoPrestige","Optional worker unavailable: "..autoPrestigeUnavailable) end
 end
-if not autoPrestigeSource:find(EXPECTED_AUTO_PRESTIGE_BUILD, 1, true) then
-    local reason = "AutoPrestige source does not contain the expected build marker; refusing stale source."
-    abortBoot("AutoPrestige", "VERSION CHECK", reason, reason)
-    return
-end
-LOG("DOWNLOAD", "AutoPrestige build marker verified: " .. EXPECTED_AUTO_PRESTIGE_BUILD)
-
-local compiler = loadstring or load
-if type(compiler) ~= "function" then
-    abortBoot("AutoPrestige", "COMPILE", "loadstring/load is unavailable", "Cannot compile AutoPrestige.lua in this executor.")
-    return
-end
-
-local autoPrestigeFunc, autoPrestigeCompileErr = compiler(autoPrestigeSource, "@AutoPrestige.lua")
-if not autoPrestigeFunc then
-    abortBoot("AutoPrestige", "COMPILE", tostring(autoPrestigeCompileErr), tostring(autoPrestigeCompileErr))
-    return
-end
-saveValidatedSource("AutoPrestige.lua", autoPrestigeSource)
-LOG("COMPILE", "AutoPrestige.lua compiled successfully")
 
 -- ============================================================
 -- CONFIG + INIT
 -- ============================================================
-local initOrder = {"StateManager", "TaskManager", "RemoteAudit", "Webhook", "Movement", "ServerHop", "Inventory", "CombatFarm", "StandTransfer", "StandFarm", "Farm", "AutoPrestigeRuntime", "GameCatalog", "UIComponents", "CommunityFeatures", "HalloweenExchange", "UI"}
+local initOrder = {"StateManager", "RemoteAudit", "Webhook", "Movement", "ServerHop", "Inventory", "CombatFarm", "StandTransfer", "StandFarm", "Farm", "AutoPrestigeRuntime", "GameCatalog", "UIComponents", "CommunityFeatures", "HalloweenExchange", "UI"}
 for _, name in ipairs(initOrder) do
     local module = Modules[name]
     local ok, initResult = xpcall(function()
@@ -1499,8 +1479,11 @@ end)
 
 -- Auto Prestige remains a standalone worker, but its source was already fetched
 -- and compiled above. Runtime errors are promoted to the same diagnostic UI.
-env.AutoPrestigeEnabled = Modules.Config:Get("AutoPrestige") == true
-
+env.AutoPrestigeEnabled = autoPrestigeFunc~=nil and Modules.Config:Get("AutoPrestige") == true
+if not autoPrestigeFunc then
+    Modules.AutoPrestigeUnavailable=autoPrestigeUnavailable or "Worker unavailable"
+    Modules.Config:Set("AutoPrestige",false)
+else
 Modules.TaskManager:Spawn("AutoPrestige.Worker",function()
     local ok, result = xpcall(autoPrestigeFunc, tracebackFor)
     if not ok and env.__WhiteHubRuntimeId == runtimeId then
@@ -1511,6 +1494,7 @@ Modules.TaskManager:Spawn("AutoPrestige.Worker",function()
         ERR("AutoPrestige","Optional worker stopped: "..tostring(result))
     end
 end)
+end
 
 LOG("BOOT", "WHITE HUB V5 PUBLIC BETA running. All critical modules passed boot validation.")
 -- Preserve an owned restock transfer first; otherwise honor the saved Stand Farm switch.
