@@ -2780,7 +2780,9 @@ function UI:Create()
         _config and _config:Get("HalloweenAutoTurnIn")==true, function(on)
             if _config then _config:Set("HalloweenAutoTurnIn",on==true) end
             runtimeLog("INFO", "[Halloween] Auto Turn-In "..(on and "ON" or "OFF"))
-            UI:ShowPopup(on and "Auto Turn-In armed: remote-only delivery at 45 candy per color (180 total). Points reset when leaving the server. Runs at a safe checkpoint."
+            local cap=_halloween and type(_halloween.GetCandyCap)=="function" and _halloween:GetCandyCap()
+            local limitText=cap and ("%d candy per color (%d total)"):format(cap,cap*4) or "the verified gamepass-adjusted candy capacity"
+            UI:ShowPopup(on and ("Auto Turn-In armed: remote-only delivery at "..limitText..". Points reset when leaving the server. Runs at a safe checkpoint.")
                 or "Auto Turn-In disabled.",7)
         end)
     MakeToggle(EventsPage, "Auto Buy Selected Reward (once)",
