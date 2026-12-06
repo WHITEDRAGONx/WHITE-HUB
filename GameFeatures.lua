@@ -1,3 +1,11 @@
+-- Shared task facade; bind after dependency initialization, never override global task.
+local rawTask=task
+local taskScope=nil
+local task=setmetatable({
+    spawn=function(fn,...) if taskScope then return taskScope.spawn(fn,...) end;return rawTask.spawn(fn,...) end,
+    delay=function(seconds,fn,...) if taskScope then return taskScope.delay(seconds,fn,...) end;return rawTask.delay(seconds,fn,...) end,
+    defer=function(fn,...) if taskScope then return taskScope.defer(fn,...) end;return rawTask.defer(fn,...) end,
+},{__index=rawTask})
 -- WH-RUNTIME-20261206-FEATURES-R1
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
 -- GAMEFEATURES-20261201-R17-VERIFIED-STAND-PILOT-SUMMON
@@ -179,6 +187,7 @@ function Refresh:Refresh()
 end
 
 function Refresh:Init(all)
+    if all.TaskManager and type(all.TaskManager.Scope)=="function" then taskScope=all.TaskManager:Scope("GameFeatures") end
     epoch=epoch+1
     modules=all
     names={}
