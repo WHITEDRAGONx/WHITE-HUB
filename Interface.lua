@@ -1,6 +1,15 @@
+-- WH-RUNTIME-20261206-INTERFACE-R1
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
 -- SILVER-V5-PUBLIC-20261201-UX-R23-FAULT-TOLERANT-STANDFARM
 local Bundle = {}
+local standUiSnapshot=nil
+local function uiStandStatus(farm)
+    local now=os.clock()
+    if standUiSnapshot and standUiSnapshot.farm==farm and now-standUiSnapshot.at<0.35 then return standUiSnapshot.value end
+    local value=farm:GetStatus()
+    standUiSnapshot={farm=farm,at=now,value=value}
+    return value
+end
 
 do
 -- BEGIN UIComponents.lua; original module body retained.
@@ -372,7 +381,7 @@ function StandV2UI:BuildStats(FarmPage,UI,_standFarm,trackConnection,styleAction
     task.spawn(function()
         while pityStats.Parent do
             if _standFarm then
-                local state=_standFarm:GetStatus()
+                local state=uiStandStatus(_standFarm)
                 local m=state.metrics or {}
                 pityStats.Text=("Pity: %s | Remaining: %s | Delta: %s\nAttempts: %d | M. Arrow: %d | Lucky: %d\nRib: %d | Roka: %d | Rolls/h: %.1f\nRestocks: %d | Chain hops: %d | Last skin: %s"):format(
                     tostring(state.pity or "?"),tostring(m.pity_remaining or "off"),tostring(m.pity_delta or "?"),
@@ -2317,7 +2326,7 @@ function UI:Create()
             task.wait(2)
             if not standStatus.Parent then break end
             if _standFarm then
-                local state = _standFarm:GetStatus()
+                local state = uiStandStatus(_standFarm)
                 standStatus.Text = ("%s | %s | Pity %s | Rolls %d\n%s"):format(
                     tostring(state.consumable or "no source"), tostring(state.stand or "?"), tostring(state.pity or "?"),
                     tonumber(state.rolls) or 0, tostring(state.message or "Idle"))
@@ -3771,6 +3780,7 @@ function UI:SetVisible(value)
 end
 
 function UI:Destroy()
+    standUiSnapshot=nil
     if _choices then _choices:Close() end
     if activeSkillCapture then
         pcall(function() activeSkillCapture:Disconnect() end)
