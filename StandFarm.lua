@@ -605,7 +605,7 @@ local function shouldReplace(stand, char, token)
                 }
             end
             return false, detail .. " detected (" .. stand .. " + " .. skin
-                .. "); replacement blocked. Store it in Slot 1, 2 or 3.",
+                .. "); replacement blocked. Store it or remove it manually before restarting.",
                 {kind="manual_storage_required",stand=stand,skin=skin,desired_skin=false,
                     valuable=classification == true,any_shiny=protectAny}
         end
@@ -2350,21 +2350,60 @@ function StandFarm:Start(resumeRecord)
     end
     if pending then return false, "Previous item result unresolved; verify manually before reloading" end
     if manualStorageBusy then return false, "Manual storage verification is still running" end
+    if dialogueGui() then return false, "Close existing dialogue before starting Stand Farm" end
     if manualStorageCheckpoint
-        and config:Get("StandFarmKeepValuableSkin") ~= true
+        and config:Get("StandFarmKeepValuableSkin") == false
         and config:Get("StandFarmKeepAnyShiny") ~= true then
         log("WARN", "Skin protection was disabled; clearing its manual-storage checkpoint")
         manualStorageCheckpoint = nil
     end
     if manualStorageCheckpoint then
-        local verified, verifyReason = self:ConfirmManualStorage()
-        if not verified then
-            config:Set("StandFarmEnabled",false)
-            stoppedOn="Valuable/shiny skin protection reached; manual storage verification required"
-            log("WARN",stoppedOn)
-            return false, ("Store %s + %s in Slot 1, 2 or 3; automatic verification failed: %s")
-                :format(tostring(manualStorageCheckpoint.stand), tostring(manualStorageCheckpoint.skin),
-                    tostring(verifyReason))
+        -- The checkpoint protects the equipped result, not an item that the
+        -- player has already removed. Slot verification remains optional.
+        local checkpoint = manualStorageCheckpoint
+        local checkpointToken = runToken
+        local char = getCharacter()
+        local stand = readStand()
+        if not char or not stand or stand=="" then
+            return false,"Waiting for current Character/Stand state before releasing skin protection"
+        end
+        local function stillCurrent()
+            return runToken==checkpointToken and not running
+                and manualStorageCheckpoint==checkpoint
+                and getCharacter()==char and readStand()==stand
+                and not dialogueGui()
+        end
+        if stand=="None" then
+            -- Keep the original verified-storage notification when it really
+            -- was stored. A failed slot lookup is not proof of storage, nor a
+            -- reason to require a rejoin when the equipped Stand is empty.
+            local verified = self:ConfirmManualStorage()
+            if not verified then
+                task.wait(0.3)
+                if not stillCurrent() then
+                    return false,"Stand/Character changed while checking cleared checkpoint; retry safely"
+                end
+                manualStorageCheckpoint=nil
+                manualStorageLastVerified=nil
+                log("INFO","[StandFarm] Equipped Stand is empty; previous protection released without claiming storage verification")
+            elseif runToken~=checkpointToken or running or getCharacter()~=char or readStand()~="None" then
+                return false,"Stand/Character changed after storage verification; retry safely"
+            end
+        else
+            local skin, skinReason = getSkin(char,nil)
+            if not skin or skin=="" then
+                return false,skinReason or "Current skin not confirmed; protection retained"
+            end
+            if not stillCurrent() then return false,"Stand/Character changed during protection check; retry safely" end
+            if stand==checkpoint.stand and skin==checkpoint.skin then
+                config:Set("StandFarmEnabled",false)
+                stoppedOn="Valuable/shiny skin still equipped; store it or remove it manually before restarting"
+                log("INFO",stoppedOn)
+                return false,stoppedOn
+            end
+            manualStorageCheckpoint=nil
+            manualStorageLastVerified=nil
+            log("INFO","[StandFarm] Equipped Stand/skin changed; evaluating the new result with current protection rules")
         end
     end
     if dialogueGui() then return false, "Close existing dialogue before starting Stand Farm" end
