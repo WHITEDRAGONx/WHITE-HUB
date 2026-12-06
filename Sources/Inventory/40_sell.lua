@@ -1,0 +1,999 @@
+-- INTERNAL / FALLBACK SELLING
+-- YBA 1.7974+ Merchant option callbacks (ClientFunctions:2063) only write
+-- the selected option name into callback upvalue #1.  Writing that upvalue
+-- directly advances the dialogue without firesignal/VIM clicks.
+-- =====================
+
+local _env = (getgenv and getgenv()) or _G
+local _rawGetConnections = rawget(_env, "getconnections") or getconnections
+local _rawSetupvalue = rawget(_env, "setupvalue") or setupvalue
+local _rawGetUpvalue = rawget(_env, "getupvalue") or getupvalue
+local _rawGetGC = rawget(_env, "getgc") or getgc
+local _rawGetConstants = rawget(_env, "getconstants") or getconstants
+local _rawSetConstant = rawget(_env, "setconstant") or setconstant
+local _rawFireSignal = rawget(_env, "firesignal") or firesignal
+
+if debug then
+    if type(_rawSetupvalue) ~= "function" then _rawSetupvalue = debug.setupvalue end
+    if type(_rawGetUpvalue) ~= "function" then _rawGetUpvalue = debug.getupvalue end
+    if type(_rawGetConstants) ~= "function" then _rawGetConstants = debug.getconstants end
+    if type(_rawSetConstant) ~= "function" then _rawSetConstant = debug.setconstant end
+end
+
+local _cachedDialogueType = nil
+-- Negative-cache failed GC discoveries across Merchant items. Successful
+-- closures still follow the original fast path and are never suppressed.
+local _dialogueTypeMissRetryAt = 0
+local _line1982MissRetryAt = 0
+local FINAL_SMALL_CONSTANT_MAX = 2.0
+-- Performance guardrails for Delta/mobile. The FINAL route stays fast, but avoids
+-- full getgc scans and deep patch work every rendered frame.
+-- The FINAL force loop yields one scheduler frame instead of a fixed delay.
+local FINAL_GC_RESCAN_INTERVAL = 0.035
+local FINAL_GC_MISS_RETRY_INTERVAL = 6.0 -- Back off after a full miss; stalled stages can still use compatibility fallbacks.
+local FINAL_DEEP_SCAN_AFTER = 0.24 -- Prefer normal dialogue signals before an expensive GC search.
+
+local function getIndexedUpvalue(fn, index)
+    if type(_rawGetUpvalue) ~= "function" or type(fn) ~= "function" then
+        return false, nil, nil
+    end
+
+    local packed = table.pack(pcall(_rawGetUpvalue, fn, index))
+    if not packed[1] then return false, nil, nil end
+
+    local returned = packed.n - 1
+    if returned >= 2 and type(packed[2]) == "string" then
+        return packed[2] ~= nil, packed[3], packed[2]
+    elseif returned >= 1 then
+        return packed[2] ~= nil, packed[2], nil
+    end
+    return false, nil, nil
+end
+
+local function functionSourceLine(fn)
+    local source, line = nil, nil
+    if debug and type(debug.info) == "function" and type(fn) == "function" then
+        pcall(function()
+            source = debug.info(fn, "s")
+            line = debug.info(fn, "l")
+        end)
+    end
+    return source, tonumber(line)
+end
+
+local function isClientFunctionsLine(fn, wantedLine)
+    local source, line = functionSourceLine(fn)
+    return line == wantedLine and type(source) == "string" and source:find("ClientFunctions", 1, true) ~= nil
+end
+
+local function findLiveDialogueType()
+    if _cachedDialogueType and isClientFunctionsLine(_cachedDialogueType, 2035) then
+        return _cachedDialogueType
+    end
+    -- isClientFunctionsLine relies on debug.info; without it a GC scan
+    -- cannot identify the target and only causes unnecessary client stalls.
+    if type(_rawGetGC) ~= "function"
+        or not (debug and type(debug.info) == "function") then return nil end
+    if tick() < _dialogueTypeMissRetryAt then return nil end
+
+    local ok, objects = pcall(_rawGetGC, true)
+    if not ok or type(objects) ~= "table" then
+        _dialogueTypeMissRetryAt = tick() + FINAL_GC_MISS_RETRY_INTERVAL
+        return nil
+    end
+
+    local fallback = nil
+    for _, obj in pairs(objects) do
+        if type(obj) == "function" and isClientFunctionsLine(obj, 2035) then
+            fallback = fallback or obj
+            local exists, functionTable = getIndexedUpvalue(obj, 1)
+            if exists and type(functionTable) == "table" and functionTable.DialogueType == obj then
+                _cachedDialogueType = obj
+                return obj
+            end
+        end
+    end
+
+    _cachedDialogueType = fallback
+    if not fallback then
+        _dialogueTypeMissRetryAt = tick() + FINAL_GC_MISS_RETRY_INTERVAL
+    end
+    return fallback
+end
+
+local function hasInternalDialogueStateSupport()
+    return type(_rawGetConnections) == "function" and type(_rawSetupvalue) == "function"
+end
+
+local function hasFinalZeroDelaySupport()
+    return hasInternalDialogueStateSupport()
+        and type(_rawGetUpvalue) == "function"
+        and type(_rawGetGC) == "function"
+end
+
+local function optionNameForButton(btn)
+    local node = btn
+    for _ = 1, 5 do
+        if not node then break end
+        local name = tostring(node.Name or "")
+        if name:match("^Option%d+$") then
+            return name
+        end
+        node = node.Parent
+    end
+    return nil
+end
+
+local function getDialogueStateSignature()
+    local buttons = getVisibleDialogueButtons()
+    if #buttons == 0 then return "", buttons end
+
+    local parts = {}
+    for _, entry in ipairs(buttons) do
+        local name = optionNameForButton(entry.Button) or "?"
+        table.insert(parts, name .. "=" .. tostring(entry.Text))
+    end
+    table.sort(parts)
+    return table.concat(parts, " | "), buttons
+end
+
+local function findDialogueButtonByOptionName(wantedName, readyButtons)
+    for _, entry in ipairs(readyButtons or getVisibleDialogueButtons()) do
+        if entry.Button.Parent and isActuallyVisible(entry.Button)
+            and optionNameForButton(entry.Button) == wantedName then
+            return entry.Button, entry
+        end
+    end
+    return nil, nil
+end
+
+local function getMouseClickCallback(btn)
+    if not btn or type(_rawGetConnections) ~= "function" then return nil end
+    local ok, conns = pcall(_rawGetConnections, btn.MouseButton1Click)
+    if not ok or type(conns) ~= "table" then return nil end
+
+    for _, conn in pairs(conns) do
+        local enabled = true
+        pcall(function()
+            if conn.Enabled ~= nil then enabled = conn.Enabled end
+        end)
+        if enabled then
+            local fn = nil
+            pcall(function() fn = conn.Function end)
+            if type(fn) == "function" then return fn end
+        end
+    end
+    return nil
+end
+
+local function injectDialogueOption(wantedName, readyButtons)
+    local btn = findDialogueButtonByOptionName(wantedName, readyButtons)
+    if not btn then
+        return false, "option " .. tostring(wantedName) .. " not found"
+    end
+
+    local fn = getMouseClickCallback(btn)
+    if type(fn) ~= "function" then
+        return false, "MouseButton1Click callback unavailable"
+    end
+
+    local ok, err = pcall(_rawSetupvalue, fn, 1, wantedName)
+    if not ok then return false, tostring(err) end
+    task.wait()
+    return true
+end
+
+local function waitForDialogueGuiHidden(timeout)
+    local deadline = tick() + (timeout or 1.5)
+    while tick() < deadline do
+        local dlg = getDialogueGui()
+        if dlg then
+            suppressDialogueRendering()
+            return dlg
+        end
+        task.wait()
+    end
+    return nil
+end
+
+-- ---------------------
+-- FINAL ZERO-DELAY PATH
+-- Proven in MerchantAnalyzer_FINAL at ~0.70s after Merchant opens.
+-- ---------------------
+local FINAL_DELAY_KEYS = {
+    AnimateStepTime = true,
+    AnimateYield = true,
+    AnimateDelay = true,
+    StepTime = true,
+    TextDelay = true,
+    CharacterDelay = true,
+    TypeDelay = true,
+}
+
+local function newFinalState()
+    return {
+        fieldPatches = {}, fieldSeen = setmetatable({}, {__mode = "k"}),
+        animatePatches = {}, animateSeen = setmetatable({}, {__mode = "k"}),
+        upvaluePatches = {}, upvalueSeen = setmetatable({}, {__mode = "k"}),
+        constantPatches = {}, constantSeen = setmetatable({}, {__mode = "k"}),
+        richSeen = setmetatable({}, {__mode = "k"}),
+        constantScanned = setmetatable({}, {__mode = "k"}),
+        waitPatch = nil,
+        active1982 = nil,
+        lastGCScan = 0,
+        clickContinue = nil,
+        continueAttempts = 0,
+        signalFires = 0,
+        direct1982Calls = 0,
+        richObjects = 0,
+        constantsZeroed = 0,
+        gcScans = 0,
+        gcMissSkips = 0,
+    }
+end
+
+local function rememberField(state, tbl, key, originalValue)
+    if type(tbl) ~= "table" then return end
+    state.fieldSeen[tbl] = state.fieldSeen[tbl] or {}
+    if state.fieldSeen[tbl][key] then return end
+    state.fieldSeen[tbl][key] = true
+    table.insert(state.fieldPatches, {tbl = tbl, key = key, value = originalValue})
+end
+
+local function rememberUpvalue(state, fn, index, originalValue)
+    state.upvalueSeen[fn] = state.upvalueSeen[fn] or {}
+    if state.upvalueSeen[fn][index] then return end
+    state.upvalueSeen[fn][index] = true
+    table.insert(state.upvaluePatches, {fn = fn, index = index, value = originalValue})
+end
+
+local function rememberConstant(state, fn, index, originalValue)
+    state.constantSeen[fn] = state.constantSeen[fn] or {}
+    if state.constantSeen[fn][index] then return end
+    state.constantSeen[fn][index] = true
+    table.insert(state.constantPatches, {fn = fn, index = index, value = originalValue})
+end
+
+local function zeroDelayFields(state, tbl, depth, seen)
+    if type(tbl) ~= "table" then return end
+    depth = depth or 0
+    if depth > 2 then return end
+    seen = seen or {}
+    if seen[tbl] then return end
+    seen[tbl] = true
+
+    for key, value in pairs(tbl) do
+        if FINAL_DELAY_KEYS[tostring(key)] and type(value) == "number" then
+            rememberField(state, tbl, key, value)
+            pcall(function() tbl[key] = 0 end)
+        elseif type(value) == "table" then
+            zeroDelayFields(state, value, depth + 1, seen)
+        end
+    end
+end
+
+local function patchRichObject(state, richObject)
+    if type(richObject) ~= "table" then return end
+    -- A RichText result is immutable enough for this dialogue stage. Re-walking
+    -- the same nested table every force tick wastes CPU and causes mobile FPS drops.
+    if state.richSeen[richObject] then return end
+    state.richSeen[richObject] = true
+    state.richObjects = state.richObjects + 1
+
+    zeroDelayFields(state, richObject, 0, {})
+
+    if richObject.Overflown ~= nil then
+        rememberField(state, richObject, "Overflown", richObject.Overflown)
+        pcall(function() richObject.Overflown = true end)
+    end
+
+    if richObject.OverflowPickupIndex ~= nil then
+        local old = richObject.OverflowPickupIndex
+        rememberField(state, richObject, "OverflowPickupIndex", old)
+        local len = 9999
+        pcall(function() len = math.max(9999, #(tostring(richObject.Text or "")) + 8) end)
+        pcall(function() richObject.OverflowPickupIndex = len end)
+    end
+
+    if type(richObject.Animate) == "function" and not state.animateSeen[richObject] then
+        state.animateSeen[richObject] = true
+        table.insert(state.animatePatches, {tbl = richObject, value = richObject.Animate})
+        pcall(function()
+            richObject.Animate = function(...) return true end
+        end)
+    end
+end
+
+local function patchSmallConstants(state, fn)
+    if type(_rawSetConstant) ~= "function" or type(_rawGetConstants) ~= "function" then return end
+    if state.constantScanned[fn] then return end
+    state.constantScanned[fn] = true
+    local ok, constants = pcall(_rawGetConstants, fn)
+    if not ok or type(constants) ~= "table" then return end
+
+    for index, value in pairs(constants) do
+        if type(index) == "number" and type(value) == "number"
+            and value > 0 and value <= FINAL_SMALL_CONSTANT_MAX then
+            rememberConstant(state, fn, index, value)
+            if pcall(_rawSetConstant, fn, index, 0) then
+                state.constantsZeroed = state.constantsZeroed + 1
+            end
+        end
+    end
+end
+
+local function installFastDialogueWait(state)
+    local fn = findLiveDialogueType()
+    if type(fn) ~= "function" then return false end
+
+    local exists, originalWait = getIndexedUpvalue(fn, 2)
+    if not exists or type(originalWait) ~= "function" then return false end
+
+    local fastWait = function(_)
+        return task.wait()
+    end
+    local ok = pcall(_rawSetupvalue, fn, 2, fastWait)
+    if not ok then return false end
+
+    state.waitPatch = {fn = fn, value = originalWait}
+    return true
+end
+
+local function findClickContinue(dialogueGui)
+    if not dialogueGui then return nil end
+    local frame = dialogueGui:FindFirstChild("Frame") or dialogueGui:FindFirstChildWhichIsA("Frame")
+    if not frame then return nil end
+
+    local direct = frame:FindFirstChild("ClickContinue", true)
+    if direct and direct:IsA("GuiButton") then return direct end
+
+    for _, obj in ipairs(frame:GetDescendants()) do
+        if obj:IsA("GuiButton") then
+            local lowered = tostring(obj.Name):lower()
+            if lowered:find("continue", 1, true) then return obj end
+        end
+    end
+    return nil
+end
+
+local function fireButtonSignal(button, state)
+    if not button then return false end
+    local signal = nil
+    pcall(function() signal = button.MouseButton1Click end)
+    if not signal then pcall(function() signal = button.Activated end) end
+    if not signal then return false end
+
+    if type(_rawFireSignal) == "function" and pcall(_rawFireSignal, signal) then
+        state.signalFires = state.signalFires + 1
+        return true
+    end
+
+    if type(_rawGetConnections) == "function" then
+        local ok, conns = pcall(_rawGetConnections, signal)
+        if ok and type(conns) == "table" then
+            for _, conn in pairs(conns) do
+                local fn = nil
+                pcall(function() fn = conn.Function end)
+                if type(fn) == "function" and pcall(fn) then return true end
+            end
+        end
+    end
+    return false
+end
+
+local function findFresh1982Closure(state)
+    if type(_rawGetGC) ~= "function"
+        or not (debug and type(debug.info) == "function") then return nil end
+
+    -- Reuse the current stage closure. getgc(true) is one of the most expensive
+    -- executor operations here, so only scan again after the stage changes or
+    -- when no usable closure has been discovered yet.
+    if state and type(state.active1982) == "function" then
+        return state.active1982
+    end
+
+    local now = tick()
+    -- On Delta, line 1982 is frequently unavailable even though the real
+    -- dialogue signals work. Do not rescan the entire GC every force tick
+    -- after a confirmed miss. Recheck after a short cooldown for compatibility
+    -- with later dialogue stages and game updates.
+    if now < _line1982MissRetryAt then
+        if state then state.gcMissSkips = (state.gcMissSkips or 0) + 1 end
+        return nil
+    end
+    if state and (now - (state.lastGCScan or 0)) < FINAL_GC_RESCAN_INTERVAL then
+        return nil
+    end
+    if state then
+        state.lastGCScan = now
+        state.gcScans = (state.gcScans or 0) + 1
+    end
+
+    local ok, objects = pcall(_rawGetGC, true)
+    if not ok or type(objects) ~= "table" then
+        _line1982MissRetryAt = tick() + FINAL_GC_MISS_RETRY_INTERVAL
+        return nil
+    end
+
+    local best, fallback = nil, nil
+    local bestTimestamp = -math.huge
+
+    for _, obj in pairs(objects) do
+        if type(obj) == "function" and isClientFunctionsLine(obj, 1982) then
+            fallback = fallback or obj
+            local exists, timestamp = getIndexedUpvalue(obj, 1)
+            if exists and type(timestamp) == "number" and timestamp > bestTimestamp then
+                bestTimestamp = timestamp
+                best = obj
+            end
+        end
+    end
+
+    local found = best or fallback
+    if state then state.active1982 = found end
+    if not found then
+        _line1982MissRetryAt = tick() + FINAL_GC_MISS_RETRY_INTERVAL
+    end
+    return found
+end
+
+local function patchAndInvoke1982(state)
+    local fn = findFresh1982Closure(state)
+    if type(fn) ~= "function" then return false end
+
+    local hasTimestamp, timestamp = getIndexedUpvalue(fn, 1)
+    if hasTimestamp and type(timestamp) == "number" then
+        rememberUpvalue(state, fn, 1, timestamp)
+        pcall(_rawSetupvalue, fn, 1, -1e9)
+    end
+
+    local hasRich, richObject = getIndexedUpvalue(fn, 4)
+    if hasRich and type(richObject) == "table" then
+        patchRichObject(state, richObject)
+    end
+
+    patchSmallConstants(state, fn)
+    pcall(fn)
+    state.direct1982Calls = state.direct1982Calls + 1
+    return true
+end
+
+local function forceDialogueAdvance(dialogueGui, state, deepScanAllowed)
+    if not dialogueGui then return end
+    suppressDialogueRendering()
+
+    local clickContinue = state.clickContinue
+    if not clickContinue or not clickContinue.Parent or not clickContinue:IsDescendantOf(dialogueGui) then
+        clickContinue = findClickContinue(dialogueGui)
+        state.clickContinue = clickContinue
+    end
+    if clickContinue then
+        -- Always use the original validated Zero Delay callback cadence.
+        state.continueAttempts=(state.continueAttempts or 0)+1
+        fireButtonSignal(clickContinue,state)
+    end
+    -- In the observed Delta sessions the signals complete sales, while
+    -- line-1982 cannot be found. Search the GC only when the stage stalls.
+    if deepScanAllowed then patchAndInvoke1982(state) end
+end
+
+local function waitForFinalStage(previousSignature, timeout, state)
+    local startedAt = tick()
+    local deadline = startedAt + (timeout or 1.35)
+    local loops = 0
+
+    while tick() < deadline do
+        loops = loops + 1
+        local gui = getDialogueGui()
+        if gui then
+            suppressDialogueRendering()
+            local sig, buttons = getDialogueStateSignature()
+            if sig ~= "" and sig ~= previousSignature then
+                return gui, sig, loops, buttons
+            end
+            forceDialogueAdvance(gui, state, tick() - startedAt >= FINAL_DEEP_SCAN_AFTER)
+        end
+        task.wait()
+    end
+    return nil, nil, loops
+end
+
+local function restoreFinalState(state)
+    for i = #state.animatePatches, 1, -1 do
+        local patch = state.animatePatches[i]
+        pcall(function() patch.tbl.Animate = patch.value end)
+    end
+    for i = #state.fieldPatches, 1, -1 do
+        local patch = state.fieldPatches[i]
+        pcall(function() patch.tbl[patch.key] = patch.value end)
+    end
+    if type(_rawSetConstant) == "function" then
+        for i = #state.constantPatches, 1, -1 do
+            local patch = state.constantPatches[i]
+            pcall(_rawSetConstant, patch.fn, patch.index, patch.value)
+        end
+    end
+    for i = #state.upvaluePatches, 1, -1 do
+        local patch = state.upvaluePatches[i]
+        pcall(_rawSetupvalue, patch.fn, patch.index, patch.value)
+    end
+    if state.waitPatch then
+        pcall(_rawSetupvalue, state.waitPatch.fn, 2, state.waitPatch.value)
+    end
+end
+
+-- Proven current route:
+--   Merchant prompt -> force ClickContinue/1982 -> Option1 -> Option1 -> Option6.
+-- The visible GUI stays hidden. On Delta this completed in ~0.70s in testing.
+local function tryFinalMerchantSell(itemName, merchantPrompt)
+    if not hasFinalZeroDelaySupport() then
+        return false, 0, "FINAL APIs unsupported"
+    end
+
+    local before = Inventory:CountSellable(itemName)
+    if before <= 0 then return true, 0 end
+    local itemStartedAt=tick()
+
+    local tool = equipSellTool(itemName)
+    if not tool then return false, 0, "could not equip item" end
+
+    -- Important: the Merchant validates that the Tool is actually held.
+    local char = Player.Character
+    local equipDeadline = tick() + 0.35
+    while tick() < equipDeadline and tool.Parent ~= char do
+        task.wait()
+    end
+    if tool.Parent ~= char then
+        return false, 0, "item was not held by character"
+    end
+    -- equipSellTool already waits for the tool to appear in Character.
+    -- Keep a small replication window; avoid paying a second 80 ms delay.
+    task.wait(0.02)
+
+    closeDialogueIfOpen()
+    restoreDialogueRendering()
+
+    local state = newFinalState()
+    local startedAt = tick()
+    -- Passive measurements only: proven Merchant callback logic stays identical.
+    local equipAndPreparationMs=math.floor((startedAt-itemStartedAt)*1000+0.5)
+    local openWaitMs=0
+    local verifyWaitMs=0
+    local cleanupMs=0
+    local selectionMs={}
+    local stageWaitMs = {}
+    local stageLoops = {}
+    local stageSignals = {}
+    installFastDialogueWait(state)
+
+    local okRun, soldAmount, reason = xpcall(function()
+        local openedAt=tick()
+        local opened = pcall(function() fireproximityprompt(merchantPrompt) end)
+        if not opened then return 0, "Merchant prompt failed" end
+
+        if not waitForDialogueGuiHidden(1.0) then
+            openWaitMs=math.floor((tick()-openedAt)*1000+0.5)
+            return 0, "DialogueGui did not appear"
+        end
+        openWaitMs=math.floor((tick()-openedAt)*1000+0.5)
+
+        local desired = {"Option1", "Option1", "Option6"}
+        local previousSignature = nil
+
+        for stage, optionName in ipairs(desired) do
+            local stageStartedAt = tick()
+            local _, signature, loops, buttons = waitForFinalStage(previousSignature, 1.35, state)
+            stageWaitMs[#stageWaitMs + 1] = math.floor((tick() - stageStartedAt) * 1000 + 0.5)
+            stageLoops[#stageLoops + 1] = loops
+            stageSignals[#stageSignals + 1] = state.signalFires
+            if not signature then
+                return 0, "stage " .. tostring(stage) .. " timed out"
+            end
+
+            local selectStartedAt=tick()
+            local selected, selectReason = injectDialogueOption(optionName, buttons)
+            selectionMs[#selectionMs+1]=math.floor((tick()-selectStartedAt)*1000+0.5)
+            if not selected then
+                return 0, "stage " .. tostring(stage) .. " injection failed: " .. tostring(selectReason)
+            end
+            previousSignature = signature
+
+            -- The next dialogue page creates a new line-1982 closure. Drop only
+            -- this tiny cache so the next stage performs one fresh GC discovery.
+            state.active1982 = nil
+            state.lastGCScan = 0
+        end
+
+        local verifyStartedAt=tick()
+        local verifyDeadline = verifyStartedAt + 0.55
+        while tick() < verifyDeadline do
+            local now = Inventory:CountSellable(itemName)
+            if now < before then
+                task.wait(0.03)
+                verifyWaitMs=math.floor((tick()-verifyStartedAt)*1000+0.5)
+                return before - Inventory:CountSellable(itemName), nil
+            end
+            task.wait(0.02)
+        end
+        verifyWaitMs=math.floor((tick()-verifyStartedAt)*1000+0.5)
+        return 0, "dialogue completed but inventory did not change"
+    end, function(err)
+        return tostring(err)
+    end)
+
+    local cleanupStartedAt=tick()
+    restoreFinalState(state)
+    closeDialogueIfOpen()
+    restoreDialogueRendering()
+    cleanupMs=math.floor((tick()-cleanupStartedAt)*1000+0.5)
+
+    moduleLog("INFO",("[Inventory][Latency] name=%s totalMs=%d equipMs=%d openingMs=%d stageWaitMs=%s injectMs=%s confirmMs=%d cleanupMs=%d"):format(
+        tostring(itemName),math.floor((tick()-itemStartedAt)*1000+0.5),
+        equipAndPreparationMs,openWaitMs,table.concat(stageWaitMs,","),
+        table.concat(selectionMs,","),verifyWaitMs,cleanupMs))
+
+    if not okRun then
+        return false, 0, soldAmount
+    end
+
+    if soldAmount and soldAmount > 0 then
+        moduleLog("INFO", string.format(
+            "[Inventory][ZeroDelay] ✅ Sold %dx %s in %.3fs | signals=%d direct1982=%d rich=%d constants=%d gcScans=%d gcMissSkips=%d stageWaitMs=%s",
+            soldAmount, itemName, tick() - startedAt, state.signalFires, state.direct1982Calls,
+            state.richObjects, state.constantsZeroed, state.gcScans or 0, state.gcMissSkips or 0,
+            table.concat(stageWaitMs, ",")
+        ))
+        return true, soldAmount
+    end
+
+    return false, 0, reason or "no progress"
+end
+
+-- Original internal state route retained as the first compatibility fallback.
+local function tryInternalMerchantSell(itemName, merchantPrompt)
+    if not hasInternalDialogueStateSupport() then
+        return false, 0, "setupvalue/getconnections unsupported"
+    end
+
+    local before = Inventory:CountSellable(itemName)
+    if before <= 0 then return true, 0 end
+
+    local tool = equipSellTool(itemName)
+    if not tool then return false, 0, "could not equip item" end
+
+    closeDialogueIfOpen()
+    restoreDialogueRendering()
+
+    local opened = pcall(function() fireproximityprompt(merchantPrompt) end)
+    if not opened then return false, 0, "Merchant prompt failed" end
+
+    if not waitForDialogueGuiHidden(1.8) then
+        return false, 0, "DialogueGui did not appear"
+    end
+
+    local desired = {"Option1", "Option1", "Option6"}
+    local previousSignature = nil
+
+    for stage, optionName in ipairs(desired) do
+        local deadline = tick() + (stage == 1 and 3.0 or 1.2)
+        local sig = nil
+        while tick() < deadline do
+            suppressDialogueRendering()
+            local current = select(1, getDialogueStateSignature())
+            if current ~= "" and current ~= previousSignature then
+                sig = current
+                break
+            end
+            task.wait(0.01)
+        end
+
+        if not sig then
+            restoreDialogueRendering()
+            return false, 0, "stage " .. tostring(stage) .. " timed out"
+        end
+
+        local ok, reason = injectDialogueOption(optionName)
+        if not ok then
+            restoreDialogueRendering()
+            return false, 0, "stage " .. tostring(stage) .. " injection failed: " .. tostring(reason)
+        end
+        previousSignature = sig
+    end
+
+    local deadline = tick() + 0.8
+    while tick() < deadline do
+        local now = Inventory:CountSellable(itemName)
+        if now < before then
+            task.wait(0.05)
+            local final = Inventory:CountSellable(itemName)
+            closeDialogueIfOpen()
+            restoreDialogueRendering()
+            return true, before - final
+        end
+        task.wait(0.02)
+    end
+
+    closeDialogueIfOpen()
+    restoreDialogueRendering()
+    return false, 0, "dialogue advanced but inventory did not change"
+end
+
+local DIRECT_SELL_ARGS = {
+    NPC = "Merchant",
+    Dialogue = "Dialogue5",
+    Option = "Option1",
+}
+
+local function getCharacterRemoteEvent()
+    local char = Player.Character
+    return char and char:FindFirstChild("RemoteEvent") or nil
+end
+
+equipSellTool = function(itemName)
+    -- Merchant uses the same shared equip code as Green Baby, but exact-only
+    -- so redeemed/alias tools are never accidentally sold as ordinary stock.
+    local tool=Inventory:EquipTool(itemName,nil,0.35,nil,true)
+    return tool
+end
+
+-- Attempts to sell the equipped item without ever opening Merchant UI.
+-- Returns:
+--   true, soldAmount   -> direct server call worked
+--   false, 0           -> no inventory progress; caller should use UI fallback
+local function tryDirectMerchantSell(itemName)
+    local before = Inventory:CountSellable(itemName)
+    if before <= 0 then return true, 0 end
+
+    local tool = equipSellTool(itemName)
+    if not tool then
+        return false, 0
+    end
+
+    local remoteEvent = getCharacterRemoteEvent()
+    if not remoteEvent then
+        moduleLog("WARN", "[Inventory][DirectSell] Character RemoteEvent not found.")
+        return false, 0
+    end
+
+    -- The pre-1.7974 Merchant used this exact action. Some current YBA systems
+    -- still keep server compatibility even though the visible dialogue changed.
+    -- Try twice only when the first packet makes no progress, then stop and let
+    -- the new dialogue fallback handle it.
+    for attempt = 1, 2 do
+        local fired = pcall(function()
+            auditedFire(remoteEvent, "EndDialogue", {
+                NPC = DIRECT_SELL_ARGS.NPC,
+                Dialogue = DIRECT_SELL_ARGS.Dialogue,
+                Option = DIRECT_SELL_ARGS.Option,
+            })
+        end)
+
+        if not fired then
+            return false, 0
+        end
+
+        local deadline = tick() + 0.35
+        while tick() < deadline do
+            local now = Inventory:CountSellable(itemName)
+            if now < before then
+                -- Give the server one tiny replication window; on the old route
+                -- a single call normally removes the whole stack immediately.
+                task.wait(0.04)
+                local final = Inventory:CountSellable(itemName)
+                return true, before - final
+            end
+            task.wait(0.025)
+        end
+    end
+
+    return false, 0
+end
+
+local function sellItemViaDialogueFallback(itemName, merchantPrompt, fastMode)
+    local initialCount = Inventory:CountSellable(itemName)
+    local currentCount = initialCount
+    local attempts = 0
+
+    while currentCount > 0 and attempts < 4 and not Inventory:IsMoneyMaxed() do
+        attempts = attempts + 1
+
+        local tool = equipSellTool(itemName)
+        if not tool then break end
+
+        closeDialogueIfOpen()
+        restoreDialogueRendering()
+
+        if fastMode then
+            suppressDialogueRendering()
+        end
+
+        local opened = pcall(function()
+            fireproximityprompt(merchantPrompt)
+        end)
+        if not opened then
+            moduleLog("WARN", "[Inventory] Could not trigger Merchant prompt for " .. itemName)
+            break
+        end
+
+        task.wait(fastMode and 0.06 or 0.45)
+
+        local beforeAttempt = Inventory:CountSellable(itemName)
+        local dialogueWorked = runMerchantSellDialogue(itemName, beforeAttempt, fastMode)
+        task.wait(fastMode and 0.12 or 0.75)
+
+        local afterAttempt = Inventory:CountSellable(itemName)
+
+        if fastMode and afterAttempt >= beforeAttempt then
+            moduleLog("WARN", "[Inventory] Hidden dialogue made no progress for " .. itemName
+                .. " — retrying with visible dialogue fallback.")
+            restoreDialogueRendering()
+            closeDialogueIfOpen()
+            task.wait(0.15)
+
+            local reopened = pcall(function()
+                fireproximityprompt(merchantPrompt)
+            end)
+            if reopened then
+                task.wait(0.4)
+                dialogueWorked = runMerchantSellDialogue(itemName, beforeAttempt, false)
+                task.wait(0.65)
+                afterAttempt = Inventory:CountSellable(itemName)
+            end
+        end
+
+        if afterAttempt < beforeAttempt then
+            moduleLog("INFO", "[Inventory] Sold " .. tostring(beforeAttempt - afterAttempt) .. "x " .. itemName
+                .. " through dialogue fallback (remaining: " .. tostring(afterAttempt) .. ")")
+        elseif dialogueWorked then
+            local deadline = tick() + 1.5
+            while tick() < deadline and Inventory:CountSellable(itemName) >= beforeAttempt do
+                task.wait(0.1)
+            end
+            afterAttempt = Inventory:CountSellable(itemName)
+        end
+
+        currentCount = Inventory:CountSellable(itemName)
+        if currentCount >= beforeAttempt then
+            moduleLog("WARN", "[Inventory] Merchant dialogue made no inventory progress for: " .. itemName)
+            closeDialogueIfOpen()
+            restoreDialogueRendering()
+            break
+        end
+
+        closeDialogueIfOpen()
+        restoreDialogueRendering()
+        task.wait(fastMode and 0.06 or 0.25)
+    end
+
+    return Inventory:CountSellable(itemName) < initialCount, initialCount - Inventory:CountSellable(itemName)
+end
+
+-- =====================
+-- SELL ALL
+-- 1) Internal Merchant state injection: hidden Option1 > Option1 > Option6.
+-- 2) If unsupported/failed, use adaptive DialogueGui fallback.
+-- =====================
+-- Manual invocation uses the exact same Merchant routes, but does not require
+-- the continuous Farm and Auto Sell toggles. All SellItems filters still apply.
+function Inventory:SellAll(manualRequest, onlyNames)
+    local isManual = manualRequest == true
+    if not isManual and not _config:Get("FarmEnabled") then
+        return false, 0, 0, "Farm disabled"
+    end
+    if self:IsMoneyMaxed() then
+        moduleLog("INFO", "[Inventory] Money already maxed — skipping sell.")
+        return false, 0, 0, "Money already maxed"
+    end
+    if not isManual and not _config:Get("AutoSell") then
+        moduleLog("INFO", "[Inventory] AutoSell disabled — skipping sell.")
+        return false, 0, 0, "Auto Sell disabled"
+    end
+
+    local sellItems = _config:GetSellItems()
+    local toSell = {}
+    local protectedDiaryPresent = _config:Get("StandFarmAutoMIH")==true
+        and self:Count("Dio's Diary")>0
+
+    for name, sell in pairs(sellItems) do
+        if isAutoMIHProtectedSellItem(name) then
+            -- Always exclude even when the saved SellItems config says true.
+        elseif sell and (type(onlyNames) ~= "table" or onlyNames[name] == true)
+            and self:CountSellable(name) > 0 then
+            table.insert(toSell, name)
+        end
+    end
+    if protectedDiaryPresent then
+        moduleLog("INFO","[Inventory][AutoMIH] Dio's Diary protected from Merchant sale; reserved for Pucci Green Baby.")
+    end
+
+    if #toSell == 0 then
+        moduleLog("INFO", "[Inventory] No items to sell.")
+        return false, 0, 0, "No selected items to sell"
+    end
+
+    table.sort(toSell)
+    moduleLog("INFO", "[Inventory] Selling " .. #toSell .. " item type(s)...")
+
+    local soldTypes = 0
+    local failedTypes = 0
+    local merchantPrompt = findMerchantPrompt()
+    local zeroDelaySupported = hasFinalZeroDelaySupport()
+    local internalSupported = hasInternalDialogueStateSupport()
+    local fallbackFastMode = hasInternalClickSupport()
+
+    if zeroDelaySupported then
+        moduleLog("INFO", "[Inventory][ZeroDelay] FINAL Merchant route available — target is sub-1s hidden selling.")
+    elseif internalSupported then
+        moduleLog("WARN", "[Inventory][ZeroDelay] FINAL APIs unavailable — using proven hidden internal Option1 > Option1 > Option6 fallback.")
+    else
+        moduleLog("WARN", "[Inventory][ZeroDelay] Internal APIs unavailable — using adaptive dialogue fallback.")
+    end
+
+    for _, itemName in ipairs(toSell) do
+        if self:IsMoneyMaxed() then
+            moduleLog("INFO", "[Inventory] Money reached max while selling — stopping.")
+            break
+        end
+
+        local initialCount = self:CountSellable(itemName)
+        local finalCount = initialCount
+
+        -- 1) FINAL zero-delay route discovered by MerchantAnalyzer_FINAL.
+        if zeroDelaySupported and merchantPrompt then
+            local ok, sold, reason = tryFinalMerchantSell(itemName, merchantPrompt)
+            finalCount = self:CountSellable(itemName)
+            if ok and sold > 0 then
+                moduleLog("INFO", "[Inventory][ZeroDelay] Sold " .. tostring(sold) .. "x " .. itemName
+                    .. " with FINAL route (remaining: " .. tostring(finalCount) .. ").")
+            else
+                moduleLog("WARN", "[Inventory][ZeroDelay] FINAL route made no confirmed progress for " .. itemName
+                    .. " — " .. tostring(reason or "unknown reason") .. ". Falling back.")
+            end
+        end
+
+        -- 2) Proven internal Option1 -> Option1 -> Option6 route.
+        if finalCount >= initialCount and internalSupported and merchantPrompt then
+            local ok, sold, reason = tryInternalMerchantSell(itemName, merchantPrompt)
+            finalCount = self:CountSellable(itemName)
+            if ok and sold > 0 then
+                moduleLog("INFO", "[Inventory][InternalSell] Sold " .. tostring(sold) .. "x " .. itemName
+                    .. " through hidden internal state fallback.")
+            else
+                moduleLog("WARN", "[Inventory][InternalSell] Fallback made no progress for " .. itemName
+                    .. " — " .. tostring(reason or "unknown reason") .. ".")
+            end
+        end
+
+        -- 3) Adaptive DialogueGui driver as final compatibility fallback.
+        if finalCount >= initialCount then
+            if merchantPrompt then
+                local ok, sold = sellItemViaDialogueFallback(itemName, merchantPrompt, fallbackFastMode)
+                finalCount = self:CountSellable(itemName)
+                if ok and sold > 0 then
+                    moduleLog("INFO", "[Inventory] Dialogue fallback sold " .. tostring(sold) .. "x " .. itemName .. ".")
+                end
+            else
+                moduleLog("WARN", "[Inventory] Merchant ProximityPrompt not found — cannot sell " .. itemName .. ".")
+            end
+        end
+
+        finalCount = self:CountSellable(itemName)
+        if finalCount < initialCount then
+            soldTypes = soldTypes + 1
+            moduleLog("INFO", "[Inventory] ✅ Sold " .. tostring(initialCount - finalCount) .. "/" .. tostring(initialCount)
+                .. " of " .. itemName)
+        else
+            failedTypes = failedTypes + 1
+            moduleLog("WARN", "[Inventory] ❌ Failed to sell: " .. itemName)
+        end
+
+        task.wait(0.03)
+    end
+
+    closeDialogueIfOpen()
+    restoreDialogueRendering()
+    moduleLog("INFO", "[Inventory] SellAll done — Types sold: " .. soldTypes .. " | Failed: " .. failedTypes)
+    return soldTypes > 0, soldTypes, failedTypes, soldTypes > 0 and nil or "No sale confirmed"
+end
+
+-- =====================

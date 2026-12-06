@@ -1,0 +1,357 @@
+local function loop(token, mode)
+    log("INFO", "Stand Farm started; Stand targets="
+        .. (#activeTargets > 0 and table.concat(activeTargets, ", ") or "Any")
+        .. "; skin targets=" .. (#activeSkins > 0 and table.concat(activeSkins, ", ") or "Any")
+        .. "; consumables=" .. table.concat(activeConsumables, ", "))
+    log("INFO", "Keep Valuable Skin=" .. tostring(config:Get("StandFarmKeepValuableSkin"))
+        .. "; Keep Any Shiny=" .. tostring(config:Get("StandFarmKeepAnyShiny")))
+    log("INFO", "Auto-restock=" .. tostring(config:Get("StandFarmAutoRestock"))
+        .. "; pity limit=" .. tostring(config:Get("StandFarmPityLimit")))
+    local regularRollSources={}
+    for _,name in ipairs(activeConsumables) do
+        if name~="Lucky Arrow" then regularRollSources[#regularRollSources+1]=name end
+    end
+    log("INFO","Roll stock requirement: one selected regular source ("
+        ..(#regularRollSources>0 and table.concat(regularRollSources," / ") or "none; Lucky Arrow excluded")
+        ..") and one Rokakaka when replacing an equipped Stand; hop checks ignore Lucky Arrow")
+    local nextStateStatusAt = os.clock() + 30
+    local nextMIHRetryAt = 0
+    local function deferMIHRetry(reason,delaySeconds)
+        local delay=math.max(5,tonumber(delaySeconds) or 12)
+        nextMIHRetryAt=os.clock()+delay
+        stoppedOn=nil
+        status="Auto MIH waiting; Stand Farm remains active"
+        log("WARN","[AutoMIH] "..tostring(reason).."; keeping Stand Farm ON and retrying in "..tostring(delay).."s")
+    end
+    local outcome
+    while active(token) do
+        local ready, readyReason = prepareCharacter(token)
+        if not active(token) then break end
+        if not ready then
+            task.wait(0.5)
+            continue
+        end
+        local char = getCharacter()
+        local stand = readStand()
+        local pity = readPity()
+        if not char or not stand or pity == nil then
+            if os.clock() >= nextStateStatusAt then
+                nextStateStatusAt = os.clock() + 30
+                log("INFO", "Stand Farm remains active while Character/Stand/pity state replicates")
+            end
+            task.wait(0.5)
+            continue
+        end
+
+        local limit = tonumber(config:Get("StandFarmPityLimit")) or 0
+        if limit > 0 and pity >= limit then
+            stoppedOn = "Pity limit"
+            log("INFO", ("Pity protection reached: %d/%d"):format(pity, limit))
+            break
+        end
+
+        local replace, reason, result
+        local requiemTarget
+        if config:Get("StandFarmAutoRequiem") == true
+            and (REQUIEM_EVOLUTIONS[stand] or stand == "Crazy Diamond") then
+            -- Use the same authoritative skin/target decision as the startup and reset guards.
+            replace, reason, result = shouldReplace(stand, char, token)
+            if not active(token) then break end
+            if result and result.kind == "requiem_pending" then
+                requiemTarget = result.target
+            end
+        end
+        if requiemTarget == "Crazy Diamond Requiem" then
+            stoppedOn = "Crazy Diamond Requiem uses Suno's separate four-stage quest (3,000 healing, 40 criminals, 25 villain-Stand players, then Yoshikage Kira). The quest is not auto-completed; no Requiem Arrow was used."
+            log("WARN", stoppedOn)
+            break
+        end
+
+        if requiemTarget then
+            if inventory:Count("Requiem Arrow") < 1 then
+                if not combatFarm or type(combatFarm.ExchangeRequiemArrow)~="function" then
+                    pauseUnavailableRequiemPurchase("Arrowsmith purchase controller is unavailable")
+                    continue
+                end
+
+                -- Do not restock a purchase-only Mysterious Arrow here. If the
+                -- Arrow cannot be bought yet, return to the normal roll path:
+                -- that path will collect its selected consumable and Rokakaka.
+                local callOk,obtained,exchangeReason=pcall(function()
+                    return combatFarm:ExchangeRequiemArrow()
+                end)
+                if not callOk then
+                    exchangeReason=obtained
+                    obtained=false
+                end
+                if not active(token) then break end
+                if not obtained or inventory:Count("Requiem Arrow") < 1 then
+                    pauseUnavailableRequiemPurchase(exchangeReason or "Arrowsmith did not grant a Requiem Arrow")
+                    task.wait(0.15)
+                    continue
+                end
+            end
+
+            local skillReady, skillReason = prepareWorthiness(token)
+            if not active(token) then break end
+            if not skillReady then
+                stoppedOn = "Requiem Arrow prerequisite: " .. tostring(skillReason)
+                log("WARN", stoppedOn)
+                break
+            end
+
+            local used, useReason, recheck = interact(token, "Requiem Arrow", stand, requiemTarget)
+            if not active(token) then break end
+            if not used then
+                if recheck and not pending then
+                    log("INFO", "[AutoRequiem] " .. tostring(useReason))
+                    continue
+                end
+                if pending then
+                    log("WARN", "Requiem Arrow result is unresolved; waiting without a second activation")
+                    if not waitPendingResolution(token, useReason) then break end
+                    if readStand() == requiemTarget then continue end
+                end
+                stoppedOn = "Requiem Arrow evolution was not confirmed; no retry sent: " .. tostring(useReason)
+                log("WARN", stoppedOn)
+                break
+            end
+            if readStand() ~= requiemTarget then
+                stoppedOn = "Requiem Arrow was consumed but the expected Stand was not confirmed; item remains locked from retry"
+                log("WARN", stoppedOn)
+                break
+            end
+            log("INFO", "Requiem evolution confirmed: " .. stand .. " -> " .. requiemTarget)
+            continue
+        end
+
+        if selectedMIHTarget() and stand == "Whitesnake" then
+            if os.clock()<nextMIHRetryAt then
+                task.wait(math.min(1,nextMIHRetryAt-os.clock()))
+                continue
+            end
+            if not combatFarm or type(combatFarm.RunPucciGreenBabyQuest)~="function" then
+                deferMIHRetry("shared Pucci quest controller is unavailable")
+                continue
+            end
+
+            if inventory:Count("Green Baby")<1 then
+                log("INFO","Auto MIH: opening Pucci Green Baby quest through Dialogue.Pucci RemoteEvent; preserving Whitesnake")
+                local babyReady,babyReason=combatFarm:RunPucciGreenBabyQuest()
+                if not active(token) then break end
+                if not babyReady or inventory:Count("Green Baby")<1 then
+                    local retryDelay=tostring(babyReason):find("Pucci turn-in dialogue",1,true) and 5 or 15
+                    deferMIHRetry("Pucci Green Baby quest did not complete: "..tostring(babyReason),retryDelay)
+                    continue
+                end
+            end
+
+            log("INFO","Green Baby confirmed in inventory; preparing immediate Whitesnake -> C-Moon evolution")
+            local skillReady,skillReason=prepareWorthiness(token)
+            if not active(token) then break end
+            if not skillReady then
+                deferMIHRetry("Green Baby prerequisite: "..tostring(skillReason),15)
+                continue
+            end
+
+            local evolved,evolveReason=interact(token,"Green Baby","Whitesnake","C-Moon")
+            if not active(token) then break end
+            if not evolved then
+                if pending then
+                    log("WARN","Green Baby result is unresolved; waiting for authoritative state without another activation")
+                    if not waitPendingResolution(token,evolveReason) then
+                        deferMIHRetry("Green Baby result remains unresolved: "..tostring(evolveReason),15)
+                        continue
+                    end
+                    if readStand()=="C-Moon" then continue end
+                end
+                deferMIHRetry("Green Baby evolution was not confirmed: "..tostring(evolveReason),15)
+                continue
+            end
+            if readStand()~="C-Moon" then
+                deferMIHRetry("Green Baby result was not yet confirmed as C-Moon",15)
+                continue
+            end
+            log("INFO","Green Baby evolution confirmed: Whitesnake -> C-Moon")
+            nextMIHRetryAt=0
+            continue
+        end
+
+        if selectedMIHTarget() and stand == "C-Moon" then
+            if os.clock()<nextMIHRetryAt then
+                task.wait(math.min(1,nextMIHRetryAt-os.clock()))
+                continue
+            end
+            if not combatFarm or type(combatFarm.RunMIHFinal)~="function" then
+                deferMIHRetry("Auto MIH final quest controller is unavailable")
+                continue
+            end
+
+            local dpReady,dpReason=upgradeCmoonDestructivePower(token)
+            if not active(token) then break end
+            if not dpReady then
+                log("WARN","C-Moon Destructive Power upgrade deferred without blocking MIH: "..tostring(dpReason))
+            end
+
+            log("INFO","Auto MIH: C-Moon preserved; the shared MIH shop/money stage will buy every missing Saint's Corpse part")
+            log("INFO","Auto MIH: starting Heaven's Plan progression")
+            local made,mihReason=combatFarm:RunMIHFinal()
+            if not active(token) then break end
+            if not made or readStand()~="Made in Heaven" then
+                deferMIHRetry("Heaven's Plan did not confirm Made in Heaven: "..tostring(mihReason),15)
+                continue
+            end
+            log("INFO","Made in Heaven confirmed; target achieved")
+            continue
+        end
+
+        if replace == nil then
+            replace, reason, result = shouldReplace(stand, char, token)
+        end
+        if not active(token) then break end
+        if reason then
+            outcome = result
+            stoppedOn = reason
+            log("INFO", reason)
+            break
+        end
+
+        if replace then
+            if stand=="Made in Heaven" then
+                log("INFO","Made in Heaven is not selected and has no protected skin; eligible for Rokakaka and reroll")
+            end
+            -- The empty-Stand branch drains all spawned consumables before the next roll.
+            -- Avoid doing that full sweep twice per cycle; missing stock still uses ensureItem.
+            local stocked, stockReason, changed = ensureSelectedConsumable(token)
+            if not active(token) then break end
+            if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
+            if changed then continue end
+
+            stocked, stockReason, changed = ensureItem(token, "Rokakaka")
+            if not active(token) then break end
+            if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
+            if changed then continue end
+
+            local ok, err = interact(token, "Rokakaka")
+            if not active(token) then break end
+            if not ok then
+                if pending then
+                    log("WARN", "Rokakaka action is still pending; waiting for authoritative result without duplicate use")
+                    if not waitPendingResolution(token, err) then break end
+                else
+                    log("WARN", "Rokakaka preflight interrupted (" .. tostring(err) .. "); rechecking Stand/skin before retry")
+                    task.wait(1)
+                end
+                if not active(token) then break end
+                continue
+            end
+            if not awaitStand(token, "None", 12) then
+                if not active(token) then break end
+                continue
+            end
+            if player.Character == char then
+                respawnFrom, preparedCharacter = char, nil
+            else
+                respawnFrom = nil -- interact/awaitStand already recovered the new Character.
+            end
+            worthinessCharacter = nil
+            log("INFO", "Rokakaka result confirmed; waiting for respawn recovery if not already completed")
+        else
+            local beforeStand = readStand()
+            if beforeStand ~= "None" then
+                stoppedOn = "Unexpected Stand state"
+                log("WARN", stoppedOn)
+                break
+            end
+            local swept,sweepReason=collectSpawnedConsumables(token)
+            if not active(token) then break end
+            if not swept then
+                stoppedOn="Auto Restock spawned-consumable sweep failed: "..tostring(sweepReason)
+                log("WARN",stoppedOn)
+                break
+            end
+            local stocked, stockReason, changed, consumable = ensureSelectedConsumable(token)
+            if not active(token) then break end
+            if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
+            if changed then continue end
+
+            local skillReady, skillReason = true, nil
+            if ALLOWED_CONSUMABLES[consumable] then
+                skillReady, skillReason = prepareWorthiness(token)
+            end
+            if not active(token) then break end
+            if not skillReady then
+                stoppedOn = skillReason
+                log("WARN", skillReason)
+                break
+            end
+
+            local ok, err = interact(token, consumable)
+            if not active(token) then break end
+            if not ok then
+                if pending then
+                    log("WARN", consumable .. " action is still pending; waiting for server confirmation without duplicate use")
+                    if not waitPendingResolution(token, err) then break end
+                else
+                    log("WARN", consumable .. " preflight interrupted (" .. tostring(err) .. "); rechecking state before retry")
+                    task.wait(1)
+                end
+                if not active(token) then break end
+                continue
+            end
+            local obtained = readStand()
+            if not obtained or obtained == "None" then
+                if not awaitStand(token, function(value) return value ~= nil and value ~= "None" end, 15) then
+                    if not active(token) then break end
+                    continue
+                end
+                obtained = readStand()
+            end
+            if not obtained or obtained == "None" then
+                task.wait(0.5)
+                continue
+            end
+            rolls = rolls + 1
+            metrics.rolls = (metrics.rolls or 0) + 1
+            metrics.lastStand = obtained
+            local shortName = consumable == "Mysterious Arrow" and "Arrow"
+                or (consumable == "Lucky Arrow" and "Lucky Arrow" or "Rib")
+            log("INFO", ("%s result %d: %s | pity=%s"):format(
+                shortName, rolls, tostring(obtained), tostring(readPity())))
+            desummonAfterRoll(token,obtained)
+            if not active(token) then break end
+            -- The item and Stand result are already confirmed. Do not add a fixed post-roll sleep.
+        end
+    end
+    if runToken == token then
+        freezeMetrics()
+        running = false
+        if hopFailureRestartPending then
+            config:Set("StandFarmEnabled", true)
+            config:Set("StandFarmRestockPendingItem","")
+            stoppedOn = nil
+            log("INFO","ServerHop failed after request acceptance; Stand Farm remains ON and its worker will restart")
+        elseif awaitingTransfer then
+            config:Set("StandFarmEnabled", true)
+            log("INFO","Stand Farm worker handed off to the queued rejoin; saved toggle remains ON")
+        else
+            local completed = stoppedOn=="Pity limit"
+                or (outcome and (outcome.kind=="target_found" or outcome.kind=="manual_storage_required"))
+            if completed then
+                config:Set("StandFarmEnabled", false)
+                if combatFarm and type(combatFarm.ReleaseStandFarmItemPause)=="function" then
+                    pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
+                end
+                if not stoppedOn then stoppedOn="Stand Farm requirement reached" end
+                log("INFO","Stand Farm completed a configured requirement; toggle OFF")
+                notifyCompletion(token, outcome)
+            elseif config:Get("StandFarmEnabled")==true then
+                config:Set("StandFarmEnabled",true)
+                stoppedOn=nil
+                log("WARN","Stand Farm worker ended without user Stop or a completion requirement; saved toggle remains ON and guarded retry is scheduled")
+                queueResume(5)
+            end
+        end
+    end
+end
+

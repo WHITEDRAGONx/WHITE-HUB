@@ -1,0 +1,47 @@
+{
+  "CoreServices.lua": [
+    "Sources/CoreServices/00_header.lua",
+    "Sources/CoreServices/10_Config.lua",
+    "Sources/CoreServices/20_RemoteAudit.lua",
+    "Sources/CoreServices/30_Webhook.lua",
+    "Sources/CoreServices/40_Movement.lua",
+    "Sources/CoreServices/50_ServerHop.lua",
+    "Sources/CoreServices/60_StandTransfer.lua",
+    "Sources/CoreServices/70_StateManager.lua",
+    "Sources/CoreServices/80_TaskManager.lua"
+  ],
+  "GameFeatures.lua": [
+    "Sources/GameFeatures/00_header.lua",
+    "Sources/GameFeatures/10_GameCatalog.lua",
+    "Sources/GameFeatures/20_CommunityFeatures.lua",
+    "Sources/GameFeatures/30_HalloweenExchange.lua"
+  ],
+  "Interface.lua": [
+    "Sources/Interface/00_header.lua",
+    "Sources/Interface/10_UIComponents.lua",
+    "Sources/Interface/20_Settings.lua",
+    "Sources/Interface/30_UI.lua"
+  ],
+  "StandFarm.lua": [
+    "Sources/StandFarm/00_state_and_validation.lua",
+    "Sources/StandFarm/10_interaction.lua",
+    "Sources/StandFarm/20_restock.lua",
+    "Sources/StandFarm/30_worker.lua",
+    "Sources/StandFarm/40_lifecycle.lua"
+  ],
+  "CombatFarm.lua": [
+    "Sources/CombatFarm/00_state.lua",
+    "Sources/CombatFarm/10_helpers.lua",
+    "Sources/CombatFarm/20_quests.lua",
+    "Sources/CombatFarm/30_worker.lua",
+    "Sources/CombatFarm/40_public_api.lua"
+  ],
+  "Inventory.lua": [
+    "Sources/Inventory/00_state.lua",
+    "Sources/Inventory/10_inventory_index.lua",
+    "Sources/Inventory/20_stats_and_keep.lua",
+    "Sources/Inventory/30_dialogue.lua",
+    "Sources/Inventory/40_sell.lua",
+    "Sources/Inventory/50_buy.lua"
+  ]
+}
