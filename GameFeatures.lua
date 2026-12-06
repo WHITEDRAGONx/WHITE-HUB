@@ -1112,27 +1112,247 @@ local function child(root,name)
  if not root or type(root.FindFirstChild)~='function' then return nil end
  local ok,value=pcall(root.FindFirstChild,root,name); return ok and value or nil
 end
+-- Canonical names from the official v1.81 PDF; variants retain their own identity.
+local skinAliasesRaw={
+    ["ARHCP"]="Actually Red Hot Chili Pepper",
+    ["Aang WR"]="Aang",
+    ["Ace MR"]="Ace",
+    ["Aero OH"]="Aerosmith Over Heaven",
+    ["Bell Pepper AU"]="Bell Pepper",
+    ["BIBLICALY ACCURATE GE"]="Biblically Accurate Experience",
+    ["BLADE OF EXILE"]="Blade of The Exile",
+    ["Bloodthirster Anubis"]="Bloodthirster",
+    ["Booette STW"]="Booette",
+    ["CHROMO TH"]="Chromo Hando",
+    ["Comic Venom"]="Comic Venom Spider-Man",
+    ["Cornsake"]="Cornsnake",
+    ["Crazy Overseer CD"]="Crazy Overseer",
+    ["Overseer CD"]="Crazy Overseer",
+    ["DARK DETERMINATION TUSK"]="Tusk Dark Determination",
+    ["DIGITAL SPTW"]="Digital Star Platinum",
+    ["Digital Platinum"]="Digital Star Platinum",
+    ["Devil Moon"]="Devil's Moon",
+    ["Doodelbop"]="Doodle Bop",
+    ["ELDRITCH HG"]="Eldritch Green",
+    ["Eldritch Hierophant"]="Eldritch Green",
+    ["Elf Pistols"]="Elf Pistol",
+    ["Emperor OVA"]="OVA Emperor",
+    ["Female The Hand"]="Female Hando",
+    ["FESTIVE THE WORLD"]="Festive World",
+    ["FESTIVE SPTW"]="Festive Platinum",
+    ["Festive Platinum SPTW"]="Festive Platinum",
+    ["Forged in Hell"]="Forged by Hell",
+    ["Frost HG"]="Hierophant Frost",
+    ["Frostbite KQ"]="FrostBite",
+    ["Frostbite KQ BTD"]="Killer Queen: Bites the Ice",
+    ["Bites The Ice"]="Killer Queen: Bites the Ice",
+    ["Killer Queen BTI"]="Killer Queen: Bites the Ice",
+    ["Ghostface SCR"]="Ghostface",
+    ["Ghost The World"]="Ghost World",
+    ["Goku Black KCR"]="Goku Black",
+    ["Gold & Wet"]="Golden & Wet",
+    ["Golden Freiza"]="Golden Frieza",
+    ["Grim Reaper KCR"]="Grim Reaper",
+    ["HEAVEN'S ACT 4"]="Heaven ACT 4",
+    ["Haunted Jack-O-Platinum: The World"]="Haunted Jack-O-Platinum",
+    ["Horsemen Of Heaven"]="Horseman of Heaven",
+    ["Ice Cold Chili Pepper"]="Ice Cold Chilli Pepper",
+    ["Ice Cold Chili Peppers"]="Ice Cold Chilli Pepper",
+    ["Jacko SP"]="Jack-o-Platinum",
+    ["Joe Priduhh"]="Joe's Pride",
+    ["Killua CPAU"]="Killua",
+    ["King Crampus"]="King Krampus",
+    ["Krampus KCR"]="King Krampus",
+    ["Korra WR"]="Korra",
+    ["Linked Sword Anubis"]="Linked Sword",
+    ["Lord Boros GER"]="Lord Boros",
+    ["Made in Christmas Future MIH"]="Made in Christmas Future",
+    ["Mirage Of Phantoms TWOH"]="Mirage of Phantoms",
+    ["Misaka"]="Misaka Mikoto",
+    ["Mr Juke's Angel"]="Mr Jukes Angels",
+    ["Mr Jukes Angel"]="Mr Jukes Angels",
+    ["Mr Tentacle"]="Mr. Tentacles",
+    ["NEON ASCENSION CD"]="Neon Ascension Diamond",
+    ["Neon Ascension"]="Neon Ascension Diamond",
+    ["Noob TWOH"]="The Noob Over Heaven",
+    ["OVA Chariot"]="OVA Silver Chariot",
+    ["Pumpkin Patch SF"]="Pumpkin Patch",
+    ["PUMPKIN PATCH STONE FREE"]="Pumpkin Patch",
+    ["Pyro MR"]="Pyro",
+    ["Retro TWOH"]="Retro The World Over Heaven",
+    ["Retro Scary Monsters"]="Scary Monsters: Retro The World",
+    ["Rogue Ninja"]="Rouge Ninja",
+    ["SCP 049 KQ:BTD"]="SCP-049",
+    ["SCP-049 BTD"]="SCP-049",
+    ["SCP-2521"]="●●|●●●●●|●●|●",
+    ["..|.....|..|."]="●●|●●●●●|●●|●",
+    ["SMTWAU"]="Scary Monsters: The World Alternate Universe",
+    ["Scary Monsters TWAU"]="Scary Monsters: The World Alternate Universe",
+    ["Shadow TW"]="Shadow The World",
+    ["Shadow World"]="Shadow The World",
+    ["Shanks SCR"]="Shanks",
+    ["Sheared Snow Golem MR"]="Sheared Snow Golem",
+    ["Snow Golem MR"]="Snow Golem",
+    ["Soft and Starry"]="Soft & Starry",
+    ["Star Platinum OVA"]="OVA Platinum",
+    ["Star Striped Eagle MR"]="Star Striped Eagle",
+    ["Stormy WR"]="Stormy",
+    ["Sumo The World"]="Sumo World",
+    ["TAKOIZU DRAGON"]="Tākoizu Dragon",
+    ["Takoizu Dragon BB"]="Tākoizu Dragon",
+    ["TWAU:OH"]="TWAU Over Heaven",
+    ["Thanos TH"]="Thanos",
+    ["THE WAIFU V1"]="The Waifu",
+    ["The Waifu TWOH"]="The Waifu Over Heaven",
+    ["The World: Greatest High"]="The World's Greatest High",
+    ["Tomb Crypt"]="Tomb Crypt Tusk",
+    ["Triangle Guard D4C"]="Triangle Guard",
+    ["Tsunade"]="Tsunate",
+    ["Tyrant Crimson KC"]="Tyrant Crimson",
+    ["Tyrant KC"]="Tyrant Crimson",
+    ["Vexus KC"]="Vexus Crimson",
+    ["Warhammer Titan WA"]="Warhammer Titan",
+    ["Yuji Itadori SF"]="Yuji Itadori",
+    ["Yuki Cmoon"]="Yuki Tsukumo",
+    ["Yuki Tsukumo C-Moon"]="Yuki Tsukumo",
+    ["Yuki Tsukumo Cmoon"]="Yuki Tsukumo",
+    ["Zenitsu CPAU"]="Zenitsu",
+    ["Zenitzu"]="Zenitsu",
+    ["Zeus GOW"]="Zeus (GOW)",
+    ["Zeus God of War"]="Zeus (GOW)",
+    ["Zeus OP"]="Zeus (OP)",
+    ["Zeus One Piece"]="Zeus (OP)",
+    ["Tyrant Crimson KCR"]="Tyrant Crimson [King Crimson Requiem]",
+    ["Tyrant KCR"]="Tyrant Crimson [King Crimson Requiem]",
+    ["Vexus KCR"]="Vexus Crimson [King Crimson Requiem]",
+    ["Ghost TWOH"]="Ghost World [The World Over Heaven]",
+    ["Ghost World TWOH"]="Ghost World [The World Over Heaven]",
+    ["Triangle Guard D4C LT"]="Triangle Guard [D4C: Love Train]",
+    ["Triangle Guard LT"]="Triangle Guard [D4C: Love Train]",
+    ["Hidden Leaf Hero LOVE TRAIN"]="Hidden Leaf Hero [D4C: Love Train]",
+    ["Sumo Platinum SPTW"]="Sumo Platinum [Star Platinum: The World]",
+    ["Sumo Platinum: SPTW"]="Sumo Platinum [Star Platinum: The World]",
+    ["Sumo SPTW"]="Sumo Platinum [Star Platinum: The World]",
+    ["Sumo TWOH"]="Sumo World [The World Over Heaven]",
+    ["Jack-O-Platinum SPTW"]="Jack-o-Platinum [Star Platinum: The World]",
+    ["Jacko SPTW"]="Jack-o-Platinum [Star Platinum: The World]",
+    ["Peppermint KCR"]="King Peppermint [King Crimson Requiem]",
+    ["The Grinch C-MOON"]="The Grinch [C-Moon]",
+    ["The Grinch CMOON"]="The Grinch [C-Moon]",
+    ["The Grinch MIH"]="The Grinch [Made in Heaven]",
+    ["Yuki MIH"]="Yuki Tsukumo [Made in Heaven]",
+    ["Yuki Tsukumo MIH"]="Yuki Tsukumo [Made in Heaven]",
+    ["The Waifu V2 OH"]="The Waifu v2 [The World Over Heaven]",
+    ["Shadow TWOH"]="Shadow The World [The World Over Heaven]",
+    ["Shadow The World OH"]="Shadow The World [The World Over Heaven]",
+    ["Shadow World TWOH"]="Shadow The World [The World Over Heaven]",
+    ["Shadow The World STW"]="Shadow The World [Shadow The World]",
+    ["Shadow World STW"]="Shadow The World [Shadow The World]",
+    ["Arlong TWOH"]="Arlong [The World Over Heaven]",
+    ["TWGH:OH"]="The World's Greatest High [The World Over Heaven]",
+    ["The World's Greatest High OH"]="The World's Greatest High [The World Over Heaven]",
+    ["SpunchBop GB"]="Spunch Bop [Soft & Wet: Go Beyond]",
+}
+local skinVariantPairs={
+    {"Tyrant Crimson","King Crimson Requiem"},
+    {"Vexus Crimson","King Crimson Requiem"},
+    {"Ghost World","The World Over Heaven"},
+    {"Triangle Guard","D4C: Love Train"},
+    {"Hidden Leaf Hero","D4C: Love Train"},
+    {"Sumo Platinum","Star Platinum: The World"},
+    {"Sumo World","The World Over Heaven"},
+    {"Jack-o-Platinum","Star Platinum: The World"},
+    {"King Peppermint","King Crimson Requiem"},
+    {"The Grinch","C-Moon"},
+    {"The Grinch","Made in Heaven"},
+    {"Yuki Tsukumo","Made in Heaven"},
+    {"The Waifu v2","The World Over Heaven"},
+    {"Shadow The World","The World Over Heaven"},
+    {"Shadow The World","Shadow The World"},
+    {"Arlong","The World Over Heaven"},
+    {"The World's Greatest High","The World Over Heaven"},
+    {"Spunch Bop","Soft & Wet: Go Beyond"},
+}
+local skinVariants,skinAliasKeys={},{}
+local function variantKey(name,stand) return name.." ["..stand.."]" end
+local function standKey(stand)
+    return normalizeTierSkin(stand):gsub("chilli","chili")
+end
+for _,pair in ipairs(skinVariantPairs) do
+    local base=skinTierByName[normalizeTierSkin(pair[1])]
+    if base then
+        local key=variantKey(base.name,pair[2])
+        skinVariants[normalizeTierSkin(key)]={name=base.name,stand=pair[2],key=key,
+            originalStand=base.stand,referenceTier=base.tier,referencePoints=base.totalPoints,variant=true}
+    end
+end
+for alias,target in pairs(skinAliasesRaw) do
+    skinAliasKeys[normalizeTierSkin(alias)]=normalizeTierSkin(target)
+end
+local function resolveSkin(skinName,standName)
+    if type(skinName)~="string" or skinName=="" or skinName=="None" then return nil end
+    local key=normalizeTierSkin(skinName)
+    local mapped=skinAliasKeys[key]
+    local info=skinTierByName[key] or skinVariants[key]
+        or (mapped and (skinTierByName[mapped] or skinVariants[mapped]))
+    if not info then return nil end
+    if type(standName)=="string" and standName~="" and standName~="None"
+        and standKey(info.stand)~=standKey(standName) then
+        local base=skinTierByName[normalizeTierSkin(info.name)]
+        if base and standKey(base.stand)==standKey(standName) then return base end
+        local variant=skinVariants[normalizeTierSkin(variantKey(info.name,standName))]
+        if variant then return variant end
+        -- Never give another Stand's exact score to an unlisted evolved variant.
+        return {name=info.name,stand=standName,key=variantKey(info.name,standName),
+            originalStand=base and base.stand or info.stand,
+            referenceTier=base and base.tier or info.referenceTier,
+            referencePoints=base and base.totalPoints or info.referencePoints,variant=true}
+    end
+    return info
+end
 function Catalog:GetStandForSkin(skinName)
  local info=self:GetSkinInfo(skinName)
  return info and info.stand or OnlineCatalog:GetStandForSkin(skinName)
 end
-function Catalog:GetSkinInfo(skinName)
- if type(skinName)~="string" then return nil end
- return skinTierByName[normalizeTierSkin(skinName)]
+function Catalog:GetSkinInfo(skinName,standName)
+ return resolveSkin(skinName,standName)
 end
-function Catalog:GetSkinTier(skinName)
- local info=self:GetSkinInfo(skinName)
+function Catalog:GetSkinTier(skinName,standName)
+ local info=self:GetSkinInfo(skinName,standName)
  return info and info.tier or nil
 end
-function Catalog:IsValuableSkin(skinName)
- local info=self:GetSkinInfo(skinName)
- if not info then return nil end
+function Catalog:IsValuableSkin(skinName,standName)
+ local info=self:GetSkinInfo(skinName,standName)
+ if not info or not info.tier then return nil end
  return info.tier=="A" or info.tier=="S" or info.tier=="S+"
+end
+function Catalog:GetSkinSelectionKey(skinName,standName)
+ local info=resolveSkin(skinName,standName)
+ return info and (info.key or info.name) or skinName
+end
+function Catalog:CanonicalSkinTargets(values)
+ local out,seen={},{}
+ for _,name in ipairs(type(values)=="table" and values or {}) do
+    local key=self:GetSkinSelectionKey(name)
+    local normalized=normalizeTierSkin(key)
+    if valid(key) and not seen[normalized] then
+        seen[normalized]=true; out[#out+1]=key
+    end
+ end
+ table.sort(out)
+ return out
+end
+function Catalog:SkinMatches(selection,skinName,standName)
+ if not valid(selection) or not valid(skinName) then return false end
+ return normalizeTierSkin(self:GetSkinSelectionKey(selection))==normalizeTierSkin(self:GetSkinSelectionKey(skinName,standName))
 end
 function Catalog:GetSkinDisplayName(skinName)
  local info=self:GetSkinInfo(skinName)
  if not info then return "[Unranked] "..tostring(skinName) end
- return "["..info.tier.." | "..tostring(info.totalPoints).." pts] "..tostring(skinName)
+ if info.variant then
+    return "[Unranked variant] "..info.name.." | "..info.stand
+ end
+ return "["..info.tier.." | "..tostring(info.totalPoints).." pts] "..info.name.." | "..info.stand
 end
 function Catalog:GetTierCatalogInfo()
  return {version="v1.81",count=#skinTierEntries,valuableFloor=925}
@@ -1140,6 +1360,7 @@ end
 function Catalog:GetSkins(saved)
  local names=self:Names(skinNames,saved)
  for _,info in ipairs(skinTierEntries) do names[#names+1]=info.name end
+ for _,info in pairs(skinVariants) do names[#names+1]=info.key end
  if modules then names=self:Names(names,OnlineCatalog:GetNames()) end
  if modules and modules.StandFarm then
   local ok,value=pcall(modules.StandFarm.GetStatus,modules.StandFarm)
@@ -1168,7 +1389,7 @@ function Catalog:GetSkins(saved)
    end
   end
  end
- return self:Names(names)
+ return self:CanonicalSkinTargets(names)
 end
 function Catalog:GetQuests(supported)
  local options=self:Names(supported); local known={}
