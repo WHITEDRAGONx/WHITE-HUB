@@ -1,3 +1,4 @@
+-- WH-RUNTIME-20261206-STANDFARM-R2
 -- WH-RUNTIME-20261206-STANDFARM-R1
 -- WHITE HUB V5 - STAND FARM
 -- STAND-FARM-20261201-R40-SHARED-INVENTORY-EQUIP
@@ -392,11 +393,11 @@ local function getSkinAt(char, slot, token)
     end
     local deadline=os.clock()+3
     while not rec.done and os.clock()<deadline do
-        if token and not active(token) then return nil,"Stopped" end
-        if player.Character~=char or readStand()~=stand then return nil,"Stand/Character changed during skin read" end
+        if token and not active(token) then rec.abandoned=true;return nil,"Stopped" end
+        if player.Character~=char or readStand()~=stand then rec.abandoned=true;return nil,"Stand/Character changed during skin read" end
         task.wait(0.05)
     end
-    if token and not active(token) then return nil,"Stopped" end
+    if token and not active(token) then rec.abandoned=true;return nil,"Stopped" end
     if not rec.done then rec.abandoned=true;return nil,"Stand skin read still pending; preserving current Stand" end
     if skinRequests[slot]==rec then skinRequests[slot]=nil end
     if rec.abandoned or not rec.ok or type(rec.value)~="string" or rec.value==""
