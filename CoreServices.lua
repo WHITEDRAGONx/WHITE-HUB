@@ -1,3 +1,11 @@
+-- Shared task facade; bind after dependency initialization, never override global task.
+local rawTask=task
+local taskScope=nil
+local task=setmetatable({
+    spawn=function(fn,...) if taskScope then return taskScope.spawn(fn,...) end;return rawTask.spawn(fn,...) end,
+    delay=function(seconds,fn,...) if taskScope then return taskScope.delay(seconds,fn,...) end;return rawTask.delay(seconds,fn,...) end,
+    defer=function(fn,...) if taskScope then return taskScope.defer(fn,...) end;return rawTask.defer(fn,...) end,
+},{__index=rawTask})
 -- WH-RUNTIME-20261206-CORE-R2
 -- WH-RUNTIME-20261206-CORE-R1
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
@@ -26,6 +34,20 @@ local CONFIG_FILE = userScopedJsonFile("WhiteHubConfig", LEGACY_CONFIG_FILE)
 local Config = {}
 local _data = nil
 local lastSavedConfig=nil
+local saveTicket=0
+local saveDirty=false
+local presentationKeys={
+    SettingsBlackScreen=true,SettingsLowGraphics=true,SettingsCapFPS30=true,
+    SettingsUncapFPS=true,ConsoleFollow=true,
+}
+local function schedulePreferenceSave()
+    saveDirty=true
+    saveTicket=saveTicket+1
+    local ticket=saveTicket
+    rawTask.delay(0.35,function()
+        if ticket==saveTicket and saveDirty then Config:Save() end
+    end)
+end
 
 local Defaults = {
     BuyLucky = true,
@@ -311,6 +333,7 @@ function Config:Load()
 end
 
 function Config:Save()
+    saveTicket=saveTicket+1
     if not _data then return false end
     if type(writefile) ~= "function" then
         warn("[Config] writefile is unavailable; settings will not persist.")
@@ -326,6 +349,8 @@ function Config:Save()
     end)
     if not ok then
         warn("[Config] Save failed: " .. tostring(err))
+    else
+        saveDirty=false
     end
     return ok
 end
@@ -337,16 +362,29 @@ end
 
 function Config:Set(key, value, skipSave)
     if not _data then self:Load() end
+    if _data[key]==value and type(value)~="table" then
+        if saveDirty and not skipSave and not presentationKeys[key] then return self:Save() end
+        return true
+    end
     _data[key] = value
-    if not skipSave then self:Save() end
+    saveDirty=true
+    if not skipSave then
+        if presentationKeys[key] then schedulePreferenceSave();return true end
+        return self:Save()
+    end
+    return true
 end
 
 function Config:SetMany(values)
     if not _data then self:Load() end
     if type(values) ~= "table" then return false end
-    for key, value in pairs(values) do
-        _data[key] = value
+    local onlyPresentation=true
+    for key,value in pairs(values) do
+        _data[key]=value
+        if not presentationKeys[key] then onlyPresentation=false end
     end
+    saveDirty=true
+    if onlyPresentation then schedulePreferenceSave();return true end
     return self:Save()
 end
 
@@ -358,12 +396,19 @@ end
 function Config:SetSellItem(name, value, skipSave)
     if not _data then self:Load() end
     _data.SellItems[name] = value
-    if not skipSave then self:Save() end
+    saveDirty=true
+    if not skipSave then return self:Save() end
+    return true
 end
 
 function Config:GetSellItems()
     if not _data then self:Load() end
     return _data.SellItems
+end
+
+function Config:Destroy()
+    saveTicket=saveTicket+1
+    if saveDirty then self:Save() end
 end
 
 Bundle.Config = Config
@@ -2573,32 +2618,54 @@ local records={}
 local logger
 function TaskManager:Init(all)
     epoch=epoch+1;alive=true;records={};logger=all.RuntimeLog
+    taskScope=self:Scope("CoreServices")
 end
-local function schedule(name,delay,fn)
-    if not alive or type(fn)~="function" then return nil end
+local function schedule(name,mode,seconds,fn,...)
+    if not alive then return nil end
+    -- Preserve native coroutine semantics; all known feature workers pass functions.
+    if type(fn)=="thread" then
+        if mode=="delay" then return rawTask.delay(seconds,fn,...) end
+        if mode=="defer" then return rawTask.defer(fn,...) end
+        return rawTask.spawn(fn,...)
+    end
+    if type(fn)~="function" then error("TaskManager expected a function or thread",2) end
     serial=serial+1
     local id,token=serial,epoch
-    records[id]={name=name,phase="QUEUED"}
+    local args=table.pack(...)
+    records[id]={name=name,phase="QUEUED",started=os.clock()}
     local function execute()
         if token~=epoch or not alive then return end
         records[id].phase="RUNNING"
-        local ok,err=xpcall(fn,debug.traceback)
+        local ok,err=xpcall(function() fn(table.unpack(args,1,args.n)) end,debug.traceback)
         if token==epoch then
             records[id]=nil
             if not ok and logger then pcall(logger.Write,logger,"ERROR","TaskManager",tostring(name)..": "..tostring(err)) end
         end
     end
-    if delay then task.delay(delay,execute) else task.spawn(execute) end
-    return id
+    if mode=="delay" then return rawTask.delay(seconds,execute) end
+    if mode=="defer" then return rawTask.defer(execute) end
+    return rawTask.spawn(execute)
 end
-function TaskManager:Spawn(name,fn) return schedule(name,nil,fn) end
-function TaskManager:Delay(name,seconds,fn) return schedule(name,math.max(0,tonumber(seconds) or 0),fn) end
+function TaskManager:Spawn(name,fn,...) return schedule(name,"spawn",0,fn,...) end
+function TaskManager:Delay(name,seconds,fn,...) return schedule(name,"delay",math.max(0,tonumber(seconds) or 0),fn,...) end
+function TaskManager:Defer(name,fn,...) return schedule(name,"defer",0,fn,...) end
+function TaskManager:Scope(name)
+    local token=epoch
+    return {
+        spawn=function(fn,...) if token==epoch then return self:Spawn(name,fn,...) end end,
+        delay=function(seconds,fn,...) if token==epoch then return self:Delay(name,seconds,fn,...) end end,
+        defer=function(fn,...) if token==epoch then return self:Defer(name,fn,...) end end,
+    }
+end
 function TaskManager:GetStats()
     local queued,running=0,0
+    local byModule={}
     for _,record in pairs(records) do
         if record.phase=="QUEUED" then queued=queued+1 else running=running+1 end
+        local name=record.name or "Unknown"
+        byModule[name]=(byModule[name] or 0)+1
     end
-    return {queued=queued,running=running,total=queued+running}
+    return {queued=queued,running=running,total=queued+running,byModule=byModule}
 end
 function TaskManager:Destroy()
     -- Do not kill in-flight transactions; their module guards/Destroy own cleanup.
