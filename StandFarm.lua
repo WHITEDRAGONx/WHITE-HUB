@@ -109,9 +109,9 @@ end
 
 -- Official Trading Tier List v1.81 is the source of truth for Stand Farm protection.
 -- Unlisted skins return nil and remain conservatively protected when Keep Valuable Skin is ON.
-local function valuableSkinClass(skin)
+local function valuableSkinClass(skin, stand)
     if not catalog or type(catalog.IsValuableSkin)~="function" then return nil end
-    local ok,value=pcall(catalog.IsValuableSkin,catalog,skin)
+    local ok,value=pcall(catalog.IsValuableSkin,catalog,skin,stand)
     if not ok then return nil end
     return value
 end
@@ -195,6 +195,8 @@ local function notifyCompletion(token, outcome)
     local counters = metricSnapshot()
     local standSnapshot = outcome and outcome.stand or readStand()
     local skinSnapshot = outcome and outcome.skin or nil
+    if skinSnapshot == "" then skinSnapshot = nil end
+    if standSnapshot == "None" then skinSnapshot = "None" end
     if skinSnapshot == nil and standSnapshot and standSnapshot ~= "None" then
         local char = player and player.Character
         local remote = char and char:FindFirstChild("RemoteFunction")
@@ -210,8 +212,8 @@ local function notifyCompletion(token, outcome)
             while not finished and os.clock() < deadline and runToken == token do
                 task.wait(0.05)
             end
-            if finished and lookupOk and type(lookupValue) == "string"
-                and player.Character == char then
+            if finished and lookupOk and type(lookupValue) == "string" and lookupValue ~= ""
+                and player.Character == char and readStand() == standSnapshot then
                 skinSnapshot = lookupValue
             else
                 log("WARN", "Webhook skin lookup unavailable; no stale skin value was used")
@@ -423,7 +425,21 @@ local function targetSelection()
 end
 
 local function skinSelection()
-    return cleanTargetSelection("StandFarmSkinTargets")
+    local values, reason = cleanTargetSelection("StandFarmSkinTargets")
+    if not values then return nil, reason end
+    if catalog and type(catalog.CanonicalSkinTargets)=="function" then
+        return catalog:CanonicalSkinTargets(values)
+    end
+    return values
+end
+
+local function selectedSkinMatches(skin, stand)
+    for _, name in ipairs(activeSkins) do
+        if catalog and type(catalog.SkinMatches)=="function" then
+            if catalog:SkinMatches(name,skin,stand) then return true end
+        elseif name==skin then return true end
+    end
+    return false
 end
 
 local function selectedTarget(name)
@@ -457,11 +473,11 @@ local function selectedMIHStandOrSkin(skin)
     end
     for _,name in ipairs(activeSkins) do
         local key=normalizeTargetName(name)
-        if key==mihKey or (skin and skin~="" and skin~="None" and key==normalizeTargetName(skin)) then
+        if key==mihKey then
             return true
         end
     end
-    return false
+    return selectedSkinMatches(skin,"Made in Heaven")
 end
 
 local function selectedRequiemTargetForBase(stand, skin)
@@ -541,7 +557,7 @@ local function shouldReplace(stand, char, token)
             return false, "Target found: Made in Heaven / selected skin; preserved.",
                 {kind="target_found",stand=stand,skin=skin,desired_skin=true}
         end
-        local mihClass = valuableSkinClass(skin)
+        local mihClass = valuableSkinClass(skin,stand)
         local mihKeepValuable = config:Get("StandFarmKeepValuableSkin") ~= false
         local mihKeepAnyShiny = config:Get("StandFarmKeepAnyShiny") == true
         local mihHasGoodSkin = skin~="None" and mihKeepValuable and mihClass==true
@@ -566,14 +582,14 @@ local function shouldReplace(stand, char, token)
     -- empty means every Stand/skin is eligible unless a protection rule stops it.
     local hasTarget = #activeTargets > 0 or #activeSkins > 0
     local standMatches = #activeTargets == 0 or containsName(activeTargets, stand)
-    local skinMatches = #activeSkins == 0 or containsName(activeSkins, skin)
+    local skinMatches = #activeSkins == 0 or selectedSkinMatches(skin,stand)
     if hasTarget and standMatches and skinMatches then
         return false, "Target found: " .. stand .. " + " .. tostring(skin) .. "; preserved.",
             {kind="target_found",stand=stand,skin=skin,desired_skin=true}
     end
 
     if skin ~= "None" then
-        local classification = valuableSkinClass(skin)
+        local classification = valuableSkinClass(skin,stand)
         local keepAnyShiny = config:Get("StandFarmKeepAnyShiny") == true
         local keepValuable = config:Get("StandFarmKeepValuableSkin") ~= false
         local protectAny = keepAnyShiny
