@@ -1,3 +1,4 @@
+-- WH-RUNTIME-20261206-INVENTORY-R1
 -- =====================
 -- Inventory.lua
 -- SALE-20261201-R7-SHARED-TOOL-EQUIP-AUTOMIH-DIARY-PROTECTION
@@ -26,6 +27,10 @@ local MONEY_STOP  = 1000000
 local GAMEPASS_2X = 14597778
 local _has2x      = false
 local _capsDoubled = false
+local inventoryEpoch=0
+local inventoryCache=nil
+local inventoryConnections={}
+local bindInventoryIndex,clearInventoryIndex
 local _capacityVerified = false
 local CANDY_BASE_CAP = 45
 local CANDY_NAMES = {["Yellow Candy"]=true,["Blue Candy"]=true,["Green Candy"]=true,["Red Candy"]=true}
@@ -83,6 +88,9 @@ end
 -- INIT
 -- =====================
 function Inventory:Init(Modules)
+    inventoryEpoch=inventoryEpoch+1
+    local epoch=inventoryEpoch
+    if bindInventoryIndex then bindInventoryIndex() end
     _runtimeLog = Modules.RuntimeLog
     _remoteAudit = Modules.RemoteAudit
     _config   = Modules.Config
@@ -105,6 +113,7 @@ function Inventory:Init(Modules)
             return
         end
 
+        if epoch~=inventoryEpoch then return end
         _has2x = owns == true
         if _has2x and not _capsDoubled then
             for k, v in pairs(MaxItemAmounts) do
@@ -153,18 +162,58 @@ local function matchesInventoryAlias(actualName, canonicalName)
     return false
 end
 
-local function inventoryTools()
-    local out, containers = {}, {}
-    local backpack = Player and Player:FindFirstChildOfClass("Backpack")
-    local character = Player and Player.Character
-    if backpack then containers[#containers + 1] = backpack end
-    if character then containers[#containers + 1] = character end
-    for _, container in ipairs(containers) do
-        for _, object in ipairs(container:GetChildren()) do
-            if object:IsA("Tool") then out[#out + 1] = object end
+-- Shared short-lived inventory index. Child changes invalidate immediately;
+-- a short TTL reconciles unusual name/replication changes and missing events.
+clearInventoryIndex=function()
+    for _,connection in ipairs(inventoryConnections) do pcall(function() connection:Disconnect() end) end
+    table.clear(inventoryConnections)
+    inventoryCache=nil
+end
+bindInventoryIndex=function()
+    clearInventoryIndex()
+    local function dirty() inventoryCache=nil end
+    local function rebind() bindInventoryIndex() end
+    local backpack=Player:FindFirstChildOfClass("Backpack")
+    local character=Player.Character
+    for _,container in ipairs({backpack or false,character or false}) do
+        if container then
+            inventoryConnections[#inventoryConnections+1]=container.ChildAdded:Connect(dirty)
+            inventoryConnections[#inventoryConnections+1]=container.ChildRemoved:Connect(dirty)
         end
     end
+    inventoryConnections[#inventoryConnections+1]=Player.CharacterAdded:Connect(rebind)
+    inventoryConnections[#inventoryConnections+1]=Player.ChildAdded:Connect(function(child)
+        if child:IsA("Backpack") then rebind() end
+    end)
+    inventoryConnections[#inventoryConnections+1]=Player.ChildRemoved:Connect(function(child)
+        if child:IsA("Backpack") then rebind() end
+    end)
+end
+local function inventoryTools()
+    local backpack=Player and Player:FindFirstChildOfClass("Backpack")
+    local character=Player and Player.Character
+    local cached=inventoryCache
+    if cached and cached.backpack==backpack and cached.character==character and os.clock()-cached.at<0.1 then
+        return cached.tools
+    end
+    local out={}
+    for _,container in ipairs({backpack or false,character or false}) do
+        if container then
+            for _,object in ipairs(container:GetChildren()) do
+                if object:IsA("Tool") then out[#out+1]=object end
+            end
+        end
+    end
+    inventoryCache={backpack=backpack,character=character,tools=out,at=os.clock()}
     return out
+end
+
+function Inventory:CountExact(name)
+    local n=0
+    for _,tool in ipairs(inventoryTools()) do
+        if tool.Name==name and tool.Parent then n=n+1 end
+    end
+    return n
 end
 
 -- Returns the real Tool instance and its actual in-game name. Exact canonical
@@ -256,7 +305,7 @@ end
 function Inventory:Count(name)
     local count = 0
     for _, tool in ipairs(inventoryTools()) do
-        if matchesInventoryAlias(tool.Name, name) then count = count + 1 end
+        if tool.Parent and matchesInventoryAlias(tool.Name, name) then count = count + 1 end
     end
     return count
 end
@@ -1878,116 +1927,50 @@ local function readStandSummonedState(char)
     return false,false
 end
 
--- Set an explicit desired state through YBA's RemoteFunction:
--- Character.RemoteFunction:InvokeServer("ToggleStand","Toggle").
--- The same remote toggles both directions, so state is checked before every call.
-function Inventory:SetStandSummoned(desired, expectedCharacter, guard)
+-- Q is the normal in-game toggle. Never press it twice for an unresolved
+-- request: verify SummonedStand/StandMorph before and after input.
+function Inventory:SetStandSummoned(desired,expectedCharacter,guard)
     desired=desired==true
     local char=expectedCharacter or Player.Character
-    if not char or Player.Character~=char then
-        return false,"Character is not ready"
-    end
+    local epoch=inventoryEpoch
     local function canContinue()
-        if Player.Character~=char then return false end
-        if type(guard)=="function" then
-            local ok,value=pcall(guard)
-            return ok and value==true
-        end
+        if epoch~=inventoryEpoch or not char or Player.Character~=char then return false end
+        if type(guard)=="function" then local ok,v=pcall(guard);return ok and v==true end
         return true
     end
-
-    -- Never overlap ToggleStand invocations for the same Character. If an old
-    -- RemoteFunction is still pending, wait for it rather than reversing blindly.
+    if not canContinue() then return false,"Character/feature guard changed" end
     local pending=standTogglePending
-    if pending and pending.character~=Player.Character then
-        standTogglePending=nil
-        pending=nil
+    if pending and pending.character~=char then standTogglePending=nil;pending=nil end
+    if pending then
+        local current,known=readStandSummonedState(char)
+        if known and current==pending.desired then standTogglePending=nil
+        else return false,"Previous Q toggle unresolved; no duplicate key press" end
     end
-    if pending and pending.character==char and not pending.finished then
-        local pendingDeadline=os.clock()+5
-        while canContinue() and os.clock()<pendingDeadline and not pending.finished do
-            local current,known=readStandSummonedState(char)
-            if known and current==desired and pending.desired==desired then
-                return true,"Stand state confirmed while the original ToggleStand request completed"
-            end
-            task.wait(0.05)
-        end
-        if not pending.finished then
-            return false,"A previous ToggleStand RemoteFunction is still pending; no duplicate toggle was sent"
-        end
-        standTogglePending=nil
-    elseif pending and pending.finished then
-        standTogglePending=nil
-    end
-
-    if not canContinue() then return false,"Stand state change cancelled" end
     local current,known=readStandSummonedState(char)
-    local stateDeadline=os.clock()+3
-    while canContinue() and not known and os.clock()<stateDeadline do
-        task.wait(0.1)
+    local deadline=os.clock()+3
+    while canContinue() and not known and os.clock()<deadline do
+        task.wait(0.05)
         current,known=readStandSummonedState(char)
     end
-    if not known then
-        return false,"SummonedStand/StandMorph state is not replicated; refusing a blind ToggleStand request"
-    end
-    if current==desired then
-        return true,desired and "Stand is already summoned" or "Stand is already desummoned"
-    end
-
-    local remote=char:FindFirstChild("RemoteFunction")
-    if not remote or not remote:IsA("RemoteFunction") then
-        return false,"Character.RemoteFunction is unavailable"
-    end
-    local record={
-        character=char,
-        remote=remote,
-        desired=desired,
-        finished=false,
-        ok=false,
-        result=nil,
-    }
+    if not canContinue() or not known then return false,"Stand state unavailable; no blind toggle" end
+    if current==desired then return true,"Stand already in requested state" end
+    local input=game:GetService("UserInputService")
+    if input:GetFocusedTextBox() or getDialogueGui() then return false,"Text input/dialogue active; Q not sent" end
+    local record={character=char,desired=desired}
     standTogglePending=record
-    moduleLog("INFO","[StandState] ToggleStand request | desired="..tostring(desired)
-        .." | current="..tostring(current).." | remote=RemoteFunction")
-    task.spawn(function()
-        if not canContinue() or char:FindFirstChild("RemoteFunction")~=remote then
-            record.ok=false
-            record.result="Character/feature guard changed before invocation"
-            record.finished=true
-            return
-        end
-        record.ok,record.result=pcall(function()
-            return auditedInvoke(remote,"ToggleStand","Toggle")
-        end)
-        record.finished=true
-    end)
-
-    local deadline=os.clock()+5
+    local pressed,err=pcall(function() VirtualInputManager:SendKeyEvent(true,Enum.KeyCode.Q,false,game) end)
+    local released=pcall(function() VirtualInputManager:SendKeyEvent(false,Enum.KeyCode.Q,false,game) end)
+    if not pressed or not released then return false,"Q input could not be confirmed: "..tostring(err) end
+    deadline=os.clock()+3
     while canContinue() and os.clock()<deadline do
-        local now,nowKnown=readStandSummonedState(char)
-        if nowKnown and now==desired then
-            moduleLog("INFO","[StandState] "..(desired and "Summon" or "Desummon").." confirmed by Character state")
-            return true,desired and "Stand summoned" or "Stand desummoned"
-        end
-        if record.finished and not record.ok then
+        local value,confirmed=readStandSummonedState(char)
+        if confirmed and value==desired then
             standTogglePending=nil
-            return false,"ToggleStand InvokeServer failed: "..tostring(record.result)
+            return true,desired and "Stand summoned via Q" or "Stand desummoned via Q"
         end
         task.wait(0.05)
     end
-    if not canContinue() then
-        return false,"Stand state change cancelled or Character changed"
-    end
-    local finalState,finalKnown=readStandSummonedState(char)
-    if finalKnown and finalState==desired then
-        moduleLog("INFO","[StandState] Requested Stand state confirmed after invocation")
-        return true,desired and "Stand summoned" or "Stand desummoned"
-    end
-    if not record.finished then
-        return false,"ToggleStand RemoteFunction is still pending; no duplicate toggle was sent"
-    end
-    standTogglePending=nil
-    return false,"ToggleStand returned without confirming "..(desired and "summoned" or "desummoned").." state"
+    return false,"Q state change not confirmed; no second toggle sent"
 end
 
 function Inventory:SummonStand()
@@ -1996,6 +1979,13 @@ end
 
 function Inventory:DesummonStand()
     return self:SetStandSummoned(false)
+end
+
+function Inventory:Destroy()
+    inventoryEpoch=inventoryEpoch+1
+    if clearInventoryIndex then clearInventoryIndex() end
+    clearDialogueButtonIndex()
+    standTogglePending=nil
 end
 
 return Inventory
