@@ -1,0 +1,30 @@
+name: Runtime validation
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check generated release
+        run: python3 Tools/build_release.py --check
+      - name: Build official Luau tools
+        run: |
+          git clone --depth 1 https://github.com/luau-lang/luau.git /tmp/luau
+          cmake -S /tmp/luau -B /tmp/luau/build -DCMAKE_BUILD_TYPE=Release -DLUAU_BUILD_TESTS=OFF
+          cmake --build /tmp/luau/build --target Luau.Compile.CLI Luau.Repl.CLI --parallel 2
+          echo "/tmp/luau/build" >> "$GITHUB_PATH"
+      - name: Run syntax and regression checks
+        run: |
+          command -v luau
+          command -v luau-compile
+          python3 -m unittest discover -s Tests -p 'test_*.py' -v

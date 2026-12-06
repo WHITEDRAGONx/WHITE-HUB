@@ -1,13 +1,12 @@
-"""Static regression checks for the published WHITE HUB Lua contracts.
-
-Run: python3 -m unittest discover -s Tests -p 'test_*.py'
-If luau-compile is installed, the optional syntax check runs as well.
-These tests do not simulate Roblox replication or live transactions.
-"""
+"""Release contracts and isolated tests; not live Roblox integration tests."""
+import hashlib
+import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,7 +14,21 @@ ROOT = Path(__file__).resolve().parents[1]
 def source(name):
     return (ROOT / name).read_text(encoding="utf-8")
 
+def run_luau(code):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "fixture.luau"
+        path.write_text(code, encoding="utf-8")
+        subprocess.run(["luau", str(path)], check=True, timeout=30)
+
 class RuntimeContracts(unittest.TestCase):
+    def test_generated_release(self):
+        subprocess.run([sys.executable, str(ROOT / "Tools/build_release.py"), "--check"], check=True)
+        main = source("Main.lua")
+        entries = re.findall(r'\["([^"]+\.lua)"\]="([0-9a-f]{64})"', main)
+        self.assertEqual(len(entries), 9)
+        for file, digest in entries:
+            self.assertEqual(hashlib.sha256((ROOT / file).read_bytes()).hexdigest(), digest, file)
+
     def test_loader_markers(self):
         main = source("Main.lua")
         entries = re.findall(r'file = "([^"]+)",\s*expectedMarker = "([^"]+)"', main)
@@ -27,7 +40,10 @@ class RuntimeContracts(unittest.TestCase):
         core, main = source("CoreServices.lua"), source("Main.lua")
         for name in ("StateManager", "TaskManager"):
             self.assertIn("Bundle." + name + "=" + name, core)
-        self.assertIn('local initOrder = {"StateManager", "TaskManager"', main)
+        self.assertIn("Modules.TaskManager:Init(Modules)", main)
+        for file in ("CoreServices", "Inventory", "Farm", "CombatFarm", "StandFarm", "Interface", "GameFeatures", "AutoPrestigeRuntime"):
+            self.assertIn('local taskScope=nil', source(file + ".lua"))
+        self.assertIn("Modules.AutoPrestigeUnavailable", main)
 
     def test_stand_farm_protection(self):
         stand = source("StandFarm.lua")
@@ -63,12 +79,112 @@ class RuntimeContracts(unittest.TestCase):
         self.assertIn("responseCode < 200 or responseCode >= 300", core)
         self.assertIn("allowed_mentions = {parse = {}}", core)
         self.assertIn("if encoded~=lastSavedConfig then", core)
+        self.assertIn("rawTask.delay(0.35", core)
 
     @unittest.skipUnless(shutil.which("luau-compile"), "luau-compile not installed")
     def test_luau_syntax(self):
         for file in sorted(ROOT.glob("*.lua")):
             with self.subTest(file=file.name):
-                subprocess.run(["luau-compile", str(file)], check=True, stdout=subprocess.DEVNULL)
+                subprocess.run(["luau-compile", str(file)], check=True, stdout=subprocess.DEVNULL, timeout=30)
+
+    @unittest.skipUnless(shutil.which("luau"), "luau not installed")
+    def test_sha256_runtime(self):
+        main = source("Main.lua")
+        code = main[main.index("local function sha256Pure("):main.index("local hashProvider")]
+        vectors = ["", "abc", "White Hub ☃", "a" * 16385]
+        checks = "\n".join(
+            "assert(sha256Pure(" + json.dumps(v, ensure_ascii=False) + ") == " +
+            json.dumps(hashlib.sha256(v.encode()).hexdigest()) + ")" for v in vectors
+        )
+        run_luau('local env={__WhiteHubRuntimeId="test"}\nlocal runtimeId="test"\nlocal task={wait=function() end}\n' + code + checks)
+
+    @unittest.skipUnless(shutil.which("luau"), "luau not installed")
+    def test_task_manager_runtime(self):
+        code = source("Sources/CoreServices/80_TaskManager.lua").rsplit("return Bundle", 1)[0]
+        run_luau('''
+local Bundle={}
+local taskScope
+local queue={}
+local rawTask={}
+function rawTask.spawn(fn) fn();return coroutine.create(function() end) end
+function rawTask.delay(seconds,fn) table.insert(queue,fn) end
+function rawTask.defer(fn) table.insert(queue,fn) end
+''' + code + '''
+local m=Bundle.TaskManager
+m:Init({})
+local calls=0
+local s=m:Scope("fixture")
+s.spawn(function(a,b,c) assert(a==1 and b==nil and c==3);calls+=1 end,1,nil,3)
+assert(calls==1 and m:GetStats().total==0)
+s.delay(1,function() calls+=10 end)
+assert(m:GetStats().queued==1 and m:GetStats().byModule.fixture==1)
+queue[1]()
+assert(calls==11 and m:GetStats().total==0)
+s.defer(function() calls+=100 end)
+m:Destroy()
+queue[2]()
+assert(calls==11 and m:GetStats().total==0)
+m:Init({})
+s.spawn(function() calls+=1000 end)
+assert(calls==11)
+''')
+
+    @unittest.skipUnless(shutil.which("luau"), "luau not installed")
+    def test_state_manager_runtime(self):
+        code=source("Sources/CoreServices/70_StateManager.lua")
+        run_luau('local Bundle={}\n'+code+'''
+local state=Bundle.StateManager
+local cfg={StandFarmEnabled=true}
+state:Init({Config={Get=function(_,key) return cfg[key] end}})
+assert(state:StandConflict()==nil)
+cfg.EventItemsFarmEnabled=true
+assert(state:StandConflict()=="Events Items Farm owns collection")
+assert(state:GetSnapshot().intent.StandFarmEnabled==true)
+cfg.EventItemsFarmEnabled=false
+assert(state:StandConflict()==nil)
+state:Destroy()
+assert(state:StandConflict()=="Runtime configuration unavailable")
+''')
+
+    @unittest.skipUnless(shutil.which("luau"), "luau not installed")
+    def test_config_debounce_runtime(self):
+        code=source("Sources/CoreServices/10_Config.lua")
+        run_luau('''
+local Bundle={}
+local queue={}
+local rawTask={delay=function(_,fn) table.insert(queue,fn) end}
+local writes=0
+local HttpService={JSONEncode=function(_,d)
+    return tostring(d.SettingsBlackScreen)..":"..tostring(d.SettingsLowGraphics)..":"..tostring(d.StandFarmEnabled)
+end}
+local game={GetService=function(_,name)
+    if name=="HttpService" then return HttpService end
+    return {LocalPlayer={UserId=123}}
+end}
+local function isfile() return false end
+local function readfile() return nil end
+local function writefile(path,data) assert(path=="WhiteHubConfig_123.json");writes+=1 end
+local function warn(...) end
+''' + code + '''
+local c=Bundle.Config
+c:Load()
+c:Set("SettingsBlackScreen",true)
+c:Set("SettingsLowGraphics",true)
+assert(writes==0)
+queue[1]()
+assert(writes==0)
+queue[2]()
+assert(writes==1)
+c:Set("StandFarmEnabled",true)
+assert(writes==2)
+c:Set("StandFarmEnabled",true)
+assert(writes==2)
+c:Set("SettingsBlackScreen",false)
+c:Destroy()
+assert(writes==3)
+queue[3]()
+assert(writes==3)
+''')
 
 if __name__ == "__main__":
     unittest.main()
