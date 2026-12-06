@@ -1940,7 +1940,7 @@ function Inventory:SetStandSummoned(desired,expectedCharacter,guard)
     end
     if not canContinue() then return false,"Character/feature guard changed" end
     local pending=standTogglePending
-    if pending and pending.character~=char then standTogglePending=nil;pending=nil end
+    if pending and (pending.character~=char or pending.stand~=self:GetCurrentStand()) then standTogglePending=nil;pending=nil end
     if pending then
         local current,known=readStandSummonedState(char)
         if known and current==pending.desired then standTogglePending=nil
@@ -1956,7 +1956,7 @@ function Inventory:SetStandSummoned(desired,expectedCharacter,guard)
     if current==desired then return true,"Stand already in requested state" end
     local input=game:GetService("UserInputService")
     if input:GetFocusedTextBox() or getDialogueGui() then return false,"Text input/dialogue active; Q not sent" end
-    local record={character=char,desired=desired}
+    local record={character=char,desired=desired,stand=self:GetCurrentStand()}
     standTogglePending=record
     local pressed,err=pcall(function() VirtualInputManager:SendKeyEvent(true,Enum.KeyCode.Q,false,game) end)
     local released=pcall(function() VirtualInputManager:SendKeyEvent(false,Enum.KeyCode.Q,false,game) end)
