@@ -2522,4 +2522,88 @@ Bundle.StandTransfer = Transfer
 
 end
 
+-- Runtime ownership/state projection. No feature is allowed to acquire another
+-- feature's resources merely because a UI toggle is ON.
+do
+local StateManager={}
+local owner
+local standConflicts={
+    {"FarmEnabled","Item Farm owns collection"},
+    {"EventItemsFarmEnabled","Events Items Farm owns collection"},
+    {"QuestFarmEnabled","Quest Farm owns movement"},
+    {"NPCFarmEnabled","NPC Farm owns movement"},
+    {"AutoPrestige","Auto Prestige owns progression"},
+}
+function StateManager:Init(all) owner=all end
+function StateManager:StandConflict()
+    local cfg=owner and owner.Config
+    if not cfg then return "Runtime configuration unavailable" end
+    for _,rule in ipairs(standConflicts) do
+        if cfg:Get(rule[1])==true then return rule[2] end
+    end
+    return nil
+end
+function StateManager:GetSnapshot()
+    local result={standConflict=self:StandConflict(),intent={},features={}}
+    local cfg=owner and owner.Config
+    for _,rule in ipairs(standConflicts) do result.intent[rule[1]]=cfg and cfg:Get(rule[1])==true or false end
+    result.intent.StandFarmEnabled=cfg and cfg:Get("StandFarmEnabled")==true or false
+    for _,name in ipairs({"StandFarm","Farm","CombatFarm","AutoPrestigeRuntime","HalloweenExchange"}) do
+        local mod=owner and owner[name]
+        if mod then
+            local method=mod.GetStatus or mod.IsRunning or mod.IsBusy
+            if type(method)=="function" then
+                local ok,value=pcall(method,mod)
+                result.features[name]=ok and value or "unavailable"
+            end
+        end
+    end
+    if owner and owner.TaskManager then result.tasks=owner.TaskManager:GetStats() end
+    return result
+end
+function StateManager:Destroy() owner=nil end
+Bundle.StateManager=StateManager
+end
+
+do
+local TaskManager={}
+local epoch,alive,serial=0,false,0
+local records={}
+local logger
+function TaskManager:Init(all)
+    epoch=epoch+1;alive=true;records={};logger=all.RuntimeLog
+end
+local function schedule(name,delay,fn)
+    if not alive or type(fn)~="function" then return nil end
+    serial=serial+1
+    local id,token=serial,epoch
+    records[id]={name=name,phase="QUEUED"}
+    local function execute()
+        if token~=epoch or not alive then return end
+        records[id].phase="RUNNING"
+        local ok,err=xpcall(fn,debug.traceback)
+        if token==epoch then
+            records[id]=nil
+            if not ok and logger then pcall(logger.Write,logger,"ERROR","TaskManager",tostring(name)..": "..tostring(err)) end
+        end
+    end
+    if delay then task.delay(delay,execute) else task.spawn(execute) end
+    return id
+end
+function TaskManager:Spawn(name,fn) return schedule(name,nil,fn) end
+function TaskManager:Delay(name,seconds,fn) return schedule(name,math.max(0,tonumber(seconds) or 0),fn) end
+function TaskManager:GetStats()
+    local queued,running=0,0
+    for _,record in pairs(records) do
+        if record.phase=="QUEUED" then queued=queued+1 else running=running+1 end
+    end
+    return {queued=queued,running=running,total=queued+running}
+end
+function TaskManager:Destroy()
+    -- Do not kill in-flight transactions; their module guards/Destroy own cleanup.
+    alive=false;epoch=epoch+1;records={};logger=nil
+end
+Bundle.TaskManager=TaskManager
+end
+
 return Bundle
