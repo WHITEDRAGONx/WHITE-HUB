@@ -1,3 +1,4 @@
+-- WH-RUNTIME-20261206-INVENTORY-R2
 -- WH-RUNTIME-20261206-INVENTORY-R1
 -- =====================
 -- Inventory.lua
