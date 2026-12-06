@@ -1313,7 +1313,7 @@ local moduleFiles = {
     {
         key = "CoreServices",
         file = "CoreServices.lua",
-        expectedMarker = "WH-RUNTIME-20261206-CORE-R1",
+        expectedMarker = "WH-RUNTIME-20261206-CORE-R2",
         exports = {"Config", "RemoteAudit", "Webhook", "Movement", "ServerHop", "StandTransfer", "StateManager", "TaskManager"},
     },
     -- Load Interface immediately after CoreServices so the lightweight Settings
@@ -1327,7 +1327,7 @@ local moduleFiles = {
     {
         key = "Inventory",
         file = "Inventory.lua",
-        expectedMarker = "WH-RUNTIME-20261206-INVENTORY-R1",
+        expectedMarker = "WH-RUNTIME-20261206-INVENTORY-R2",
     },
     {
         key = "CombatFarm",
@@ -1337,7 +1337,7 @@ local moduleFiles = {
     {
         key = "StandFarm",
         file = "StandFarm.lua",
-        expectedMarker = "WH-RUNTIME-20261206-STANDFARM-R1",
+        expectedMarker = "WH-RUNTIME-20261206-STANDFARM-R2",
     },
     {
         key = "GameFeatures",
