@@ -1133,17 +1133,20 @@ local Player      = Players.LocalPlayer
 local Webhook = {}
 local _config = nil
 local _runtimeLog = nil
+local _skinCatalog = nil
 
 local startCandyWatch, stopCandyWatch -- assigned below (need Send/log)
 
 function Webhook:Init(Modules)
     _config = Modules.Config
     _runtimeLog = Modules.RuntimeLog
+    _skinCatalog = Modules.GameCatalog
     if startCandyWatch then pcall(startCandyWatch) end
 end
 
 function Webhook:Destroy()
     if stopCandyWatch then pcall(stopCandyWatch) end
+    _skinCatalog = nil
 end
 
 local function log(level, message)
@@ -1305,7 +1308,8 @@ end
 function Webhook:SendStandFarmResult(result)
     if type(result) ~= "table" then return false end
     local title = "Stand Farm stopped"
-    if result.kind == "target" then title = "Target Stand found"
+    if result.kind == "target" or result.kind == "target_found" then
+        title = result.skin and result.skin ~= "None" and result.skin ~= "" and "Target Stand / skin found" or "Target Stand found"
     elseif result.kind == "skin" then
         title = result.desired_skin and "Target skin found — preserved" or "Skin found — preserved"
     elseif result.kind == "manual_storage_required" then
@@ -1313,13 +1317,39 @@ function Webhook:SendStandFarmResult(result)
     elseif result.kind == "manual_storage_verified" then
         title = "Manual skin storage verified"
     end
+    local rawSkin = result.skin
+    local skinName = rawSkin
+    local tierText, pointsText, rarityText = "Unknown", "Unknown", "Unknown"
+    local referenceText = ""
+    if rawSkin == "None" then
+        tierText, pointsText, rarityText = "N/A (no skin)", "N/A", "N/A"
+    elseif type(rawSkin) == "string" and rawSkin ~= "" then
+        local ok, info = false, nil
+        if _skinCatalog and type(_skinCatalog.GetSkinInfo) == "function" then
+            ok, info = pcall(_skinCatalog.GetSkinInfo, _skinCatalog, rawSkin, result.stand)
+        end
+        if ok and type(info) == "table" then
+            skinName = info.name or rawSkin
+            tierText = info.tier or "Unranked variant"
+            pointsText = info.totalPoints ~= nil and tostring(info.totalPoints) or "Not listed"
+            rarityText = info.rarity and info.rarity ~= "" and info.rarity or "Not listed"
+            if info.variant and info.referenceTier then
+                referenceText = "\nOriginal Stand: `" .. resultText(info.originalStand) .. "` | PDF reference: `" .. resultText(info.referenceTier) .. " / " .. resultText(info.referencePoints) .. " pts`"
+            end
+        else
+            tierText, pointsText, rarityText = "Unranked / not in v1.81", "Not listed", "Not listed"
+        end
+    end
+    local rawText = type(rawSkin) == "string" and rawSkin ~= skinName and ("\nServer skin: `" .. resultText(rawSkin) .. "`") or ""
     return Send(
         "**" .. title .. "**\n"
         .. "Player: `" .. resultText(Player.Name, 80) .. "`\n"
         .. "Mode: `" .. (result.mode == "shiny" and "Shiny" or "Stand") .. "`\n"
         .. "Consumable: `" .. resultText(result.consumable) .. "`\n"
         .. "Stand: `" .. resultText(result.stand) .. "`\n"
-        .. "Skin: `" .. resultText(result.skin) .. "`\n"
+        .. "Skin: `" .. resultText(skinName) .. "`" .. rawText .. "\n"
+        .. "Tier: `" .. resultText(tierText) .. "` | Points: `" .. resultText(pointsText) .. "`\n"
+        .. "Rarity: `" .. resultText(rarityText) .. "`" .. referenceText .. "\n"
         .. "Pity: `" .. resultText(result.pity, 20) .. "` | Confirmed rolls: `" .. resultText(result.rolls, 20) .. "`\n"
         .. "Elapsed: `" .. math.floor(tonumber(result.elapsed) or 0) .. "s`\n"
         .. "Reason: `" .. resultText(result.reason, 240) .. "`"
