@@ -1,3 +1,4 @@
+-- WH-RUNTIME-20261206-CORE-R1
 -- WHITE HUB bundled modules. Each module has a private lexical scope.
 -- CORE-SERVICES-20261201-R11-ACCOUNT-PROFILE-CHECKPOINT-ISOLATION
 local Bundle = {}
@@ -23,6 +24,7 @@ local CONFIG_FILE = userScopedJsonFile("WhiteHubConfig", LEGACY_CONFIG_FILE)
 
 local Config = {}
 local _data = nil
+local lastSavedConfig=nil
 
 local Defaults = {
     BuyLucky = true,
@@ -274,8 +276,7 @@ function Config:Load()
             or result.StandFarmResumeAfterHop ~= nil
             or result.StandFarmConsumable ~= nil
             or result.StandFarmConsumables == nil
-            or result.StandFarmTarget ~= nil or result.StandFarmTargets ~= nil
-            or result.StandFarmSkinTargets ~= nil
+            or result.StandFarmTarget ~= nil
             or result.StandFarmKeepValuableSkin == nil
             or result.StandFarmKeepAnyShiny == nil
             or result.StandFarmTargets == nil or result.StandFarmSkinTargets == nil
@@ -316,7 +317,11 @@ function Config:Save()
     end
 
     local ok, err = pcall(function()
-        writefile(CONFIG_FILE, HttpService:JSONEncode(_data))
+        local encoded=HttpService:JSONEncode(_data)
+        if encoded~=lastSavedConfig then
+            writefile(CONFIG_FILE,encoded)
+            lastSavedConfig=encoded
+        end
     end)
     if not ok then
         warn("[Config] Save failed: " .. tostring(err))
@@ -1168,7 +1173,7 @@ local function Send(message, safeResult)
     local ok, err = pcall(function()
         local body = HttpService:JSONEncode({
             content = nil,
-            allowed_mentions = safeResult and {parse = {}} or nil,
+            allowed_mentions = {parse = {}},
             embeds = {{
                 title       = "WHITE HUB — Notification",
                 description = message,
@@ -1182,20 +1187,16 @@ local function Send(message, safeResult)
             error("No supported HTTP request function is available in this executor.")
         end
         local response = req({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
-        if safeResult then
-            responseCode = type(response) == "table" and tonumber(response.StatusCode or response.Status) or nil
-            if not responseCode or responseCode < 200 or responseCode >= 300 then
-                error("Webhook response was not successful")
-            end
+        responseCode = type(response) == "table" and tonumber(response.StatusCode or response.Status) or nil
+        if not responseCode or responseCode < 200 or responseCode >= 300 then
+            error("Webhook response was not confirmed successful")
         end
     end)
     if ok then
         log("INFO", "Discord webhook request sent.")
-    elseif safeResult then
-        -- Executor exceptions/response bodies may contain the private webhook URL.
-        log("WARN", "Stand farm webhook failed" .. (responseCode and (" (HTTP " .. responseCode .. ")") or " (request unavailable or failed)") .. "; no retry")
     else
-        log("ERROR", "Discord webhook failed: " .. tostring(err))
+        -- Never expose private webhook URLs or raw executor response bodies.
+        log("WARN","Discord webhook failed"..(responseCode and (" (HTTP "..responseCode..")") or " (request unavailable or unconfirmed)").."; no retry")
     end
     return ok
 end
@@ -1216,6 +1217,7 @@ local candyConns, candyCharConn = {}, nil
 local candyEpoch, candyAllFull, candyCheckQueued = 0, false, false
 
 local function countCandy(name)
+    if _candyInventory and type(_candyInventory.CountExact)=="function" then return _candyInventory:CountExact(name) end
     local n = 0
     local function scan(container)
         if not container then return end
