@@ -356,10 +356,10 @@ function StandV2UI:Init() end
 function StandV2UI:BuildSkins(FarmPage,UI,_config,_standFarm,stopForTargetEdit,trackConnection,THEME,choices,catalog)
     choices:Build(FarmPage,"Skins",
         function() return catalog:GetSkins(_config and _config:Get("StandFarmSkinTargets")) end,
-        function() return catalog:Names(_config and _config:Get("StandFarmSkinTargets")) end,
+        function() return catalog:CanonicalSkinTargets(_config and _config:Get("StandFarmSkinTargets")) end,
         function(names)
             if not _config then return false end
-            _config:Set("StandFarmSkinTargets",names)
+            _config:Set("StandFarmSkinTargets",catalog:CanonicalSkinTargets(names))
         end,stopForTargetEdit,UI,THEME,trackConnection,false,
         function(name) return catalog:GetSkinDisplayName(name) end)
 end
