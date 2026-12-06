@@ -29,7 +29,8 @@ local chain = {hops=0,visited={}}
 local metrics, metricClock = {}, nil
 local interactionBusy, pending = false, nil
 local manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
-local resumeRetryQueued=false
+local resumeRetryQueued=nil
+local stateManager,taskManager
 local skinRequests={}
 local skinRevision=0
 local hiddenDialogues, selectedCallbacks = {}, {}
@@ -133,11 +134,11 @@ local function itemFarmBusy()
 end
 
 local function queueResume(delaySeconds)
-    if resumeRetryQueued then return end
-    resumeRetryQueued=true
     local queuedToken=runToken
-    task.delay(math.max(0.1,tonumber(delaySeconds) or 1),function()
-        resumeRetryQueued=false
+    if resumeRetryQueued==queuedToken then return end
+    resumeRetryQueued=queuedToken
+    local function resume()
+        if resumeRetryQueued==queuedToken then resumeRetryQueued=nil end
         if runToken~=queuedToken then return end
         if not config or config:Get("StandFarmEnabled")~=true or running or awaitingTransfer then return end
         if combatFarm and type(combatFarm.IsRunning)=="function" then
@@ -154,14 +155,21 @@ local function queueResume(delaySeconds)
             return
         end
         StandFarm:ResumeSavedSession()
-    end)
+    end
+    local delay=math.max(0.1,tonumber(delaySeconds) or 1)
+    if taskManager and type(taskManager.Delay)=="function" then taskManager:Delay("StandFarm.Resume",delay,resume)
+    else task.delay(delay,resume) end
 end
 
+local function standConflict()
+    if stateManager and type(stateManager.StandConflict)=="function" then return stateManager:StandConflict() end
+    for _,key in ipairs({"FarmEnabled","EventItemsFarmEnabled","QuestFarmEnabled","NPCFarmEnabled","AutoPrestige"}) do
+        if config and config:Get(key)==true then return key.." is active" end
+    end
+end
 local function active(token)
     return running and runToken == token and config
-        and config:Get("StandFarmEnabled") == true
-        and not config:Get("FarmEnabled") and not config:Get("QuestFarmEnabled")
-        and not config:Get("NPCFarmEnabled") and not config:Get("AutoPrestige")
+        and config:Get("StandFarmEnabled") == true and not standConflict()
 end
 
 local function waitActive(token, seconds)
@@ -389,9 +397,9 @@ local function getSkinAt(char, slot, token)
         task.wait(0.05)
     end
     if token and not active(token) then return nil,"Stopped" end
-    if not rec.done then return nil,"Stand skin read still pending; preserving current Stand" end
+    if not rec.done then rec.abandoned=true;return nil,"Stand skin read still pending; preserving current Stand" end
     if skinRequests[slot]==rec then skinRequests[slot]=nil end
-    if not rec.ok or type(rec.value)~="string" or rec.value==""
+    if rec.abandoned or not rec.ok or type(rec.value)~="string" or rec.value==""
         or player.Character~=char or readStand()~=stand
         or rec.stand~=stand or rec.revision~=skinRevision then
         return nil,"Stand skin check unavailable or state changed; preserving current Stand"
@@ -2298,6 +2306,8 @@ function StandFarm:Init(modules)
     itemFarm = modules.Farm
     combatFarm = modules.CombatFarm
     catalog = modules.GameCatalog
+    stateManager,taskManager=modules.StateManager,modules.TaskManager
+    resumeRetryQueued=nil
     serverHop = modules.ServerHop
     transfer=modules.StandTransfer
     metrics,metricClock,chain=newMetrics(),nil, {hops=0,visited={}}
@@ -2425,10 +2435,8 @@ function StandFarm:Start(resumeRecord)
     if not targets then return false, targetReason end
     local skins, skinReason = skinSelection()
     if not skins then return false, skinReason end
-    if config:Get("FarmEnabled") or config:Get("QuestFarmEnabled")
-        or config:Get("NPCFarmEnabled") or config:Get("AutoPrestige") then
-        return false, "Disable Item/Quest/NPC Farm and Auto Prestige first"
-    end
+    local conflict=standConflict()
+    if conflict then return false,conflict end
 
     activeTargets, activeSkins = copyNames(targets), copyNames(skins)
     local progressionValid, progressionReason = progressionTargetsValid(activeTargets, activeSkins)
@@ -2714,12 +2722,7 @@ function StandFarm:ResumeSavedSession()
         local started=false
         while runToken==token and config:Get("StandFarmEnabled")==true
             and not running and not awaitingTransfer do
-            local conflict=nil
-            if config:Get("FarmEnabled") then conflict="Item Farm owns collection"
-            elseif config:Get("EventItemsFarmEnabled") then conflict="Events Items Farm owns collection"
-            elseif config:Get("QuestFarmEnabled") then conflict="Quest Farm owns movement"
-            elseif config:Get("NPCFarmEnabled") then conflict="NPC Farm owns movement"
-            elseif config:Get("AutoPrestige") then conflict="Auto Prestige owns progression" end
+            local conflict=standConflict()
 
             if conflict then
                 lastWaitReason=conflict
