@@ -4,6 +4,9 @@
 -- Safe re-execution + fail-fast boot diagnostics.
 -- =====================
 
+-- Only the main YBA place is supported. Exit before UI, runtime setup or HTTP.
+if game.PlaceId ~= 2809202155 then return end
+
 repeat task.wait(0.25) until game:IsLoaded() and game:GetService("Players").LocalPlayer
 
 local Players     = game:GetService("Players")

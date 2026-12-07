@@ -21,6 +21,13 @@ def run_luau(code):
         subprocess.run(["luau", str(path)], check=True, timeout=30)
 
 class RuntimeContracts(unittest.TestCase):
+    def test_yba_place_guard(self):
+        main = source("Main.lua")
+        guard = "if game.PlaceId ~= 2809202155 then return end"
+        self.assertIn(guard, main)
+        for marker in ("repeat task.wait", "game:GetService(", "game:HttpGet(", "local bootLog"):
+            self.assertLess(main.index(guard), main.index(marker))
+
     def test_generated_release(self):
         subprocess.run([sys.executable, str(ROOT / "Tools/build_release.py"), "--check"], check=True)
         main = source("Main.lua")
