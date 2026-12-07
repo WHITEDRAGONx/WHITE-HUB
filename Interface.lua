@@ -2288,7 +2288,7 @@ function UI:Create()
         end
     end)
     
-    MakeToggle(FarmPage, "Fast Pickup (All Item Farms)",_config and _config:Get("FastPickupEnabled")==true,function(v)
+    MakeToggle(FarmPage, "Fast Pickup (All Item Farms) - recommended",_config and _config:Get("FastPickupEnabled")==true,function(v)
         if _config then _config:Set("FastPickupEnabled",v==true) end
         runtimeLog("INFO","[PickupTune] "..(v and "Shared fast pickup enabled for Item/Event/Auto Prestige/Stand restocks"
             or "Shared fast pickup disabled for all item collectors"))
