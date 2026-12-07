@@ -16,7 +16,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261201-UX-R20-SKIN-TIER-LABELS"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261206-UX-R21-CUSTOM-CLICK"
 UI.Build = UI_BUILD
 
 local THEME = {
@@ -120,6 +120,40 @@ local function trackConnection(connection)
     return connection
 end
 
+-- Owner-supplied button click, original MP3 bytes (1536 bytes).
+-- denielcz-immersivecontrol-button-click-sound-463065.mp3
+local CUSTOM_CLICK_BASE64=[=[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]=]
+local function decodeClickAsset()
+    local alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local lookup={}
+    for i=1,#alphabet do lookup[alphabet:sub(i,i)]=i-1 end
+    local chunks={}
+    for i=1,#CUSTOM_CLICK_BASE64,4 do
+        local a=lookup[CUSTOM_CLICK_BASE64:sub(i,i)]
+        local b=lookup[CUSTOM_CLICK_BASE64:sub(i+1,i+1)]
+        local c=lookup[CUSTOM_CLICK_BASE64:sub(i+2,i+2)]
+        local d=lookup[CUSTOM_CLICK_BASE64:sub(i+3,i+3)]
+        local n=((a*64+b)*64+c)*64+d
+        chunks[#chunks+1]=string.char(math.floor(n/65536),math.floor(n/256)%256,n%256)
+    end
+    return table.concat(chunks)
+end
+local function customClickId()
+    local resolve=type(getcustomasset)=="function" and getcustomasset or getsynasset
+    if type(resolve)~="function" or type(writefile)~="function" then return nil end
+    local data=decodeClickAsset()
+    local path="WhiteHub_UI_Click_8d81cbfe.mp3"
+    local cached=false
+    if type(readfile)=="function" then
+        local ok,old=pcall(readfile,path)
+        cached=ok and old==data
+    end
+    if not cached then writefile(path,data) end
+    local id=resolve(path)
+    if type(id)=="string" and id~="" then return id end
+    return nil
+end
+
 -- UI-only sound palette, reused and released with the interface.
 local uiAudio={root=nil,connections={},buttons={},pool={},last={},config=nil}
 local soundPalette={
@@ -142,9 +176,11 @@ function uiAudio:Play(kind,pitch)
     self.last[kind]=now
     pcall(function()
         local sound=self.pool[kind]
+        local custom=kind=="click" and self.pool.customClick
+        if custom and custom.IsLoaded then sound=custom end
         if not sound or not sound.IsLoaded then return end
         sound:Stop()
-        sound.PlaybackSpeed=math.clamp(pitch or spec[3],0.6,2)
+        sound.PlaybackSpeed=math.clamp(pitch or (sound==custom and 1 or spec[3]),0.6,2)
         sound.TimePosition=0
         sound:Play()
     end)
@@ -182,6 +218,19 @@ function uiAudio:Init(config)
             if self.root==root and root.Parent then
                 pcall(function() game:GetService("ContentProvider"):PreloadAsync(assets) end)
             end
+        end)
+        -- Load the custom sound independently, keeping built-in clicks available.
+        task.spawn(function()
+            local success,id=pcall(customClickId)
+            if not success or not id or self.root~=root or not root.Parent then return end
+            pcall(function()
+                local custom=Instance.new("Sound")
+                custom.Name="CustomClick";custom.SoundId=id
+                custom.Volume=soundPalette.click[2];custom.PlaybackSpeed=1
+                custom.Looped=false;custom.Parent=root
+                self.pool.customClick=custom
+                game:GetService("ContentProvider"):PreloadAsync({custom})
+            end)
         end)
         local names={WhiteHubV3=true,WhiteHubChoices=true,WhiteHubPopup=true,
             WhiteHubCreditsPopup=true,DropdownContainer=true}

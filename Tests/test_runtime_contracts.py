@@ -28,6 +28,16 @@ class RuntimeContracts(unittest.TestCase):
         for marker in ("repeat task.wait", "game:GetService(", "game:HttpGet(", "local bootLog"):
             self.assertLess(main.index(guard), main.index(marker))
 
+    def test_custom_click_asset(self):
+        import base64
+        ui=source("Interface.lua")
+        encoded=ui.split("local CUSTOM_CLICK_BASE64=[=[",1)[1].split("]=]",1)[0]
+        data=base64.b64decode(encoded,validate=True)
+        self.assertEqual(len(data),1536)
+        self.assertEqual(hashlib.sha256(data).hexdigest(),"8d81cbfe9a05b30da6730f03c1976e59143cb425f8fa4d9e4129df6f65643b7a")
+        self.assertIn('local custom=kind=="click" and self.pool.customClick',ui)
+        self.assertIn('custom and custom.IsLoaded',ui)
+
     def test_pity_slider_contract(self):
         ui=source("Interface.lua")
         self.assertIn('buildPityControl(FarmPage,_config)', ui)
