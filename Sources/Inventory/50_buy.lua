@@ -70,8 +70,9 @@ end
 
 -- Q is the normal in-game toggle. Never press it twice for an unresolved
 -- request: verify SummonedStand/StandMorph before and after input.
-function Inventory:SetStandSummoned(desired,expectedCharacter,guard)
+function Inventory:SetStandSummoned(desired,expectedCharacter,guard,confirmationTimeout)
     desired=desired==true
+    local timeout=math.clamp(tonumber(confirmationTimeout) or 3,0,3)
     local char=expectedCharacter or Player.Character
     local epoch=inventoryEpoch
     local function canContinue()
@@ -88,7 +89,7 @@ function Inventory:SetStandSummoned(desired,expectedCharacter,guard)
         else return false,"Previous Q toggle unresolved; no duplicate key press" end
     end
     local current,known=readStandSummonedState(char)
-    local deadline=os.clock()+3
+    local deadline=os.clock()+timeout
     while canContinue() and not known and os.clock()<deadline do
         task.wait(0.05)
         current,known=readStandSummonedState(char)
@@ -106,7 +107,7 @@ function Inventory:SetStandSummoned(desired,expectedCharacter,guard)
     if not pressed or not released then
         return false,"Q input failed: "..tostring(err or releaseError)
     end
-    deadline=os.clock()+3
+    deadline=os.clock()+timeout
     local matchedAt=nil
     while canContinue() and os.clock()<deadline do
         local value,confirmed=readStandSummonedState(char)

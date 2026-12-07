@@ -339,17 +339,6 @@ local function summonedStandState(char)
     end
     return false,false,"Shared Stand state unavailable"
 end
-local function pickupStandReady()
-    local stand=readStand()
-    if stand=="None" then return true end
-    if not stand then return false end
-    -- Preserve the combat-owned MIH progression; this guard applies to ordinary rolls.
-    if config:Get("StandFarmAutoMIH")==true
-        and (stand=="Whitesnake" or stand=="C-Moon") then return true end
-    local summoned,known=summonedStandState(getCharacter())
-    return known and not summoned
-end
-
 local function desummonAfterRoll(token,standName)
     if not active(token) then return false end
     if config:Get("StandFarmAutoMIH")==true
@@ -366,12 +355,15 @@ local function desummonAfterRoll(token,standName)
         log("WARN","[StandPickup] Shared verified Stand state controller is unavailable")
         return false
     end
+    local summoned,known=summonedStandState(char)
+    if not known or not summoned then return true end
+    -- Best effort only: do not make pickup or the next roll depend on Q.
     local changed,info=inventory:SetStandSummoned(false,char,function()
         return active(token) and player.Character==char and readStand()==standName
-    end)
+    end,0.6)
     if not active(token) or player.Character~=char then return false end
     if not changed then
-        log("WARN","[StandPickup] Desummon was not confirmed: "..tostring(info))
+        log("INFO","[StandPickup] Optional desummon unconfirmed; continuing: "..tostring(info))
         return false
     end
     log("INFO","[StandPickup] Stand desummoned and confirmed; PlayerStats.Stand remains "..tostring(standName))

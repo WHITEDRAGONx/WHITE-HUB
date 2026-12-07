@@ -818,7 +818,6 @@ local function ensureItem(token, name)
         local pity=readPity()
         local limit=tonumber(config:Get("StandFarmPityLimit")) or 0
         return active(token) and not pending and not interactionBusy and not dialogueGui()
-            and pickupStandReady()
             and config:Get("StandFarmAutoRestock")==true and pity~=nil
             and (limit<=0 or pity<limit)
             and (name~="Lucky Arrow" or config:Get("StandFarmUseLuckyArrow")==true)
@@ -839,8 +838,6 @@ local function ensureItem(token, name)
 
     local nextStatusAt = os.clock() + 30
     local retries = 0
-    local nextStandNotice=0
-    local attemptedChar,attemptedStand
     while active(token) do
         if getTool(name) then return true,nil,false end
         if not config:Get("StandFarmAutoRestock") then
@@ -856,25 +853,7 @@ local function ensureItem(token, name)
             continue
         end
 
-        if not pickupStandReady() then
-            local char,stand=getCharacter(),readStand()
-            local summoned,known=summonedStandState(char)
-            if char and stand and known and summoned
-                and (attemptedChar~=char or attemptedStand~=stand) then
-                attemptedChar,attemptedStand=char,stand
-                desummonAfterRoll(token,stand)
-            end
-            if not active(token) then return false,"Stopped" end
-            if not pickupStandReady() then
-                if os.clock()>=nextStandNotice then
-                    nextStandNotice=os.clock()+15
-                    log("WARN","[StandPickup] Restock waiting for confirmed desummon; press Q manually if needed")
-                end
-                task.wait(0.5)
-                continue
-            end
-        end
-        attemptedChar,attemptedStand=nil,nil
+        -- Restock must remain independent of the optional Stand toggle.
         local restockCharacter = player.Character
         restockInFlight,restockingItem=restockInFlight+1,name
         local ok,restored,reason=pcall(function()

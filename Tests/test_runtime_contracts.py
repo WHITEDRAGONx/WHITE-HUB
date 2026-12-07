@@ -144,8 +144,16 @@ assert(not known)
         self.assertIn("SendKeyEvent(false,Enum.KeyCode.Q", inv)
         self.assertIn("Previous Q toggle unresolved", inv)
         self.assertIn("if pressed then task.wait(0.15) end", inv)
-        self.assertIn("and pickupStandReady()", source("StandFarm.lua"))
-        self.assertIn("Restock waiting for confirmed desummon", source("StandFarm.lua"))
+        stand=source("StandFarm.lua")
+        self.assertNotIn("pickupStandReady()", stand)
+        self.assertNotIn("Restock waiting for confirmed desummon", stand)
+        self.assertIn("Optional desummon unconfirmed; continuing", stand)
+        self.assertIn("end,0.6)", stand)
+        self.assertIn("local timeout=math.clamp(tonumber(confirmationTimeout) or 3,0,3)", inv)
+        restock=stand[stand.index("local function ensureItem("):stand.index("local SPAWNED_STAND_CONSUMABLES")]
+        self.assertNotIn("summonedStandState(",restock)
+        self.assertNotIn("desummonAfterRoll(",restock)
+        self.assertIn('itemFarm:Restock(name,ownerActive,"stand",1,onDry)',restock)
 
     def test_candy_contract(self):
         inv, features, core = map(source, ("Inventory.lua", "GameFeatures.lua", "CoreServices.lua"))
