@@ -1,3 +1,4 @@
+-- REVISION: 008f84427e2377be47daca206fb2f2079b4b3c58793f2fe782db19f913f9ff95
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
