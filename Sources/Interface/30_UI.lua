@@ -669,18 +669,16 @@ local function parsePityLimit(text)
     return count
 end
 
-local function pityDragValue(startValue,delta,stepPixels)
-    local scaled=delta/math.max(1,stepPixels)
-    local steps=scaled>=0 and math.floor(scaled+1e-8) or math.ceil(scaled-1e-8)
-    return math.clamp(startValue+steps,0,10000)
+local function pityDragValue(x,left,width,maximum)
+    local ratio=math.clamp((x-left)/math.max(1,width),0,1)
+    return math.floor(ratio*maximum+0.5),ratio
 end
 
 local function buildPityControl(parent,config)
     local count=tonumber(config and config:Get("StandFarmPityLimit")) or 20
     count=math.clamp(math.floor(count),0,10000)
     local range=math.max(225,count)
-    local drag,dragStartX,dragStartValue=nil,0,count
-    local stepPixels=8
+    local drag=nil
     local frame=Instance.new("Frame",parent)
     frame.Name="PityLimitControl"
     frame.Size=UDim2.new(1,-4,0,108)
@@ -749,10 +747,10 @@ local function buildPityControl(parent,config)
     hint.TextColor3=THEME.MUTED
     hint.TextXAlignment=Enum.TextXAlignment.Left
     hint.Text="0 = OFF | % estimated (normal rolls)"
-    local function render(value)
-        local ratio=math.clamp(value/range,0,1)
+    local function render(value,dragRatio)
+        local ratio=dragRatio or math.clamp(value/range,0,1)
         fill.Size=UDim2.new(ratio,0,1,0)
-        fill.Visible=value>0
+        fill.Visible=ratio>0
         valueLabel.Text=value==0 and "OFF" or ("%d pity  |  ~%.2f%%"):format(value,pityPercent(value))
         title.Text="Stop at pity"
         input.Text=tostring(value)
@@ -760,7 +758,8 @@ local function buildPityControl(parent,config)
     local function commit(value)
         local changed=count~=value
         count=value
-        range=math.max(225,count)
+        -- Keep the scale stable throughout this UI session. Typed values may expand it.
+        range=math.max(range,count)
         if config and changed then config:Set("StandFarmPityLimit",count) end
         render(count)
     end
@@ -773,11 +772,14 @@ local function buildPityControl(parent,config)
         wasScrolling=nil
     end
     local function move(x)
-        local value=pityDragValue(dragStartValue,x-dragStartX,stepPixels)
-        if value==preview then return end
-        preview=value
-        uiAudio:Tick(preview)
-        render(preview)
+        local width=rail.AbsoluteSize.X
+        if width<=0 then return end
+        local value,ratio=pityDragValue(x,rail.AbsolutePosition.X,width,range)
+        if value~=preview then
+            preview=value
+            uiAudio:Tick(preview)
+        end
+        render(preview,ratio)
     end
     trackConnection(input.FocusLost:Connect(function()
         if drag then return end
@@ -796,10 +798,9 @@ local function buildPityControl(parent,config)
         local kind=event.UserInputType
         if drag or (kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.Touch) then return end
         drag=event
-        dragStartX=event.Position.X
-        dragStartValue=count
         preview=count
         if scroll then wasScrolling=scroll.ScrollingEnabled;scroll.ScrollingEnabled=false end
+        move(event.Position.X)
     end))
     trackConnection(UserInputService.InputChanged:Connect(function(event)
         if not drag then return end
