@@ -104,6 +104,24 @@ assert(math.abs(pityPercent(10)-1.4)<1e-8)
             self.assertEqual(header, ("-- REVISION: " + revision).encode(), file)
             self.assertEqual(hashlib.sha256(body).hexdigest(), revision, file)
 
+    def test_release_reconciliation(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("build_release", ROOT / "Tools/build_release.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        parts = [b"header\none\n", b"two\nthree\n", b"four\nend\n"]
+        updated = b"header\none\ninsert\nTWO\nthree\nfour\nend\n"
+        result = mod.split_root_edit(parts, updated)
+        self.assertEqual(b"".join(result), updated)
+        self.assertEqual(result[0], parts[0])
+        self.assertEqual(result[-1], parts[-1])
+        stamped = mod.stamp(updated)
+        self.assertEqual(mod.stamp(stamped), stamped)
+        self.assertEqual(mod.body(stamped), updated)
+        self.assertEqual(mod.revision(stamped), hashlib.sha256(updated).hexdigest())
+        with self.assertRaises(ValueError):
+            mod.split_root_edit(parts, b"header\nreplacement\nend\n")
+
     def test_loader_snapshot_contract(self):
         main = source("Main.lua")
         self.assertIn('fetchSource("latest.json",attempt,BASE_URL)', main)

@@ -1019,7 +1019,6 @@ end
 -- ============================================================
 -- MODULE DOWNLOAD / COMPILE / EXECUTE / VALIDATE
 -- ============================================================
-local RETRY_DELAYS = {0.5, 1, 2}
 local CACHE_DIRECTORY = "WhiteHub/cache/"
 
 local releaseFiles = {
@@ -1349,7 +1348,7 @@ local function compileModule(entry, source)
             trace = tostring(compileErr),
         }
     end
-    LOG("COMPILE", entry.file .. " compiled successfully")
+    LOG("COMPILE", entry.file .. " compiled successfully | revision=" .. release.modules[entry.file])
 
     return func
 end
@@ -1604,7 +1603,8 @@ else
 Modules.TaskManager:Spawn("AutoPrestige.Worker",function()
     local ok, result = xpcall(autoPrestigeFunc, tracebackFor)
     if not ok and env.__WhiteHubRuntimeId == runtimeId then
-        -- A crash in an optional worker should not cover a healthy UI.
+        -- A crash in an optional worker should not cover a healthy UI unless strict mode was requested.
+        if STRICT_BOOT then runtimeFatal("AutoPrestige","WORKER RUNTIME",result);return end
         env.AutoPrestigeEnabled=false
         Modules.AutoPrestigeUnavailable="Worker failed; see runtime log"
         pcall(function() Modules.AutoPrestigeRuntime:Stop("Worker failed") end)
