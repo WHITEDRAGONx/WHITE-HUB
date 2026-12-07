@@ -87,18 +87,33 @@ assert(math.abs(pityPercent(10)-1.4)<1e-8)
 
     def test_generated_release(self):
         subprocess.run([sys.executable, str(ROOT / "Tools/build_release.py"), "--check"], check=True)
-        main = source("Main.lua")
-        entries = re.findall(r'\["([^"]+\.lua)"\]="([0-9a-f]{64})"', main)
-        self.assertEqual(len(entries), 9)
-        for file, digest in entries:
-            self.assertEqual(hashlib.sha256((ROOT / file).read_bytes()).hexdigest(), digest, file)
 
-    def test_loader_markers(self):
+    def test_snapshot_manifest(self):
+        manifest = json.loads(source("latest.json"))
+        self.assertEqual(manifest["schema"], 1)
+        self.assertRegex(manifest["commit"], r"^[0-9a-f]{40}$")
+        self.assertEqual(manifest["revision"], manifest["commit"][:12])
+        self.assertEqual(set(manifest["modules"]), {
+            "AutoPrestige.lua", "AutoPrestigeRuntime.lua", "CombatFarm.lua",
+            "CoreServices.lua", "Farm.lua", "GameFeatures.lua", "Interface.lua",
+            "Inventory.lua", "StandFarm.lua",
+        })
+        for file, revision in manifest["modules"].items():
+            data = subprocess.check_output(["git", "show", manifest["commit"] + ":" + file], cwd=ROOT)
+            header, body = data.split(b"\n", 1)
+            self.assertEqual(header, ("-- REVISION: " + revision).encode(), file)
+            self.assertEqual(hashlib.sha256(body).hexdigest(), revision, file)
+
+    def test_loader_snapshot_contract(self):
         main = source("Main.lua")
-        entries = re.findall(r'file = "([^"]+)",\s*expectedMarker = "([^"]+)"', main)
-        self.assertGreaterEqual(len(entries), 8)
-        for file, marker in entries:
-            self.assertIn(marker, source(file), file)
+        self.assertIn('fetchSource("latest.json",attempt,BASE_URL)', main)
+        self.assertIn('snapshotURL=REPOSITORY_URL..release.commit.."/"', main)
+        self.assertIn('CACHE_DIRECTORY="WhiteHub/cache/"..release.commit.."/"', main)
+        self.assertIn('local STRICT_BOOT = false', main)
+        self.assertIn('local DEBUG_SHA256 = false', main)
+        self.assertIn('if DEBUG_SHA256 then', main)
+        self.assertIn('actual~=expected', main)
+        self.assertNotIn('local RELEASE_SHA256', main)
 
     def test_services(self):
         core, main = source("CoreServices.lua"), source("Main.lua")

@@ -1,20 +1,19 @@
-# WHITE HUB source layout and release checks
+# WHITE HUB source layout and snapshot publication
 
-The existing root Lua files are the distribution files used by Main.lua. Their public paths remain unchanged.
+The public entry URL and root Lua filenames remain unchanged.
 
-- `Sources/bundles.json` lists ordered source fragments for CoreServices, GameFeatures, Interface, StandFarm, CombatFarm and Inventory.
-- Edit the relevant source fragment, not the generated root bundle. The fragments intentionally share lexical scope when concatenated; they are not independently executable scripts.
-- Other root modules (Farm, AutoPrestige, AutoPrestigeRuntime) remain single source files.
-- After an edit, run `python3 Tools/build_release.py` and commit the source, generated root files and Main.lua together.
-- Run `python3 Tools/build_release.py --check` and `python3 -m unittest discover -s Tests -p 'test_*.py'` before publishing.
-- Install the official `luau` and `luau-compile` tools to enable the syntax and isolated runtime tests. CI builds these tools from the official Luau repository.
+- Sources/bundles.json lists ordered fragments for six root modules. Fragments intentionally share lexical scope.
+- Edit Sources or upload a root module directly. The build tool compares both against the last published snapshot: source-only edits rebuild the root; root-only edits are reconciled into fragments without changing their content. Conflicting edits or edits crossing a fragment boundary require explicit reconciliation.
+- Each distributed file has a generated REVISION header (SHA-256 of its body, computed offline). This is metadata, not a change to the module API.
+- latest.json contains the immutable snapshot commit, release revision, and nine module revisions. It points to the preceding validated snapshot, not to the commit containing latest.json itself.
+- The main workflow prepares files, runs syntax/regression checks, and publishes the pointer after validation. Direct GitHub uploads also trigger it. A failed validation leaves the last good pointer in place. Do not manually edit latest.json.
+- Boot downloads all files from that snapshot, checks headers, compilation and exports, and uses a commit-specific cache. DEBUG_SHA256 is off by default; it can independently hash source bodies for diagnosis.
+- STRICT_BOOT defaults to false. The optional AutoPrestige worker can fail without stopping UI; missing required dependencies still stop safely rather than starting an inconsistent runtime.
 
-Main.lua verifies the exact UTF-8 bytes of all nine downloaded modules using its embedded SHA-256 manifest, including cache fallback. This detects mixed releases and unexpected changes; it is not a signature or protection against a compromised loader.
+## Local publication (if Actions cannot write to main)
 
-TaskManager records feature tasks and invalidates queued work on runtime teardown. Running actions retain module-specific cooperative cancellation and resource cleanup; an in-flight server action cannot be safely cancelled as if it never happened.
+Run python3 Tools/build_release.py, commit the prepared files, run python3 Tools/build_release.py --manifest, run python3 Tools/build_release.py --check and the tests, commit latest.json, and push both commits together. Never overwrite newer main commits. Use fetch-depth 0 when validating snapshots.
 
-StateManager provides a shared conflict check and diagnostic snapshot. Existing transaction guards and feature-specific checks remain authoritative. Only presentation settings are debounced; progression checkpoints and automation settings remain synchronously persisted.
+Install official luau and luau-compile for isolated syntax/runtime tests. Run python3 -m unittest discover -s Tests -p 'test_*.py' -v.
 
-## Live validation
-
-Static and isolated tests do not exercise Roblox replication, server dialogue timing, executor compatibility, or real inventory consumption. Validate those separately before calling a release production-ready.
+TaskManager cancellation remains cooperative. StateManager and feature-specific transaction guards remain authoritative. Static and isolated tests do not establish live Roblox or executor compatibility.

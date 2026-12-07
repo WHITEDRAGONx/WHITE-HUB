@@ -1,20 +1,37 @@
-name: Runtime validation
+name: Runtime validation and snapshot publication
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Prepare source snapshot (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 Tools/build_release.py
+          git add -- '*.lua' Sources/
+          if ! git diff --cached --quiet; then
+            git commit -m "build: prepare module revisions"
+          fi
+          python3 Tools/build_release.py --manifest
       - name: Check generated release
         run: python3 Tools/build_release.py --check
       - name: Build official Luau tools
@@ -28,3 +45,12 @@ jobs:
           command -v luau
           command -v luau-compile
           python3 -m unittest discover -s Tests -p 'test_*.py' -v
+      - name: Publish snapshot pointer (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          git add latest.json
+          if ! git diff --cached --quiet; then
+            git commit -m "build: publish validated snapshot"
+          fi
+          # Fast-forward only; a newer manual upload must never be overwritten.
+          git push origin HEAD:main
