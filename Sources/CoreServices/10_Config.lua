@@ -40,7 +40,7 @@ local Defaults = {
     AutoSell = true,
     ConsoleFollow = true, -- Keep Console follow preference across server hops via WhiteHubConfig.json.
     FastSellHidden = true,
-    FastPickupEnabled = false, -- opt-in measured timing, no extra prompt calls.
+    FastPickupEnabled = true, -- default ON for new/unset configs; saved user choice (true/false) is preserved. Toggle stays in Farm tab.
     HalloweenFastDialogue = false, -- opt-in client-rendering suppression.
     WebhookURL = "",
     Phase1Notified = false,
@@ -136,7 +136,7 @@ local function ApplyDefaults(data)
     end
     if type(data.HalloweenAutoTurnIn) ~= "boolean" then data.HalloweenAutoTurnIn = false end
     if type(data.HalloweenAutoBuyLucky) ~= "boolean" then data.HalloweenAutoBuyLucky = false end
-    if type(data.FastPickupEnabled) ~= "boolean" then data.FastPickupEnabled = false end
+    if type(data.FastPickupEnabled) ~= "boolean" then data.FastPickupEnabled = true end
     if type(data.HalloweenFastDialogue) ~= "boolean" then data.HalloweenFastDialogue = false end
     -- R55: quick-travel positions resolve from live map/NPC anchors.
     data.MerchantTeleportPosition = nil
