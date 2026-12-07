@@ -332,25 +332,22 @@ local function equipInteractionTool(token,name,char,humanoid)
     end,false)
 end
 
--- A newly rolled Stand can remain summoned and slow down world-item pickup.
--- Reuse YBA's explicit SummonedStand flag (StandMorph fallback) and send exactly
--- one ToggleStand request only when the Stand is confirmed summoned.
+-- Use a single shared reading of the explicit Stand state.
 local function summonedStandState(char)
-    if not char then return false,false end
-    local morph=char:FindFirstChild("StandMorph")
-    local flag=char:FindFirstChild("SummonedStand")
-    if flag then
-        local ok,value=pcall(function() return flag.Value end)
-        if ok and type(value)=="boolean" then
-            -- A live StandMorph is stronger evidence than a stale false flag.
-            return value or morph~=nil,true
-        end
-        if morph then return true,true end
-        return false,false
+    if inventory and type(inventory.GetStandSummonedState)=="function" then
+        return inventory:GetStandSummonedState(char)
     end
-    if morph then return true,true end
-    -- No flag and no model may simply mean the new Stand has not replicated yet.
-    return false,false
+    return false,false,"Shared Stand state unavailable"
+end
+local function pickupStandReady()
+    local stand=readStand()
+    if stand=="None" then return true end
+    if not stand then return false end
+    -- Preserve the combat-owned MIH progression; this guard applies to ordinary rolls.
+    if config:Get("StandFarmAutoMIH")==true
+        and (stand=="Whitesnake" or stand=="C-Moon") then return true end
+    local summoned,known=summonedStandState(getCharacter())
+    return known and not summoned
 end
 
 local function desummonAfterRoll(token,standName)
@@ -1726,6 +1723,7 @@ local function ensureItem(token, name)
         local pity=readPity()
         local limit=tonumber(config:Get("StandFarmPityLimit")) or 0
         return active(token) and not pending and not interactionBusy and not dialogueGui()
+            and pickupStandReady()
             and config:Get("StandFarmAutoRestock")==true and pity~=nil
             and (limit<=0 or pity<limit)
             and (name~="Lucky Arrow" or config:Get("StandFarmUseLuckyArrow")==true)
@@ -1746,6 +1744,8 @@ local function ensureItem(token, name)
 
     local nextStatusAt = os.clock() + 30
     local retries = 0
+    local nextStandNotice=0
+    local attemptedChar,attemptedStand
     while active(token) do
         if getTool(name) then return true,nil,false end
         if not config:Get("StandFarmAutoRestock") then
@@ -1761,6 +1761,25 @@ local function ensureItem(token, name)
             continue
         end
 
+        if not pickupStandReady() then
+            local char,stand=getCharacter(),readStand()
+            local summoned,known=summonedStandState(char)
+            if char and stand and known and summoned
+                and (attemptedChar~=char or attemptedStand~=stand) then
+                attemptedChar,attemptedStand=char,stand
+                desummonAfterRoll(token,stand)
+            end
+            if not active(token) then return false,"Stopped" end
+            if not pickupStandReady() then
+                if os.clock()>=nextStandNotice then
+                    nextStandNotice=os.clock()+15
+                    log("WARN","[StandPickup] Restock waiting for confirmed desummon; press Q manually if needed")
+                end
+                task.wait(0.5)
+                continue
+            end
+        end
+        attemptedChar,attemptedStand=nil,nil
         local restockCharacter = player.Character
         restockInFlight,restockingItem=restockInFlight+1,name
         local ok,restored,reason=pcall(function()

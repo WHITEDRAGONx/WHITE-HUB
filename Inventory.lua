@@ -1921,20 +1921,23 @@ function Inventory:HasStand()
     return self:GetCurrentStand() ~= "None"
 end
 
--- Read the authoritative local Stand state. A live StandMorph takes
--- precedence over a stale false BoolValue during YBA replication.
+-- The explicit Boolean state wins over model existence: a model may remain
+-- attached to the character after a successful desummon.
 local function readStandSummonedState(char)
-    if not char then return false,false end
+    if not char then return false,false,"character missing" end
     local flag=char:FindFirstChild("SummonedStand")
     local morph=char:FindFirstChild("StandMorph")
-    if flag and flag:IsA("BoolValue") then
+    if flag then
         local ok,value=pcall(function() return flag.Value end)
-        if ok and value==true then return true,true end
-        if morph then return true,true end
-        if ok and value==false then return false,true end
+        if ok and type(value)=="boolean" then
+            return value,true,"SummonedStand="..tostring(value).."; StandMorph="..tostring(morph~=nil)
+        end
     end
-    if morph then return true,true end
-    return false,false
+    if morph then return true,true,"SummonedStand unknown; StandMorph present" end
+    return false,false,"SummonedStand unknown; StandMorph absent"
+end
+function Inventory:GetStandSummonedState(char)
+    return readStandSummonedState(char or Player.Character)
 end
 
 -- Q is the normal in-game toggle. Never press it twice for an unresolved
@@ -1969,18 +1972,27 @@ function Inventory:SetStandSummoned(desired,expectedCharacter,guard)
     local record={character=char,desired=desired,stand=self:GetCurrentStand()}
     standTogglePending=record
     local pressed,err=pcall(function() VirtualInputManager:SendKeyEvent(true,Enum.KeyCode.Q,false,game) end)
-    local released=pcall(function() VirtualInputManager:SendKeyEvent(false,Enum.KeyCode.Q,false,game) end)
-    if not pressed or not released then return false,"Q input could not be confirmed: "..tostring(err) end
+    if pressed then task.wait(0.15) end
+    -- Always release, even if the owner or character changed during the press.
+    local released,releaseError=pcall(function() VirtualInputManager:SendKeyEvent(false,Enum.KeyCode.Q,false,game) end)
+    if not pressed or not released then
+        return false,"Q input failed: "..tostring(err or releaseError)
+    end
     deadline=os.clock()+3
+    local matchedAt=nil
     while canContinue() and os.clock()<deadline do
         local value,confirmed=readStandSummonedState(char)
         if confirmed and value==desired then
-            standTogglePending=nil
-            return true,desired and "Stand summoned via Q" or "Stand desummoned via Q"
-        end
+            matchedAt=matchedAt or os.clock()
+            if os.clock()-matchedAt>=0.12 then
+                standTogglePending=nil
+                return true,desired and "Stand summoned via Q" or "Stand desummoned via Q"
+            end
+        else matchedAt=nil end
         task.wait(0.05)
     end
-    return false,"Q state change not confirmed; no second toggle sent"
+    local _,_,details=readStandSummonedState(char)
+    return false,"Q state change not confirmed; no second toggle sent ("..tostring(details)..")"
 end
 
 function Inventory:SummonStand()

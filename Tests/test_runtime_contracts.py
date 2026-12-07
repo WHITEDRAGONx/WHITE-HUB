@@ -91,11 +91,34 @@ assert(math.abs(pityPercent(10)-1.4)<1e-8)
         self.assertNotIn("waitActive(token, 0.8)", stand)
         self.assertEqual(stand.count("=collectSpawnedConsumables(token)"), 1)
 
+    @unittest.skipUnless(shutil.which("luau"), "luau not installed")
+    def test_stand_state_priority(self):
+        inv=source("Inventory.lua")
+        code=inv[inv.index("local function readStandSummonedState("):inv.index("function Inventory:GetStandSummonedState(")]
+        run_luau(code + """
+local fields={SummonedStand={Value=false},StandMorph={}}
+local char={FindFirstChild=function(_,name) return fields[name] end}
+local state,known=readStandSummonedState(char)
+assert(known and not state)
+fields.SummonedStand.Value=true
+state,known=readStandSummonedState(char)
+assert(known and state)
+fields.SummonedStand=nil
+state,known=readStandSummonedState(char)
+assert(known and state)
+fields.StandMorph=nil
+state,known=readStandSummonedState(char)
+assert(not known)
+""")
+
     def test_stand_toggle(self):
         inv = source("Inventory.lua")
         self.assertIn("SendKeyEvent(true,Enum.KeyCode.Q", inv)
         self.assertIn("SendKeyEvent(false,Enum.KeyCode.Q", inv)
         self.assertIn("Previous Q toggle unresolved", inv)
+        self.assertIn("if pressed then task.wait(0.15) end", inv)
+        self.assertIn("and pickupStandReady()", source("StandFarm.lua"))
+        self.assertIn("Restock waiting for confirmed desummon", source("StandFarm.lua"))
 
     def test_candy_contract(self):
         inv, features, core = map(source, ("Inventory.lua", "GameFeatures.lua", "CoreServices.lua"))

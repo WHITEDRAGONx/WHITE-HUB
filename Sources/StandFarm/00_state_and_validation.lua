@@ -332,25 +332,22 @@ local function equipInteractionTool(token,name,char,humanoid)
     end,false)
 end
 
--- A newly rolled Stand can remain summoned and slow down world-item pickup.
--- Reuse YBA's explicit SummonedStand flag (StandMorph fallback) and send exactly
--- one ToggleStand request only when the Stand is confirmed summoned.
+-- Use a single shared reading of the explicit Stand state.
 local function summonedStandState(char)
-    if not char then return false,false end
-    local morph=char:FindFirstChild("StandMorph")
-    local flag=char:FindFirstChild("SummonedStand")
-    if flag then
-        local ok,value=pcall(function() return flag.Value end)
-        if ok and type(value)=="boolean" then
-            -- A live StandMorph is stronger evidence than a stale false flag.
-            return value or morph~=nil,true
-        end
-        if morph then return true,true end
-        return false,false
+    if inventory and type(inventory.GetStandSummonedState)=="function" then
+        return inventory:GetStandSummonedState(char)
     end
-    if morph then return true,true end
-    -- No flag and no model may simply mean the new Stand has not replicated yet.
-    return false,false
+    return false,false,"Shared Stand state unavailable"
+end
+local function pickupStandReady()
+    local stand=readStand()
+    if stand=="None" then return true end
+    if not stand then return false end
+    -- Preserve the combat-owned MIH progression; this guard applies to ordinary rolls.
+    if config:Get("StandFarmAutoMIH")==true
+        and (stand=="Whitesnake" or stand=="C-Moon") then return true end
+    local summoned,known=summonedStandState(getCharacter())
+    return known and not summoned
 end
 
 local function desummonAfterRoll(token,standName)

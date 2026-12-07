@@ -1027,8 +1027,8 @@ local RELEASE_SHA256 = {
     ["Farm.lua"]="0b666401281fc534c437ea5c3edb4c7d912900716cf3305509b829c8a0524d18",
     ["GameFeatures.lua"]="a26d2322d73b925f926f7fdae20c0c53a6abab4e88081961ec16378bf6af9a18",
     ["Interface.lua"]="fdcefbde0909cdbbf2545e0240e5d6231eb25b37d4060614c2974ca7ea2a741d",
-    ["Inventory.lua"]="767df8d605fe26f6daae9fbf6cce270fedad85fe1c4515c42d67bcad1c878dae",
-    ["StandFarm.lua"]="023b91849cc8db25f3de5fcb7ed8357dd13301982af54873c528022f889d5dd4",
+    ["Inventory.lua"]="49ece301e49a9f1a39555cf21664a7ab6472f8ad03d4212d451cbdd0fbcff3eb",
+    ["StandFarm.lua"]="ffd082c6506b187c55c692a58768b134c8a8641fe40d2f6ea3578b30557dce06",
 }
 -- END WHITE HUB MODULE SHA256
 
