@@ -1026,7 +1026,7 @@ local RELEASE_SHA256 = {
     ["CoreServices.lua"]="4b908dadfeac5b3642f4822a9e8902987ab470a5ee72b6e5b3340f69a740f8a4",
     ["Farm.lua"]="0b666401281fc534c437ea5c3edb4c7d912900716cf3305509b829c8a0524d18",
     ["GameFeatures.lua"]="a26d2322d73b925f926f7fdae20c0c53a6abab4e88081961ec16378bf6af9a18",
-    ["Interface.lua"]="13071e55d6e4dccd9107d4c7e860b52f9d6cde3e41a3099ab0ab3778dbc88f8d",
+    ["Interface.lua"]="bdf34b63e7f684cdfbf02c567b84358d5dda53c3fd3a5f880c33427a6ebaaf0c",
     ["Inventory.lua"]="767df8d605fe26f6daae9fbf6cce270fedad85fe1c4515c42d67bcad1c878dae",
     ["StandFarm.lua"]="023b91849cc8db25f3de5fcb7ed8357dd13301982af54873c528022f889d5dd4",
 }

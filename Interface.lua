@@ -1586,6 +1586,142 @@ local function updateNPCList()
     return newList
 end
 
+-- Pity conversion is an estimate based on the documented normal-roll
+-- baseline (1%) and increment (0.04 percentage points per count).
+-- Preserve the existing integer configuration; 0 disables the limit.
+local function pityPercent(count)
+    return 1+0.04*count
+end
+local function parsePityLimit(text)
+    local raw=tostring(text or ""):lower():gsub(",","."):match("^%s*(.-)%s*$")
+    if raw=="off" then return 0 end
+    local percent=raw:match("^(%d+%.?%d*)%s*%%$")
+    if percent then
+        local value=tonumber(percent)
+        if not value or value<=1 or value>10 then return nil end
+        return math.ceil((value-1)*25-1e-8)
+    end
+    local number=raw:match("^(%d+)%s*pity$") or raw:match("^(%d+)$")
+    local count=tonumber(number)
+    if not count or count>10000 then return nil end
+    return count
+end
+
+local function buildPityControl(parent,config)
+    local count=tonumber(config and config:Get("StandFarmPityLimit")) or 20
+    count=math.clamp(math.floor(count),0,10000)
+    local range=math.max(225,count)
+    local drag=nil
+    local frame=Instance.new("Frame",parent)
+    frame.Name="PityLimitControl"
+    frame.Size=UDim2.new(1,-4,0,104)
+    frame.BackgroundColor3=THEME.PANEL2
+    frame.BorderSizePixel=0
+    Instance.new("UICorner",frame).CornerRadius=UDim.new(0,6)
+    local title=Instance.new("TextLabel",frame)
+    title.BackgroundTransparency=1
+    title.Position=UDim2.new(0,8,0,3)
+    title.Size=UDim2.new(1,-16,0,20)
+    title.Font=Enum.Font.Code
+    title.TextSize=11
+    title.TextColor3=THEME.WHITE
+    title.TextXAlignment=Enum.TextXAlignment.Left
+    local input=Instance.new("TextBox",frame)
+    input.Position=UDim2.new(0,8,0,25)
+    input.Size=UDim2.new(1,-16,0,27)
+    input.BackgroundColor3=THEME.PANEL3
+    input.BorderSizePixel=0
+    input.Font=Enum.Font.Code
+    input.TextSize=12
+    input.TextColor3=THEME.WHITE
+    input.ClearTextOnFocus=false
+    input.PlaceholderText="10 pity or 3%"
+    Instance.new("UICorner",input).CornerRadius=UDim.new(0,5)
+    local track=Instance.new("TextButton",frame)
+    track.Name="PitySlider"
+    track.Position=UDim2.new(0,12,0,57)
+    track.Size=UDim2.new(1,-24,0,18)
+    track.BackgroundColor3=THEME.PANEL3
+    track.AutoButtonColor=false
+    track.BorderSizePixel=0
+    track.Text=""
+    Instance.new("UICorner",track).CornerRadius=UDim.new(0,6)
+    local fill=Instance.new("Frame",track)
+    fill.BackgroundColor3=THEME.GOLD_EDGE
+    fill.BorderSizePixel=0
+    fill.Active=false
+    Instance.new("UICorner",fill).CornerRadius=UDim.new(0,6)
+    local knob=Instance.new("Frame",track)
+    knob.AnchorPoint=Vector2.new(0.5,0.5)
+    knob.Size=UDim2.fromOffset(12,22)
+    knob.BackgroundColor3=THEME.GOLD_BRIGHT
+    knob.BorderSizePixel=0
+    knob.Active=false
+    Instance.new("UICorner",knob).CornerRadius=UDim.new(0,4)
+    local hint=Instance.new("TextLabel",frame)
+    hint.Position=UDim2.new(0,8,0,80)
+    hint.Size=UDim2.new(1,-16,0,18)
+    hint.BackgroundTransparency=1
+    hint.Font=Enum.Font.Code
+    hint.TextSize=10
+    hint.TextColor3=THEME.MUTED
+    hint.TextXAlignment=Enum.TextXAlignment.Left
+    hint.Text="0 = OFF | % estimated (normal rolls)"
+    local function render(value)
+        local ratio=math.clamp(value/range,0,1)
+        fill.Size=UDim2.new(ratio,0,1,0)
+        knob.Position=UDim2.new(ratio,0,0.5,0)
+        title.Text=value==0 and "Stop at pity: OFF"
+            or ("Stop at pity: %d | ~%.2f%%"):format(value,pityPercent(value))
+        input.Text=tostring(value)
+    end
+    local function commit(value)
+        count=value
+        range=math.max(225,count)
+        if config then config:Set("StandFarmPityLimit",count) end
+        render(count)
+    end
+    local preview=count
+    local function move(x)
+        local width=track.AbsoluteSize.X
+        if width<=0 then return end
+        preview=math.floor(math.clamp((x-track.AbsolutePosition.X)/width,0,1)*range+0.5)
+        render(preview)
+    end
+    trackConnection(input.FocusLost:Connect(function()
+        if drag then return end
+        local value=parsePityLimit(input.Text)
+        if value==nil then
+            render(count)
+            hint.Text="Use 0-10000 pity or >1% to 10%"
+            return
+        end
+        hint.Text="0 = OFF | % estimated (normal rolls)"
+        commit(value)
+    end))
+    trackConnection(track.InputBegan:Connect(function(event)
+        local kind=event.UserInputType
+        if drag or (kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.Touch) then return end
+        drag=event
+        move(event.Position.X)
+    end))
+    trackConnection(UserInputService.InputChanged:Connect(function(event)
+        if not drag then return end
+        if (drag.UserInputType==Enum.UserInputType.MouseButton1 and event.UserInputType==Enum.UserInputType.MouseMovement)
+            or (drag.UserInputType==Enum.UserInputType.Touch and event==drag) then move(event.Position.X) end
+    end))
+    trackConnection(UserInputService.InputEnded:Connect(function(event)
+        if not drag then return end
+        if event==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and event.UserInputType==Enum.UserInputType.MouseButton1) then
+            move(event.Position.X)
+            drag=nil
+            hint.Text="0 = OFF | % estimated (normal rolls)"
+            commit(preview)
+        end
+    end))
+    render(count)
+end
+
 function UI:Create()
     self:Destroy()
     toggleObjects = {}
@@ -2266,27 +2402,7 @@ function UI:Create()
             if _config then _config:Set("StandFarmAutoRestock", enabled) end
         end)
 
-    local pityInput = Instance.new("TextBox", FarmPage)
-    pityInput.Size = UDim2.new(1, -4, 0, 30)
-    pityInput.BackgroundColor3 = THEME.PANEL2
-    pityInput.BorderSizePixel = 0
-    pityInput.Font = Enum.Font.Code
-    pityInput.TextColor3 = THEME.WHITE
-    pityInput.TextSize = 12
-    pityInput.ClearTextOnFocus = false
-    pityInput.PlaceholderText = "Stop at pity (0 disables limit)"
-    pityInput.Text = "Stop at pity: " .. tostring(_config and _config:Get("StandFarmPityLimit") or 20)
-    Instance.new("UICorner", pityInput).CornerRadius = UDim.new(0, 6)
-    trackConnection(pityInput.FocusLost:Connect(function()
-        local raw = pityInput.Text:match("(%d+)")
-        local num = raw and tonumber(raw)
-        if num == nil or num < 0 or num > 10000 then
-            num = _config and _config:Get("StandFarmPityLimit") or 20
-        elseif _config then
-            _config:Set("StandFarmPityLimit", num)
-        end
-        pityInput.Text = "Stop at pity: " .. tostring(num)
-    end))
+    buildPityControl(FarmPage,_config)
 
     MakeSection(FarmPage, "AUTOMATION")
     MakeToggle(FarmPage, "Stand Farm (BETA)",

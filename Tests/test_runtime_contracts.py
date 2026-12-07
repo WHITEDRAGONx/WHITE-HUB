@@ -28,6 +28,33 @@ class RuntimeContracts(unittest.TestCase):
         for marker in ("repeat task.wait", "game:GetService(", "game:HttpGet(", "local bootLog"):
             self.assertLess(main.index(guard), main.index(marker))
 
+    def test_pity_slider_contract(self):
+        ui=source("Interface.lua")
+        self.assertIn('buildPityControl(FarmPage,_config)', ui)
+        self.assertIn('track.Name="PitySlider"', ui)
+        self.assertIn('local function parsePityLimit(text)', ui)
+        self.assertIn('config:Set("StandFarmPityLimit",count)', ui)
+
+    @unittest.skipUnless(shutil.which("luau"), "luau not installed")
+    def test_pity_parser_runtime(self):
+        ui=source("Interface.lua")
+        code=ui[ui.index("local function pityPercent("):ui.index("local function buildPityControl(")]
+        run_luau(code + """
+assert(parsePityLimit("10")==10)
+assert(parsePityLimit("10 pity")==10)
+assert(parsePityLimit("3%")==50)
+assert(parsePityLimit("2,5%")==38)
+assert(parsePityLimit("0")==0)
+assert(parsePityLimit("off")==0)
+assert(parsePityLimit("1%")==nil)
+assert(parsePityLimit("10%")==225)
+assert(parsePityLimit("11%")==nil)
+assert(parsePityLimit("3.5")==nil)
+assert(parsePityLimit("10001")==nil)
+assert(parsePityLimit("-10")==nil)
+assert(math.abs(pityPercent(10)-1.4)<1e-8)
+""")
+
     def test_generated_release(self):
         subprocess.run([sys.executable, str(ROOT / "Tools/build_release.py"), "--check"], check=True)
         main = source("Main.lua")
