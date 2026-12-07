@@ -1255,7 +1255,7 @@ function uiAudio:Init(config)
             pcall(function()
                 local custom=Instance.new("Sound")
                 custom.Name="CustomClick";custom.SoundId=id
-                custom.Volume=soundPalette.click[2];custom.PlaybackSpeed=1
+                custom.Volume=soundPalette.click[2]*1.15;custom.PlaybackSpeed=1
                 custom.Looped=false;custom.Parent=root
                 self.pool.customClick=custom
                 game:GetService("ContentProvider"):PreloadAsync({custom})
