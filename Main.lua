@@ -1023,10 +1023,10 @@ local RELEASE_SHA256 = {
     ["AutoPrestige.lua"]="008f84427e2377be47daca206fb2f2079b4b3c58793f2fe782db19f913f9ff95",
     ["AutoPrestigeRuntime.lua"]="c1656058fe866f31004852cba80d0ee9bab3dc21cbe2c12d6dadd1d412406c0d",
     ["CombatFarm.lua"]="f351fe364702cf488747440f36d9696b1304e126054553663439cf8a53e3b985",
-    ["CoreServices.lua"]="4b908dadfeac5b3642f4822a9e8902987ab470a5ee72b6e5b3340f69a740f8a4",
+    ["CoreServices.lua"]="a3ddbc3d7f29327f8d990d8756dff0365bc6072c85669df007e30b929639a894",
     ["Farm.lua"]="0b666401281fc534c437ea5c3edb4c7d912900716cf3305509b829c8a0524d18",
     ["GameFeatures.lua"]="a26d2322d73b925f926f7fdae20c0c53a6abab4e88081961ec16378bf6af9a18",
-    ["Interface.lua"]="fdcefbde0909cdbbf2545e0240e5d6231eb25b37d4060614c2974ca7ea2a741d",
+    ["Interface.lua"]="e75e4e535bd0370b8e2986c883bae46ee2400e92bfeb87a6043e484dc3d4d0c9",
     ["Inventory.lua"]="49ece301e49a9f1a39555cf21664a7ab6472f8ad03d4212d451cbdd0fbcff3eb",
     ["StandFarm.lua"]="ffd082c6506b187c55c692a58768b134c8a8641fe40d2f6ea3578b30557dce06",
 }

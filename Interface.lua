@@ -1149,6 +1149,95 @@ local function trackConnection(connection)
     return connection
 end
 
+-- UI-only sound palette, reused and released with the interface.
+local uiAudio={root=nil,connections={},buttons={},pool={},last={},config=nil}
+local soundPalette={
+    click={"button.wav",0.15,1.15,0.045},
+    on={"switch.wav",0.14,1.30,0.045},
+    off={"switch.wav",0.13,0.90,0.045},
+    tick={"button.wav",0.10,1.0,0.045},
+    copy={"electronicpingshort.wav",0.17,1.30,0.10},
+    error={"switch.wav",0.12,0.65,0.15},
+    open={"switch.wav",0.13,1.45,0.10},
+    close={"switch.wav",0.11,0.80,0.10},
+}
+function uiAudio:Play(kind,pitch)
+    if not self.root or not self.root.Parent then return end
+    if self.config and self.config:Get("SettingsUISounds")==false then return end
+    local spec=soundPalette[kind]
+    if not spec then return end
+    local now=os.clock()
+    if now-(self.last[kind] or -10)<spec[4] then return end
+    self.last[kind]=now
+    pcall(function()
+        local sound=self.pool[kind]
+        if not sound or not sound.IsLoaded then return end
+        sound:Stop()
+        sound.PlaybackSpeed=math.clamp(pitch or spec[3],0.6,2)
+        sound.TimePosition=0
+        sound:Play()
+    end)
+end
+function uiAudio:Tick(value)
+    self:Play("tick",0.85+0.95*math.clamp(value/100,0,1))
+end
+function uiAudio:Destroy()
+    for _,connection in ipairs(self.connections) do pcall(function() connection:Disconnect() end) end
+    for _,connection in pairs(self.buttons) do pcall(function() connection:Disconnect() end) end
+    table.clear(self.connections);table.clear(self.buttons)
+    table.clear(self.pool);table.clear(self.last)
+    if self.root then pcall(function() self.root:Destroy() end) end
+    self.root=nil;self.config=nil
+end
+function uiAudio:Init(config)
+    self:Destroy()
+    self.config=config
+    local ok=pcall(function()
+        local service=game:GetService("SoundService")
+        local old=service:FindFirstChild("WhiteHubUIAudio")
+        if old then old:Destroy() end
+        local root=Instance.new("Folder")
+        root.Name="WhiteHubUIAudio";root.Parent=service;self.root=root
+        for kind,spec in pairs(soundPalette) do
+            local sound=Instance.new("Sound")
+            sound.Name=kind;sound.SoundId="rbxasset://sounds/"..spec[1]
+            sound.Volume=spec[2];sound.PlaybackSpeed=spec[3]
+            sound.Looped=false;sound.Parent=root
+            self.pool[kind]=sound
+        end
+        local assets={}
+        for _,sound in pairs(self.pool) do assets[#assets+1]=sound end
+        task.spawn(function()
+            if self.root==root and root.Parent then
+                pcall(function() game:GetService("ContentProvider"):PreloadAsync(assets) end)
+            end
+        end)
+        local names={WhiteHubV3=true,WhiteHubChoices=true,WhiteHubPopup=true,
+            WhiteHubCreditsPopup=true,DropdownContainer=true}
+        local function bind(object)
+            if not object:IsA("GuiButton") or self.buttons[object] then return end
+            local screen=object:FindFirstAncestorWhichIsA("ScreenGui")
+            if not screen or not names[screen.Name] then return end
+            self.buttons[object]=object.Activated:Connect(function()
+                if object.Parent and object:GetAttribute("WhiteHubManualAudio")~=true then
+                    self:Play("click")
+                end
+            end)
+        end
+        self.connections[#self.connections+1]=PlayerGui.DescendantAdded:Connect(bind)
+        self.connections[#self.connections+1]=PlayerGui.DescendantRemoving:Connect(function(object)
+            local connection=self.buttons[object]
+            if connection then connection:Disconnect();self.buttons[object]=nil end
+        end)
+        for _,screen in ipairs(PlayerGui:GetChildren()) do
+            if screen:IsA("ScreenGui") and names[screen.Name] then
+                for _,object in ipairs(screen:GetDescendants()) do bind(object) end
+            end
+        end
+    end)
+    if not ok then self:Destroy() end
+end
+
 -- Dynamic NPC list (unique names)
 local dynamicNPCList = {}
 local npcDropdownRefresh = nil
@@ -1380,6 +1469,7 @@ local function MakeToggle(parent, labelText, default, onChanged)
         end
     end
 
+    track:SetAttribute("WhiteHubManualAudio",true)
     track.MouseButton1Click:Connect(function()
         local nextEnabled=not state.enabled
         if nextEnabled and PILOT_CONFLICTING_TOGGLES[labelText]
@@ -1394,6 +1484,7 @@ local function MakeToggle(parent, labelText, default, onChanged)
         state.enabled=nextEnabled
         render(true)
         onChanged(state.enabled)
+        uiAudio:Play(state.enabled and "on" or "off")
     end)
 
     toggleObjects[labelText] = {
@@ -1607,14 +1698,21 @@ local function parsePityLimit(text)
     return count
 end
 
+local function pityDragValue(startValue,delta,stepPixels)
+    local scaled=delta/math.max(1,stepPixels)
+    local steps=scaled>=0 and math.floor(scaled+1e-8) or math.ceil(scaled-1e-8)
+    return math.clamp(startValue+steps,0,10000)
+end
+
 local function buildPityControl(parent,config)
     local count=tonumber(config and config:Get("StandFarmPityLimit")) or 20
     count=math.clamp(math.floor(count),0,10000)
     local range=math.max(225,count)
-    local drag=nil
+    local drag,dragStartX,dragStartValue=nil,0,count
+    local stepPixels=8
     local frame=Instance.new("Frame",parent)
     frame.Name="PityLimitControl"
-    frame.Size=UDim2.new(1,-4,0,130)
+    frame.Size=UDim2.new(1,-4,0,108)
     frame.BackgroundColor3=THEME.PANEL2
     frame.BorderSizePixel=0
     Instance.new("UICorner",frame).CornerRadius=UDim.new(0,6)
@@ -1639,34 +1737,41 @@ local function buildPityControl(parent,config)
     Instance.new("UICorner",input).CornerRadius=UDim.new(0,5)
     local track=Instance.new("TextButton",frame)
     track.Name="PitySlider"
-    track.Position=UDim2.new(0,8,0,57)
-    track.Size=UDim2.new(1,-16,0,44)
-    track.BackgroundColor3=THEME.PANEL3
+    track.Position=UDim2.new(0,8,0,52)
+    track.Size=UDim2.new(1,-16,0,28)
+    track.BackgroundTransparency=1
     track.AutoButtonColor=false
     track.BorderSizePixel=0
     track.Text=""
-    track.ClipsDescendants=true
-    Instance.new("UICorner",track).CornerRadius=UDim.new(0.5,0)
-    local fill=Instance.new("Frame",track)
-    fill.BackgroundColor3=THEME.GOLD_EDGE
+    track:SetAttribute("WhiteHubManualAudio",true)
+    local rail=Instance.new("Frame",track)
+    rail.Name="PityRail"
+    rail.Position=UDim2.new(0,0,0.5,-5)
+    rail.Size=UDim2.new(1,0,0,10)
+    rail.BackgroundColor3=Color3.fromRGB(46,30,68)
+    rail.BorderSizePixel=0
+    rail.ClipsDescendants=true
+    rail.Active=false
+    Instance.new("UICorner",rail).CornerRadius=UDim.new(1,0)
+    local fill=Instance.new("Frame",rail)
+    fill.BackgroundColor3=Color3.fromRGB(162,89,255)
     fill.BorderSizePixel=0
     fill.Active=false
-    fill.ZIndex=track.ZIndex+1
-    Instance.new("UICorner",fill).CornerRadius=UDim.new(0,22)
-    -- Volume-style control: the entire pill is the drag target, without a thumb.
-    local valueLabel=Instance.new("TextLabel",track)
+    fill.ZIndex=rail.ZIndex+1
+    Instance.new("UICorner",fill).CornerRadius=UDim.new(1,0)
+    local valueLabel=Instance.new("TextLabel",frame)
     valueLabel.Name="PitySliderValue"
-    valueLabel.Size=UDim2.fromScale(1,1)
+    valueLabel.Position=UDim2.new(0,8,0,79)
+    valueLabel.Size=UDim2.new(1,-16,0,13)
     valueLabel.BackgroundTransparency=1
-    valueLabel.Font=Enum.Font.GothamBold
-    valueLabel.TextSize=14
-    valueLabel.TextColor3=THEME.WHITE
-    valueLabel.TextStrokeTransparency=0.55
+    valueLabel.Font=Enum.Font.Code
+    valueLabel.TextSize=10
+    valueLabel.TextColor3=Color3.fromRGB(210,170,255)
+    valueLabel.TextXAlignment=Enum.TextXAlignment.Left
     valueLabel.Active=false
-    valueLabel.ZIndex=track.ZIndex+2
     local hint=Instance.new("TextLabel",frame)
-    hint.Position=UDim2.new(0,8,0,106)
-    hint.Size=UDim2.new(1,-16,0,18)
+    hint.Position=UDim2.new(0,8,0,92)
+    hint.Size=UDim2.new(1,-16,0,14)
     hint.BackgroundTransparency=1
     hint.Font=Enum.Font.Code
     hint.TextSize=10
@@ -1678,14 +1783,14 @@ local function buildPityControl(parent,config)
         fill.Size=UDim2.new(ratio,0,1,0)
         fill.Visible=value>0
         valueLabel.Text=value==0 and "OFF" or ("%d pity  |  ~%.2f%%"):format(value,pityPercent(value))
-        title.Text=value==0 and "Stop at pity: OFF"
-            or ("Stop at pity: %d | ~%.2f%%"):format(value,pityPercent(value))
+        title.Text="Stop at pity"
         input.Text=tostring(value)
     end
     local function commit(value)
+        local changed=count~=value
         count=value
         range=math.max(225,count)
-        if config then config:Set("StandFarmPityLimit",count) end
+        if config and changed then config:Set("StandFarmPityLimit",count) end
         render(count)
     end
     local preview=count
@@ -1697,9 +1802,10 @@ local function buildPityControl(parent,config)
         wasScrolling=nil
     end
     local function move(x)
-        local width=track.AbsoluteSize.X
-        if width<=0 then return end
-        preview=math.floor(math.clamp((x-track.AbsolutePosition.X)/width,0,1)*range+0.5)
+        local value=pityDragValue(dragStartValue,x-dragStartX,stepPixels)
+        if value==preview then return end
+        preview=value
+        uiAudio:Tick(preview)
         render(preview)
     end
     trackConnection(input.FocusLost:Connect(function()
@@ -1708,17 +1814,21 @@ local function buildPityControl(parent,config)
         if value==nil then
             render(count)
             hint.Text="Use 0-10000 pity or >1% to 10%"
+            uiAudio:Play("error")
             return
         end
         hint.Text="0 = OFF | % estimated (normal rolls)"
+        if value~=count then uiAudio:Tick(value) end
         commit(value)
     end))
     trackConnection(track.InputBegan:Connect(function(event)
         local kind=event.UserInputType
         if drag or (kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.Touch) then return end
         drag=event
+        dragStartX=event.Position.X
+        dragStartValue=count
+        preview=count
         if scroll then wasScrolling=scroll.ScrollingEnabled;scroll.ScrollingEnabled=false end
-        move(event.Position.X)
     end))
     trackConnection(UserInputService.InputChanged:Connect(function(event)
         if not drag then return end
@@ -1728,7 +1838,7 @@ local function buildPityControl(parent,config)
     trackConnection(UserInputService.InputEnded:Connect(function(event)
         if not drag then return end
         if event==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and event.UserInputType==Enum.UserInputType.MouseButton1) then
-            move(event.Position.X)
+            -- The last movement sample is authoritative; release coordinates may be stale.
             endDrag()
             hint.Text="0 = OFF | % estimated (normal rolls)"
             commit(preview)
@@ -1750,6 +1860,7 @@ function UI:Create()
         if old then old:Destroy() end
     end
 
+    uiAudio:Init(_config)
     CreateCreditsPopup()
 
     -- Initial NPC scan
@@ -2092,6 +2203,10 @@ function UI:Create()
     -- =====================
     MakeSection(SettingsPage, "PERFORMANCE")
     if _settings then _settings:Build(SettingsPage,UI,MakeToggle,THEME) end
+    MakeSection(SettingsPage, "INTERFACE")
+    MakeToggle(SettingsPage,"UI Sounds",not (_config and _config:Get("SettingsUISounds")==false),function(enabled)
+        if _config then _config:Set("SettingsUISounds",enabled) end
+    end)
     AutoCanvas(SettingsPage)
 
     -- =====================
@@ -3574,9 +3689,11 @@ function UI:Create()
             report="WHITE HUB V5 - "..string.upper(tostring(reportKind or "REPORT")).." FAILED\n"..tostring(report)
         end
         if copyToClipboard(report) then
+            uiAudio:Play("copy")
             button.Text="COPIED!"
             runtimeLog("INFO",("%s report copied to clipboard (%d characters)."):format(tostring(reportKind or "Report"),#report))
         else
+            uiAudio:Play("error")
             button.Text="NO CLIPBOARD"
             runtimeLog("WARN",tostring(reportKind or "Report").." clipboard API unavailable; report printed to the executor console.")
             print(report)
@@ -3586,6 +3703,7 @@ function UI:Create()
         end)
     end
 
+    copyFullBtn:SetAttribute("WhiteHubManualAudio",true)
     copyFullBtn.MouseButton1Click:Connect(function()
         copyGeneratedReport(copyFullBtn, "COPY FULL REPORT", buildConsoleReport, "Console")
     end)
@@ -3734,6 +3852,7 @@ function UI:Create()
         if refreshWhiteSpy then refreshWhiteSpy() end
     end)
 
+    spyCopyFullBtn:SetAttribute("WhiteHubManualAudio",true)
     spyCopyFullBtn.MouseButton1Click:Connect(function()
         copyGeneratedReport(spyCopyFullBtn, "COPY SPY REPORT", function() return buildSpyReportText(true, 180) end, "WHITE SPY")
     end)
@@ -3789,10 +3908,12 @@ function UI:Create()
     discordBtn.MouseLeave:Connect(function()
         TweenService:Create(discordBtn, TweenInfo.new(0.15), {BackgroundColor3=THEME.GOLD}):Play()
     end)
+    discordBtn:SetAttribute("WhiteHubManualAudio",true)
     discordBtn.MouseButton1Click:Connect(function()
-        pcall(function() setclipboard("https://discord.gg/j3C4Xa6DzN") end)
+        local copied=copyToClipboard("https://discord.gg/j3C4Xa6DzN")
+        uiAudio:Play(copied and "copy" or "error")
         local orig = discordBtn.Text
-        discordBtn.Text = "✅ Copied!"
+        discordBtn.Text = copied and "✅ Copied!" or "NO CLIPBOARD"
         TweenService:Create(discordBtn, TweenInfo.new(0.15), {BackgroundColor3=THEME.GREEN}):Play()
         task.delay(2, function()
             discordBtn.Text = orig
@@ -3848,6 +3969,7 @@ function UI:Create()
     local isOpen = false
     local function ToggleWindow()
         isOpen = not isOpen
+        uiAudio:Play(isOpen and "open" or "close")
         if not isOpen and _choices then _choices:Close() end
         if isOpen then
             MainFrame.Visible = true
@@ -3867,6 +3989,8 @@ function UI:Create()
         end
     end
 
+    ToggleBtn:SetAttribute("WhiteHubManualAudio",true)
+    CloseButton:SetAttribute("WhiteHubManualAudio",true)
     ToggleBtn.MouseButton1Click:Connect(ToggleWindow)
     CloseButton.MouseButton1Click:Connect(function() if isOpen then ToggleWindow() end end)
 
@@ -3923,6 +4047,7 @@ function UI:SetVisible(value)
 end
 
 function UI:Destroy()
+    uiAudio:Destroy()
     standUiSnapshot=nil
     if _choices then _choices:Close() end
     if activeSkillCapture then

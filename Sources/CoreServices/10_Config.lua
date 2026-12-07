@@ -23,7 +23,7 @@ local lastSavedConfig=nil
 local saveTicket=0
 local saveDirty=false
 local presentationKeys={
-    SettingsBlackScreen=true,SettingsLowGraphics=true,SettingsCapFPS30=true,
+    SettingsUISounds=true,SettingsBlackScreen=true,SettingsLowGraphics=true,SettingsCapFPS30=true,
     SettingsUncapFPS=true,ConsoleFollow=true,
 }
 local function schedulePreferenceSave()
@@ -58,6 +58,7 @@ local Defaults = {
     SettingsCapFPS30 = false,
     SettingsUncapFPS = false,
     SettingsLowGraphics = false,
+    SettingsUISounds = true,
     SettingsBlackScreen = false,
     CommunityAntiAFK = false, -- Explicit opt-in; no kick/ban immunity claimed.
     -- Stand Farm starts OFF; an explicitly saved ON choice resumes through guarded startup.
@@ -129,6 +130,7 @@ local function ApplyDefaults(data)
     -- Purchases never resume silently after a server change.
     data.HalloweenAutoBuy = false
     if type(data.SettingsUncapFPS) ~= "boolean" then data.SettingsUncapFPS = false end
+    if type(data.SettingsUISounds) ~= "boolean" then data.SettingsUISounds = true end
     if data.SettingsUncapFPS == true and data.SettingsCapFPS30 == true then
         data.SettingsCapFPS30 = false
     end

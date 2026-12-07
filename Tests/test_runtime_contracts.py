@@ -34,7 +34,12 @@ class RuntimeContracts(unittest.TestCase):
         self.assertIn('track.Name="PitySlider"', ui)
         self.assertIn('valueLabel.Name="PitySliderValue"', ui)
         self.assertIn('scroll.ScrollingEnabled=false', ui)
-        self.assertIn('track.Size=UDim2.new(1,-16,0,44)', ui)
+        self.assertIn('rail.Size=UDim2.new(1,0,0,10)', ui)
+        self.assertIn('Color3.fromRGB(162,89,255)', ui)
+        self.assertIn('local stepPixels=8', ui)
+        self.assertIn('uiAudio:Tick(preview)', ui)
+        self.assertIn('uiAudio:Destroy()', ui)
+        self.assertIn('SettingsUISounds', source("CoreServices.lua"))
         self.assertIn('local function parsePityLimit(text)', ui)
         self.assertIn('config:Set("StandFarmPityLimit",count)', ui)
 
@@ -43,6 +48,13 @@ class RuntimeContracts(unittest.TestCase):
         ui=source("Interface.lua")
         code=ui[ui.index("local function pityPercent("):ui.index("local function buildPityControl(")]
         run_luau(code + """
+assert(pityDragValue(10,0,8)==10)
+assert(pityDragValue(10,7,8)==10)
+assert(pityDragValue(10,8,8)==11)
+assert(pityDragValue(10,16,8)==12)
+assert(pityDragValue(10,-8,8)==9)
+assert(pityDragValue(0,-16,8)==0)
+assert(pityDragValue(10000,16,8)==10000)
 assert(parsePityLimit("10")==10)
 assert(parsePityLimit("10 pity")==10)
 assert(parsePityLimit("3%")==50)
