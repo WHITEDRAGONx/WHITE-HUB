@@ -32,6 +32,9 @@ class RuntimeContracts(unittest.TestCase):
         ui=source("Interface.lua")
         self.assertIn('buildPityControl(FarmPage,_config)', ui)
         self.assertIn('track.Name="PitySlider"', ui)
+        self.assertIn('valueLabel.Name="PitySliderValue"', ui)
+        self.assertIn('scroll.ScrollingEnabled=false', ui)
+        self.assertIn('track.Size=UDim2.new(1,-16,0,44)', ui)
         self.assertIn('local function parsePityLimit(text)', ui)
         self.assertIn('config:Set("StandFarmPityLimit",count)', ui)
 

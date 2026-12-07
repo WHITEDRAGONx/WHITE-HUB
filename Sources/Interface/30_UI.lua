@@ -585,7 +585,7 @@ local function buildPityControl(parent,config)
     local drag=nil
     local frame=Instance.new("Frame",parent)
     frame.Name="PityLimitControl"
-    frame.Size=UDim2.new(1,-4,0,104)
+    frame.Size=UDim2.new(1,-4,0,130)
     frame.BackgroundColor3=THEME.PANEL2
     frame.BorderSizePixel=0
     Instance.new("UICorner",frame).CornerRadius=UDim.new(0,6)
@@ -610,27 +610,33 @@ local function buildPityControl(parent,config)
     Instance.new("UICorner",input).CornerRadius=UDim.new(0,5)
     local track=Instance.new("TextButton",frame)
     track.Name="PitySlider"
-    track.Position=UDim2.new(0,12,0,57)
-    track.Size=UDim2.new(1,-24,0,18)
+    track.Position=UDim2.new(0,8,0,57)
+    track.Size=UDim2.new(1,-16,0,44)
     track.BackgroundColor3=THEME.PANEL3
     track.AutoButtonColor=false
     track.BorderSizePixel=0
     track.Text=""
-    Instance.new("UICorner",track).CornerRadius=UDim.new(0,6)
+    track.ClipsDescendants=true
+    Instance.new("UICorner",track).CornerRadius=UDim.new(0.5,0)
     local fill=Instance.new("Frame",track)
     fill.BackgroundColor3=THEME.GOLD_EDGE
     fill.BorderSizePixel=0
     fill.Active=false
-    Instance.new("UICorner",fill).CornerRadius=UDim.new(0,6)
-    local knob=Instance.new("Frame",track)
-    knob.AnchorPoint=Vector2.new(0.5,0.5)
-    knob.Size=UDim2.fromOffset(12,22)
-    knob.BackgroundColor3=THEME.GOLD_BRIGHT
-    knob.BorderSizePixel=0
-    knob.Active=false
-    Instance.new("UICorner",knob).CornerRadius=UDim.new(0,4)
+    fill.ZIndex=track.ZIndex+1
+    Instance.new("UICorner",fill).CornerRadius=UDim.new(0,22)
+    -- Volume-style control: the entire pill is the drag target, without a thumb.
+    local valueLabel=Instance.new("TextLabel",track)
+    valueLabel.Name="PitySliderValue"
+    valueLabel.Size=UDim2.fromScale(1,1)
+    valueLabel.BackgroundTransparency=1
+    valueLabel.Font=Enum.Font.GothamBold
+    valueLabel.TextSize=14
+    valueLabel.TextColor3=THEME.WHITE
+    valueLabel.TextStrokeTransparency=0.55
+    valueLabel.Active=false
+    valueLabel.ZIndex=track.ZIndex+2
     local hint=Instance.new("TextLabel",frame)
-    hint.Position=UDim2.new(0,8,0,80)
+    hint.Position=UDim2.new(0,8,0,106)
     hint.Size=UDim2.new(1,-16,0,18)
     hint.BackgroundTransparency=1
     hint.Font=Enum.Font.Code
@@ -641,7 +647,8 @@ local function buildPityControl(parent,config)
     local function render(value)
         local ratio=math.clamp(value/range,0,1)
         fill.Size=UDim2.new(ratio,0,1,0)
-        knob.Position=UDim2.new(ratio,0,0.5,0)
+        fill.Visible=value>0
+        valueLabel.Text=value==0 and "OFF" or ("%d pity  |  ~%.2f%%"):format(value,pityPercent(value))
         title.Text=value==0 and "Stop at pity: OFF"
             or ("Stop at pity: %d | ~%.2f%%"):format(value,pityPercent(value))
         input.Text=tostring(value)
@@ -653,6 +660,13 @@ local function buildPityControl(parent,config)
         render(count)
     end
     local preview=count
+    local scroll=frame:FindFirstAncestorWhichIsA("ScrollingFrame")
+    local wasScrolling
+    local function endDrag()
+        drag=nil
+        if scroll and wasScrolling~=nil then scroll.ScrollingEnabled=wasScrolling end
+        wasScrolling=nil
+    end
     local function move(x)
         local width=track.AbsoluteSize.X
         if width<=0 then return end
@@ -674,6 +688,7 @@ local function buildPityControl(parent,config)
         local kind=event.UserInputType
         if drag or (kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.Touch) then return end
         drag=event
+        if scroll then wasScrolling=scroll.ScrollingEnabled;scroll.ScrollingEnabled=false end
         move(event.Position.X)
     end))
     trackConnection(UserInputService.InputChanged:Connect(function(event)
@@ -685,10 +700,13 @@ local function buildPityControl(parent,config)
         if not drag then return end
         if event==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and event.UserInputType==Enum.UserInputType.MouseButton1) then
             move(event.Position.X)
-            drag=nil
+            endDrag()
             hint.Text="0 = OFF | % estimated (normal rolls)"
             commit(preview)
         end
+    end))
+    trackConnection(UserInputService.WindowFocusReleased:Connect(function()
+        if drag then endDrag();render(count) end
     end))
     render(count)
 end
