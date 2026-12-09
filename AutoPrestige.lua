@@ -1,4 +1,4 @@
--- REVISION: e3ec11be28042791d2cb7f973c8db9e8510bc97ba7aa4f529d99a7ad0c4ab476
+-- REVISION: c7fae14574480d5a73e4d97ec4c010971fb30daf2220283ebd4ae39bc350ea28
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
@@ -25,6 +25,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD; prevent refarming Pesci after defeat and Mista handoff")
     moduleLog("INFO","Build AP-STORY-20261208-R21-GANG-HANDOFF; confirmed dialogue transitions and shared quest text snapshot")
     moduleLog("INFO","Build AP-STORY-20261208-R22-LIVE-GANG-RESUME; live objectives take priority over restored gang checkpoints")
+    moduleLog("INFO","Build AP-STORY-20261208-R23-NARRATIVE-RESUME; dialogue directions are separate from confirmed quest checkpoints")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -367,6 +368,11 @@ local function storyDialogue(sourceOverride,expectedQuest)
     end
     if result~=true then
         local reason=tostring(dialogueReason or result or "dialogue did not confirm")
+        if reason=="gang-narrative-handoff" then
+            ctx.storyDialogueRetryAfter[source]=nil
+            ctx.storyDialogueCooldownLogged[source]=nil
+            return false,reason -- navigation hint only; do not credit the quest
+        end
         ctx.storyDialogueRetryAfter[source]=os.clock()+10
         ctx.storyDialogueCooldownLogged[source]=nil
         auditStage("STORY_DIALOGUE_UNCONFIRMED",{source=source,expected=expectedQuest or "quest fingerprint",reason=reason})
@@ -377,6 +383,7 @@ local function storyDialogue(sourceOverride,expectedQuest)
     ctx.storyDialogueCooldownLogged[source]=nil
     auditStage("STORY_DIALOGUE_CONFIRMED",{source=source,expected=expectedQuest or "quest fingerprint"})
     if gangNext then ctx.gangConfirmedSource=source end
+    if gangIndex and gangIndex>=5 and gangIndex<=10 then ctx.gangNarrativeNext=nil end
     return true
 end
 
@@ -1193,15 +1200,32 @@ local function autoStoryStep()
         return true
     end
 
-    -- A saved gang checkpoint only describes the last recorded dialogue.
-    -- Manual progress may be several steps ahead; wait for live evidence rather
-    -- than falling into the generic Patch or saved-source retry path.
+    -- A restored gang checkpoint is historical, not a live quest. If the
+    -- game has no active counter, inspect one dialogue from the last recorded
+    -- handoff and follow explicit forward directions, without crediting quests.
     if not ctx.storyPreviouslyCompleted and activeStoryIndex>=5 and activeStoryIndex<=9
         and ctx.gangConfirmedSource~=ctx.storySource and not mappedCombatQuest then
-        local signature=tostring(ctx.storySource).."|"..tostring(storyObjective).."|"..tostring(questProgress).."/"..tostring(questMaxProgress)
+        local hint=ctx.gangNarrativeNext
+        local target=hint or ("Storyline #"..tostring(activeStoryIndex+1))
+        local targetIndex=storyIndex(target)
+        ctx.gangRecoveryProbes=ctx.gangRecoveryProbes or {}
+        if (questComplete or questMaxProgress==0)
+            and targetIndex and targetIndex>activeStoryIndex and targetIndex<=10
+            and not hasKoichiSuitcase and not hasLighter
+            and (not objectiveStoryIndex or objectiveStoryIndex<=targetIndex)
+            and not ctx.gangRecoveryProbes[target] then
+            local retryAt=ctx.storyDialogueRetryAfter and ctx.storyDialogueRetryAfter[target] or 0
+            if os.clock()<(tonumber(retryAt) or 0) then ctx:Wait(0.5); return true end
+            ctx.gangRecoveryProbes[target]=true
+            ctx.gangNarrativeNext=nil
+            moduleLog("INFO","[SessionResume][Narrative] "..(hint and "Following dialogue direction to " or "Inspecting dialogue at ")..target)
+            storyDialogue(target)
+            return true
+        end
+        local signature=tostring(ctx.storySource).."|"..tostring(storyObjective).."|"..tostring(questProgress).."/"..tostring(questMaxProgress).."|"..target
         if ctx.lastGangResumeWait~=signature then
             ctx.lastGangResumeWait=signature
-            moduleLog("INFO","[SessionResume] Waiting for live gang objective; saved checkpoint="..tostring(ctx.storySource)
+            moduleLog("INFO","[SessionResume][Narrative] Waiting for readable direction or live objective; saved checkpoint="..tostring(ctx.storySource)
                 .."; visible objective="..tostring(storyObjective or "none")
                 .."; counter="..tostring(questProgress).."/"..tostring(questMaxProgress))
         end

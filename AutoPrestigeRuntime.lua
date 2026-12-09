@@ -1,4 +1,4 @@
--- REVISION: b9eb2c3fe8ab88f4cadb64e5723b0adf00e50c49e53d9a6900ac0a5e6556460b
+-- REVISION: e450a56150b7efdf24eca0fab0ac1b538944c69ef0cbce64893ef0866278b492
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -11,6 +11,7 @@ local task=setmetatable({
 -- AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES
 -- AP-STORY-20261208-R21-GANG-HANDOFF
 -- AP-STORY-20261208-R22-LIVE-GANG-RESUME
+-- AP-STORY-20261208-R23-NARRATIVE-RESUME
 local Dialogue = (function()
 -- Scoped reuse of WHITE HUB's verified Stand dialogue primitives; Merchant untouched.
 local Driver={}
@@ -61,6 +62,54 @@ local function buttonText(object, gui)
     end
     local normalized=table.concat(parts, " "):lower():gsub("’","'"):gsub("‘","'")
     return normalized:gsub("%s+", " ")
+end
+
+-- Read NPC body text only, not player response options. This is a navigation
+-- hint, never a quest-credit predicate. Only recognize forward gang directions.
+local GANG_DIRECTION_NAMES={
+    [6]={"fugo"},[7]={"mista"},[8]={"narancia"},
+    [9]={"abbacchio","abbachio","abacchio"},[10]={"bruno bucciarati","bruno","bucciarati"},
+}
+local GANG_DIRECTION_VERBS={
+    "talk to ","talk with ","speak to ","speak with ","meet ","go see ",
+    "go to ","head to ","visit ","find ","go find ","look for ",
+}
+local function gangDirection(gui,npc)
+    local index=tonumber(tostring(npc or ""):match("^Storyline #(%d+)$"))
+    if not index or index<5 or index>=10 then return nil,nil end
+    local options=gui:FindFirstChild("Options",true)
+    local parts={}
+    for _,object in ipairs(gui:GetDescendants()) do
+        if object:IsA("TextLabel") and visible(object,gui)
+            and (not options or not object:IsDescendantOf(options)) then
+            local value=tostring(object.Text or "")
+            if value~="" then parts[#parts+1]=value end
+        end
+    end
+    local page=table.concat(parts," | "):gsub("%s+"," "):sub(1,1600)
+    local normalized=page:lower():gsub("<[^>]->",""):gsub("’","'"):gsub("‘","'")
+    local candidate=nil
+    for nextIndex=index+1,10 do
+        for _,name in ipairs(GANG_DIRECTION_NAMES[nextIndex] or {}) do
+            local found=false
+            for _,verb in ipairs(GANG_DIRECTION_VERBS) do
+                local first,last=normalized:find(verb..name,1,true)
+                if first then
+                    local after=normalized:sub(last+1,last+1)
+                    local before=normalized:sub(math.max(1,first-18),first-1)
+                    if not after:match("%a") and not before:find("don't ",1,true)
+                        and not before:find("do not ",1,true) and not before:find("never ",1,true) then
+                        found=true
+                    end
+                end
+            end
+            if found then
+                if candidate and candidate~=nextIndex then return nil,page end
+                candidate=nextIndex
+            end
+        end
+    end
+    return candidate and ("Storyline #"..tostring(candidate)) or nil,page
 end
 
 local function visibleOptionButtons(options, gui)
@@ -363,6 +412,13 @@ function Driver:Drive(ctx,confirmed,label,reopenOnClose)
         end
 
         if reopenOnClose and not result and not gui then
+            local pending=ctx.pending
+            if dialogueSeen and callbackInFlight==0 and pending and pending.narrativeTarget then
+                ctx.gangNarrativeNext=pending.narrativeTarget
+                cleanupDialogue(true)
+                ctx:Log("INFO","[Narrative] "..tostring(pending.npc).." -> "..pending.narrativeTarget.." (direction only, no quest credit)")
+                return false,"gang-narrative-handoff"
+            end
             if dialogueSeen then
                 closedSince=closedSince or os.clock()
                 if os.clock()-closedSince>=6.0 and callbackInFlight==0 then
@@ -420,6 +476,18 @@ function Driver:Drive(ctx,confirmed,label,reopenOnClose)
                     -- Pace retries instead of treating a slow/unresponsive
                     -- dialogue as a terminal failure. The game-state predicate
                     -- above prevents continuing after the step is credited.
+                    local pending=ctx.pending
+                    if pending then
+                        local nextSource,page=gangDirection(gui,pending.npc)
+                        if page and page~="" and page~=pending.lastNarrativePage then
+                            pending.lastNarrativePage=page
+                            pending.narrativePages=(pending.narrativePages or 0)+1
+                            if pending.narrativePages<=12 then
+                                ctx:Log("INFO","[Narrative] "..pending.npc.." text: "..page:sub(1,500))
+                            end
+                        end
+                        if nextSource then pending.narrativeTarget=nextSource end
+                    end
                     local ok,method=advanceDialogue(ctx,button,gui,kind,attempts,true)
                     attempts=attempts+1
                     lastAt=os.clock()
@@ -854,7 +922,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261208-R22-LIVE-GANG-RESUME'
+local AP_RUNTIME_BUILD='AP-STORY-20261208-R23-NARRATIVE-RESUME'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1312,7 +1380,7 @@ local STORY_CYCLE_FIELDS={
     'storyObjective','lastIgnoredStoryObjective','storyDialogueRetryAfter','storyDialogueCooldownLogged',
     'vampireQuestQuestConfirmed','lastVampireQuestAttemptAt','lastPostDiavoloRecoveryAt',
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
-    'storyCompletedRemoteAt','creditsResetDone','gangConfirmedSource','storyObjectiveCache','lastGangResumeWait',
+    'storyCompletedRemoteAt','creditsResetDone','gangConfirmedSource','storyObjectiveCache','lastGangResumeWait','gangNarrativeNext','gangRecoveryProbes',
     'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
     'pesciDefeated','pesciTurnedIn',
 }
@@ -1464,6 +1532,10 @@ function Context:Dialogue(npc,options,confirm,label,returnOnUnconfirmedClose)
     local ok,reason=Dialogue:Run(self,npc,options,confirm,label,returnOnUnconfirmedClose)
     if not ok then
         self.pending=nil
+        if reason=="gang-narrative-handoff" then
+            if audit then audit:Stage("AutoPrestige","DIALOGUE_DIRECTION",{npc=npc,nextSource=self.gangNarrativeNext}) end
+            return false,reason
+        end
         if audit then audit:Stage("AutoPrestige","DIALOGUE_UNCONFIRMED",{npc=npc,reason=reason}) end
         error('AP_DIALOGUE:'..tostring(reason),0)
     end
