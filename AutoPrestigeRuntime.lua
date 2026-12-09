@@ -1,4 +1,4 @@
--- REVISION: e450a56150b7efdf24eca0fab0ac1b538944c69ef0cbce64893ef0866278b492
+-- REVISION: 2c277409447b1dd52f4482788061ad42ba56d25bee47edb2ba89ef8805151c39
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -12,6 +12,7 @@ local task=setmetatable({
 -- AP-STORY-20261208-R21-GANG-HANDOFF
 -- AP-STORY-20261208-R22-LIVE-GANG-RESUME
 -- AP-STORY-20261208-R23-NARRATIVE-RESUME
+-- AP-STORY-20261208-R24-CREDITS-RESPAWN
 local Dialogue = (function()
 -- Scoped reuse of WHITE HUB's verified Stand dialogue primitives; Merchant untouched.
 local Driver={}
@@ -922,7 +923,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261208-R23-NARRATIVE-RESUME'
+local AP_RUNTIME_BUILD='AP-STORY-20261208-R24-CREDITS-RESPAWN'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1380,7 +1381,7 @@ local STORY_CYCLE_FIELDS={
     'storyObjective','lastIgnoredStoryObjective','storyDialogueRetryAfter','storyDialogueCooldownLogged',
     'vampireQuestQuestConfirmed','lastVampireQuestAttemptAt','lastPostDiavoloRecoveryAt',
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
-    'storyCompletedRemoteAt','creditsResetDone','gangConfirmedSource','storyObjectiveCache','lastGangResumeWait','gangNarrativeNext','gangRecoveryProbes',
+    'storyCompletedRemoteAt','creditsConfirmedAt','creditsCompletionCharacter','creditsResetDone','gangConfirmedSource','storyObjectiveCache','lastGangResumeWait','gangNarrativeNext','gangRecoveryProbes',
     'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
     'pesciDefeated','pesciTurnedIn',
 }
@@ -1595,7 +1596,7 @@ end
 function Context:WatchStoryCompletion()
     local audit=modules and modules.RemoteAudit
     if not audit or type(audit.Subscribe)~="function" then
-        self:Log("WARN","[CreditsSkip] RemoteAudit subscription unavailable; automatic credits reset is disabled")
+        self:Log("WARN","[CreditsSkip] RemoteAudit subscription unavailable; using confirmed final dialogue fallback")
         return false
     end
     local localPlayer=player()
@@ -1615,21 +1616,42 @@ function Context:WatchStoryCompletion()
         self:Log("INFO","[CreditsSkip] Inbound Storyline Completed event detected on the local Character.RemoteEvent; 10-second reset timer started")
     end)
     if not connection then
-        self:Log("WARN","[CreditsSkip] Could not subscribe to Storyline completion events; automatic credits reset is disabled")
+        self:Log("WARN","[CreditsSkip] Could not subscribe to Storyline completion events; using confirmed final dialogue fallback")
         return false
     end
     self.connections[#self.connections+1]=connection
     return true
 end
 
+function Context:WaitForReadyCharacter(label,previousCharacter)
+    self:Until(function()
+        local p=player()
+        local character=p and p.Character
+        local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+        return character and character.Parent and character~=previousCharacter
+            and humanoid and humanoid.Health>0
+            and character:FindFirstChild("HumanoidRootPart")
+            and character:FindFirstChild("RemoteEvent")
+            and character:FindFirstChild("RemoteFunction")
+            and p:FindFirstChildOfClass("Backpack")
+    end,nil,label or "ready Character after respawn")
+end
+
 function Context:SkipStoryCreditsReset()
     self:Check()
     local eventAt=tonumber(self.storyCompletedRemoteAt)
-    if not eventAt or self.creditsResetDone then return false end
+    local confirmedAt=tonumber(self.creditsConfirmedAt)
+    local startedAt=eventAt or confirmedAt
+    if not startedAt or self.creditsResetDone then return false end
 
-    local remaining=10-(os.clock()-eventAt)
+    local localPlayer=player()
+    local oldCharacter=self.creditsCompletionCharacter
+    local remaining=10-(os.clock()-startedAt)
+    if not eventAt then
+        self:Log("INFO","[CreditsSkip] Server completion event not captured; using newly confirmed and persisted final dialogue")
+    end
     if remaining>0 then
-        self:Log("INFO","[CreditsSkip] Waiting "..string.format("%.1f",remaining).."s from the server Storyline Completed event before resetting")
+        self:Log("INFO","[CreditsSkip] Waiting "..string.format("%.1f",remaining).."s before one reset")
         self:Wait(remaining)
     end
     self:Check()
@@ -1638,12 +1660,13 @@ function Context:SkipStoryCreditsReset()
         return false
     end
 
-    local localPlayer=player()
-    local oldCharacter=localPlayer and localPlayer.Character
     local humanoid=oldCharacter and oldCharacter:FindFirstChildOfClass("Humanoid")
-    if not oldCharacter or not humanoid or humanoid.Health<=0 then
-        self:Log("WARN","[CreditsSkip] Reset skipped because the local character is not alive")
-        return false
+    if not oldCharacter or localPlayer.Character~=oldCharacter or not humanoid or humanoid.Health<=0 then
+        self.creditsResetDone=true
+        self:Log("INFO","[CreditsSkip] Character already changed or died; waiting for ready respawn without another reset")
+        self:WaitForReadyCharacter("credits respawn",oldCharacter)
+        self:Log("INFO","[CreditsSkip] Respawn confirmed; continuing progression")
+        return true
     end
 
     self.creditsResetDone=true
@@ -1670,7 +1693,10 @@ function Context:SkipStoryCreditsReset()
         local newHumanoid=newCharacter and newCharacter:FindFirstChildOfClass("Humanoid")
         if newCharacter and newCharacter~=oldCharacter and newCharacter.Parent
             and newHumanoid and newHumanoid.Health>0
-            and newCharacter:FindFirstChild("HumanoidRootPart") then
+            and newCharacter:FindFirstChild("HumanoidRootPart")
+            and newCharacter:FindFirstChild("RemoteEvent")
+            and newCharacter:FindFirstChild("RemoteFunction")
+            and localPlayer:FindFirstChildOfClass("Backpack") then
             respawned=true
             break
         end
@@ -1678,7 +1704,14 @@ function Context:SkipStoryCreditsReset()
     end
     self:Check()
     if not respawned then
-        self:Log("WARN","[CreditsSkip] Reset was requested but respawn was not confirmed within 25s; no second reset will be attempted")
+        self:Log("WARN","[CreditsSkip] Respawn not confirmed within 25s; no second reset will be attempted")
+        local c=localPlayer.Character
+        local h=c and c:FindFirstChildOfClass("Humanoid")
+        if c~=oldCharacter or not h or h.Health<=0 then
+            self:WaitForReadyCharacter("credits respawn",oldCharacter)
+            self:Log("INFO","[CreditsSkip] Delayed respawn confirmed; continuing progression")
+            return true
+        end
         return false
     end
 
@@ -1689,6 +1722,10 @@ end
 
 function Context:MarkStoryCompleted()
     self:Check()
+    -- Do not reset when merely restoring or inferring completion from an old save.
+    local freshFinal=self.storyFinalComplete==true and self.storyDiavoloDefeated==true
+        and self.storyPreviouslyCompleted~=true
+    local completionCharacter=player().Character
     local persisted,persistErr,record=self:SaveStoryRecord(function(r)
         r.source='Storyline #14'; r.index=14
         r.highestIndex=math.max(tonumber(r.highestIndex) or 0,14)
@@ -1708,7 +1745,11 @@ function Context:MarkStoryCompleted()
     log('INFO','[SessionResume] Storyline #14 completion confirmed and persisted for Prestige '..tostring(record.prestige)..'; main-story recovery is disabled for this cycle only.')
     local audit=modules and modules.RemoteAudit
     if audit then audit:Stage("AutoPrestige","STORY_COMPLETED",{source="Storyline #14",prestige=record.prestige}) end
-    self:SkipStoryCreditsReset()
+    if freshFinal then
+        self.creditsConfirmedAt=os.clock()
+        self.creditsCompletionCharacter=completionCharacter
+        self:SkipStoryCreditsReset()
+    end
     return true
 end
 
@@ -1775,13 +1816,25 @@ function Context:Collect(name,amount,sellableOnly)
         if sellableOnly==true then return inventory:CountSellable(name) end
         return inventory:Count(name)
     end
-    for _=1,amount do
+    local completedCalls=0
+    while completedCalls<amount do
         self:Check(); if count()>=amount then return true end
+        self:WaitForReadyCharacter("restock character readiness")
         local ok,reason=modules.Farm:Restock(name,function() return self:Active() end,
             'prestige',amount,nil,sellableOnly==true and 'sellable' or nil)
-        if not ok then
+        if ok then
+            completedCalls=completedCalls+1
+        else
             if reason=='AP_TRANSFER_REQUESTED' then error(CANCEL,0) end
-            error('AP_RESTOCK:'..tostring(reason),0)
+            self:Check()
+            if reason=='CHARACTER_DEAD' or reason=='CHARACTER_CHANGED' then
+                self:Log("INFO","[RestockResume] "..tostring(reason).."; waiting for respawn before retrying "..name)
+                self:WaitForReadyCharacter("restock respawn")
+                self:Wait(0.5)
+                self:Log("INFO","[RestockResume] Character ready; resuming "..name)
+            else
+                error('AP_RESTOCK:'..tostring(reason),0)
+            end
         end
     end
     return count()>=amount
