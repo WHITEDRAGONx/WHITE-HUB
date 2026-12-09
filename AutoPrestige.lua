@@ -1,4 +1,4 @@
--- REVISION: 9a874cf0cb7a83a50b20a36829e18da4cb24a31e21b39573bdb35baae6fe3b80
+-- REVISION: 28559bfb553b4031f0ce4ba9fdff1d88572020e1f9d22555b786cadcb84763e0
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
@@ -28,6 +28,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261208-R23-NARRATIVE-RESUME; dialogue directions are separate from confirmed quest checkpoints")
     moduleLog("INFO","Build AP-STORY-20261208-R25-HAMON-SKILLS; bounded post-story Spec allocation before Vampire farming")
     moduleLog("INFO","Build AP-STORY-20261208-R26-FUGO-MISTA-POWER; bounded handoffs and Stand skill preparation")
+    moduleLog("INFO","Build AP-STORY-20261208-R27-REQUIEM-WORTHINESS; prepare Worthiness and release unconfirmed optional evolution")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -869,13 +870,15 @@ local function autoStoryStep()
     end
 
     if LocalPlayer.PlayerStats.Level.Value >= 25 and LocalPlayer.PlayerStats.Prestige.Value >= 1
+    and ctx.requiemAttemptedPrestige~=tonumber(LocalPlayer.PlayerStats.Prestige.Value)
     and modules.Inventory:FindConsumableTool("Requiem Arrow")
     and (LocalPlayer.PlayerStats.Stand.Value == "King Crimson" or LocalPlayer.PlayerStats.Stand.Value == "Star Platinum") then
-        LocalPlayer.Character.HumanoidRootPart.CFrame = CFrame.new(500, 2010, 500)
-        local oldStand = LocalPlayer.PlayerStats.Stand.Value
-        useItem("Requiem Arrow", "V")
-        ctx:Until(function() return LocalPlayer.PlayerStats.Stand.Value~=oldStand end,nil,"Requiem result")
-        return true
+        ctx.requiemAttemptedPrestige=tonumber(LocalPlayer.PlayerStats.Prestige.Value)
+        local evolved,reason=useItem("Requiem Arrow", "V")
+        if not evolved then
+            moduleLog("WARN","[AutoPrestige][AutoRequiem] Optional evolution deferred: "..tostring(reason).."; no second activation this cycle/runtime")
+        end
+        return true -- next iteration resumes normal progression; no unbounded Stand wait
     end
 
     if LocalPlayer.PlayerStats.Spec.Value == "None" and LocalPlayer.PlayerStats.Level.Value >= 25 then

@@ -1,4 +1,4 @@
--- REVISION: eb7dd231dd5334acbce58cdab5d09e35fb8159f6799c108b63096aed32137c6c
+-- REVISION: eec16bfda02cfd3c079477b1fe18dce47e151a88593c2715330e749a32ac5ddc
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -14,6 +14,7 @@ local task=setmetatable({
 -- AP-STORY-20261208-R23-NARRATIVE-RESUME
 -- AP-STORY-20261208-R24-CREDITS-RESPAWN
 -- AP-STORY-20261208-R26-FUGO-MISTA-POWER
+-- AP-STORY-20261208-R27-REQUIEM-WORTHINESS
 local Dialogue = (function()
 -- Scoped reuse of WHITE HUB's verified Stand dialogue primitives; Merchant untouched.
 local Driver={}
@@ -401,6 +402,8 @@ function Driver:Drive(ctx,confirmed,label,reopenOnClose)
     local confirmedWhileOpenLogged=false
     local closedSince=nil
     local driveStartedAt=os.clock()
+    local closeGrace=label=="Requiem Arrow" and 15 or 6
+    local openGrace=label=="Requiem Arrow" and 10 or 5
 
     -- AFK progression has no dialogue deadline or retry ceiling. Wait for the
     -- game to render the dialogue and keep checking the authoritative player
@@ -424,12 +427,12 @@ function Driver:Drive(ctx,confirmed,label,reopenOnClose)
             end
             if dialogueSeen then
                 closedSince=closedSince or os.clock()
-                if os.clock()-closedSince>=6.0 and callbackInFlight==0 then
+                if os.clock()-closedSince>=closeGrace and callbackInFlight==0 then
                     cleanupDialogue(true)
                     ctx:Log("WARN",label.." dialogue closed before expected quest replication; returning control to the Storyline retry handler")
                     return false,"dialogue-closed-unconfirmed"
                 end
-            elseif os.clock()-driveStartedAt>=5 then
+            elseif os.clock()-driveStartedAt>=openGrace and callbackInFlight==0 then
                 cleanupDialogue(true)
                 ctx:Log("WARN",label.." prompt fired but no DialogueGui appeared; returning control to the Storyline retry handler")
                 return false,"dialogue-not-opened"
@@ -887,7 +890,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261208-R26-FUGO-MISTA-POWER'
+local AP_RUNTIME_BUILD='AP-STORY-20261208-R27-REQUIEM-WORTHINESS'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1347,7 +1350,7 @@ local STORY_CYCLE_FIELDS={
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
     'storyCompletedRemoteAt','creditsConfirmedAt','creditsCompletionCharacter','creditsResetDone','gangConfirmedSource','storyObjectiveCache','lastGangResumeWait','gangNarrativeNext','gangRecoveryProbes',
     'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
-    'pesciDefeated','pesciTurnedIn','fugoDefeated','fugoTurnedIn','postFugoNextMista',
+    'pesciDefeated','pesciTurnedIn','fugoDefeated','fugoTurnedIn','postFugoNextMista','requiemAttemptedPrestige',
 }
 local function readStoryPrestige()
     return tonumber(stat('Prestige')) -- nil until PlayerStats.Prestige replicates; never defaulted to 0
@@ -1728,41 +1731,86 @@ function Context:Consume(name)
     local p=player(); local oldChar=p.Character; local before=stat('Stand')
     if before==nil then error('AP_STAND_UNAVAILABLE',0) end
     if name=='Mysterious Arrow' and before~='None' then error('AP_ARROW_REQUIRES_NONE',0) end
+    local requiemExpected=name=='Requiem Arrow' and ({
+        ['Star Platinum']='Star Platinum: The World',
+        ['King Crimson']='King Crimson Requiem',
+    })[before] or nil
+    if name=='Requiem Arrow' and not requiemExpected then return false,'unsupported Requiem base Stand' end
     if name~='Mysterious Arrow' then
         local skin=self:Invoke(oldChar and oldChar:FindFirstChild('RemoteFunction'),'ReturnStandSkin','Stand')
-        if skin~='None' then error('AP_SKIN_PROTECTED_OR_UNKNOWN',0) end
+        if skin~='None' then
+            if requiemExpected then return false,'protected or unknown Stand skin' end
+            error('AP_SKIN_PROTECTED_OR_UNKNOWN',0)
+        end
         if p.Character~=oldChar or stat('Stand')~=before then error('AP_STATE_CHANGED',0) end
     end
     local limit=tonumber(modules.Config:Get('StandFarmPityLimit')) or 0
     local pity=tonumber(stat('PityCount'))
-    if not pity or (limit>0 and pity>=limit) then error('AP_PITY_PROTECTED_OR_UNKNOWN',0) end
+    if not pity or (limit>0 and pity>=limit) then
+        if requiemExpected then return false,'protected or unknown pity state' end
+        error('AP_PITY_PROTECTED_OR_UNKNOWN',0)
+    end
     local tool,actualToolName=modules.Inventory:FindConsumableTool(name)
     if not tool then error('AP_ITEM_MISSING:'..name,0) end
-    log('INFO','Using '..tostring(actualToolName or name)..' as '..name..' (normal/Redeemed alias)')
-    if name=='Mysterious Arrow' and self.worthy~=oldChar then
-        self:Invoke(oldChar:FindFirstChild('RemoteFunction'),'LearnSkill',{Skill='Worthiness',SkillTreeType='Character'})
+    if requiemExpected or (name=='Mysterious Arrow' and self.worthy~=oldChar) then
+        log('INFO','[Worthiness] Preparing Character skill before '..name)
+        local learned=self:Invoke(oldChar:FindFirstChild('RemoteFunction'),'LearnSkill',{Skill='Worthiness',SkillTreeType='Character'})
+        log('INFO','[Worthiness] LearnSkill returned: '..tostring(learned)..'; item result still requires confirmation')
+        if learned==false then
+            if requiemExpected then return false,'Worthiness request rejected; arrow not activated' end
+            error('AP_WORTHINESS_REJECTED',0)
+        end
+        if p.Character~=oldChar or stat('Stand')~=before then
+            if requiemExpected then return false,'Character or Stand changed during Worthiness' end
+            error('AP_STATE_CHANGED',0)
+        end
         self.worthy=oldChar
     end
+    log('INFO','Using '..tostring(actualToolName or name)..' as '..name..' (normal/Redeemed alias)')
     self:Check()
     local hum=oldChar and oldChar:FindFirstChildOfClass('Humanoid')
     if not hum or hum.Health<=0 then error('AP_CHARACTER_NOT_READY',0) end
     hum:EquipTool(tool)
-    self:Until(function() return tool.Parent==oldChar end,2,'equip '..name)
+    if requiemExpected then
+        local equipDeadline=os.clock()+3
+        while tool.Parent~=oldChar and p.Character==oldChar and os.clock()<equipDeadline do self:Wait(0.1) end
+        if tool.Parent~=oldChar or p.Character~=oldChar then return false,'Requiem equip not confirmed' end
+    else
+        self:Until(function() return tool.Parent==oldChar end,2,'equip '..name)
+    end
     if name~='Mysterious Arrow' then
         local skin=self:Invoke(oldChar:FindFirstChild('RemoteFunction'),'ReturnStandSkin','Stand')
-        if skin~='None' or p.Character~=oldChar or stat('Stand')~=before then error('AP_SKIN_OR_STATE_CHANGED',0) end
+        if skin~='None' or p.Character~=oldChar or stat('Stand')~=before then
+            if requiemExpected then return false,'skin or Stand state changed before activation' end
+            error('AP_SKIN_OR_STATE_CHANGED',0)
+        end
     end
     local function confirmed()
         local stand=stat('Stand')
+        if requiemExpected then return stand==requiemExpected end
         if name=='Rokakaka' then return stand=='None' end
         return stand~=nil and stand~='None' and stand~=before
     end
     local latest=tonumber(stat('PityCount'))
-    if not latest or (limit>0 and latest>=limit) then error('AP_PITY_CHANGED_BEFORE_ACTIVATION',0) end
+    if not latest or (limit>0 and latest>=limit) then
+        if requiemExpected then return false,'pity protected before activation' end
+        error('AP_PITY_CHANGED_BEFORE_ACTIVATION',0)
+    end
+    if requiemExpected and (p.Character~=oldChar or tool.Parent~=oldChar or hum.Health<=0) then
+        return false,'Requiem item or character no longer ready'
+    end
     self.pending={name=name,confirmed=confirmed}
     self:Check(); tool:Activate() -- exactly once; never activate in a detection loop.
-    local ok,reason=Dialogue:Drive(self,confirmed,name)
-    if not ok then error('AP_CONSUME:'..tostring(reason),0) end
+    local ok,reason=Dialogue:Drive(self,confirmed,name,requiemExpected~=nil)
+    if not ok then
+        self:Check()
+        if requiemExpected then
+            self.pending=nil
+            log('WARN','[AutoRequiem] Expected '..requiemExpected..' not confirmed: '..tostring(reason)..'; no second activation')
+            return false,reason
+        end
+        error('AP_CONSUME:'..tostring(reason),0)
+    end
     self.pending=nil
     log('INFO',name..' confirmed by PlayerStats.Stand')
     if name=='Rokakaka' then
