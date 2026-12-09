@@ -1,4 +1,4 @@
--- REVISION: 8a7fb12df914dae567d1ed5832571ad3d1f969aab0d9620f68e208d9c260996f
+-- REVISION: 9a874cf0cb7a83a50b20a36829e18da4cb24a31e21b39573bdb35baae6fe3b80
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
@@ -27,6 +27,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261208-R22-LIVE-GANG-RESUME; live objectives take priority over restored gang checkpoints")
     moduleLog("INFO","Build AP-STORY-20261208-R23-NARRATIVE-RESUME; dialogue directions are separate from confirmed quest checkpoints")
     moduleLog("INFO","Build AP-STORY-20261208-R25-HAMON-SKILLS; bounded post-story Spec allocation before Vampire farming")
+    moduleLog("INFO","Build AP-STORY-20261208-R26-FUGO-MISTA-POWER; bounded handoffs and Stand skill preparation")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -252,7 +253,19 @@ local function storyDialogue(sourceOverride,expectedQuest)
         end
     end
     local before=ctx:QuestFingerprint()
+    local stats=LocalPlayer.PlayerStats
+    local beforeMoney=tonumber(stats.Money.Value) or 0
+    local beforeLevel=tonumber(stats.Level.Value) or 0
     local koichiSuitcaseBefore=hasKoichiSuitcaseItem()
+    local function liveTitle(title)
+        local objective=ctx:StoryObjective()
+        return objective==title or ctx:HasQuestTitle(title)
+    end
+    local function rememberMistaDirection()
+        ctx.postFugoNextMista=true
+        ctx:SaveStoryRecord(function(r) r.postFugoNextMista=true end)
+        moduleLog("INFO","[SessionResume] Post-Fugo narrative handoff to Mista #12; no quest credit inferred")
+    end
     local gangIndex=tonumber(source:match("^Storyline #(%d+)$"))
     local gangNext=gangIndex and gangIndex>=5 and gangIndex<=9 and ("Storyline #"..tostring(gangIndex+1)) or nil
     local function confirmed()
@@ -291,11 +304,19 @@ local function storyDialogue(sourceOverride,expectedQuest)
             local maximum=tonumber(stats and stats:FindFirstChild("QuestMaxProgress") and stats.QuestMaxProgress.Value)
             return maximum==1 and progress==0 and ctx:QuestFingerprint()~=before
         elseif expectedQuest=="Defeat Pesci" then
-            return ctx:HasQuestTitle("Defeat Pesci")
+            return liveTitle("Defeat Pesci")
+        elseif expectedQuest=="Post-Fugo Mista" then
+            return liveTitle("Defeat Pesci") or liveTitle("Defeat Ghiaccio")
         elseif expectedQuest=="Defeat Ghiaccio" then
-            return ctx:HasQuestTitle("Defeat Ghiaccio")
+            return liveTitle("Defeat Ghiaccio")
         elseif expectedQuest=="Defeat Fugo" then
-            return ctx:HasQuestTitle("Defeat Fugo")
+            if liveTitle("Defeat Fugo And His Purple Haze") or ctx:HasQuestTitle("Defeat Fugo") then return true end
+            -- Payment, level advancement and a fresh objective together are
+            -- evidence of the paid handoff even before its title replicates.
+            return pending and pending.dialogueSeen
+                and beforeMoney-(tonumber(stats.Money.Value) or beforeMoney)>=5000
+                and (tonumber(stats.Level.Value) or 0)>beforeLevel
+                and tonumber(stats.QuestProgress.Value)==0 and tonumber(stats.QuestMaxProgress.Value)==1
         elseif expectedQuest=="Defeat Diavolo" then
             return ctx:HasQuestTitle("Defeat Diavolo")
         elseif expectedQuest=="Talk to Bruno" then
@@ -360,6 +381,17 @@ local function storyDialogue(sourceOverride,expectedQuest)
         return ctx:Dialogue(source,{"Option1"},confirmed,label,retryOnClose)
     end)
     if not ok then
+        if source=="Storyline #11" and expectedQuest=="Defeat Pesci"
+            and tostring(result):find("dialogue-closed-unconfirmed",1,true) then
+            local progress=tonumber(stats.QuestProgress.Value) or 0
+            local maximum=tonumber(stats.QuestMaxProgress.Value) or 0
+            local level=tonumber(stats.Level.Value) or 0
+            if (ctx.fugoDefeated or (level>=16 and level<=17))
+                and (maximum==0 or progress>=maximum) then
+                rememberMistaDirection()
+                return false,"post-fugo-narrative"
+            end
+        end
         ctx.storyDialogueRetryAfter[source]=os.clock()+10
         ctx.storyDialogueCooldownLogged[source]=nil
         auditStage("STORY_DIALOGUE_FAILED",{source=source,error=tostring(result)})
@@ -370,6 +402,11 @@ local function storyDialogue(sourceOverride,expectedQuest)
     if result~=true then
         local reason=tostring(dialogueReason or result or "dialogue did not confirm")
         if reason=="gang-narrative-handoff" then
+            if source=="Storyline #11" and expectedQuest=="Defeat Pesci"
+                and ctx.gangNarrativeNext=="Storyline #12" then
+                ctx.gangNarrativeNext=nil
+                rememberMistaDirection()
+            end
             ctx.storyDialogueRetryAfter[source]=nil
             ctx.storyDialogueCooldownLogged[source]=nil
             return false,reason -- navigation hint only; do not credit the quest
@@ -499,9 +536,56 @@ local function advanceKnownStoryDialogue()
 end
 
 -- Auto Prestige delegates NPC combat to the shared CombatFarm/XenonLock core.
--- Skill-tree allocation is restricted to the post-story Hamon preparation
--- below; no LearnSkill calls run inside the combat or Storyline dialogue loop.
+-- Stand power is prepared once per level/Stand/Prestige before combat, not
+-- in the dialogue driver. The server validates node prerequisites and cost.
+local standPowerBatch
+local function prepareStandPower()
+    local stats=LocalPlayer.PlayerStats
+    local stand=tostring(stats.Stand.Value)
+    if stand=="None" or ctx.pending or LocalPlayer.PlayerGui:FindFirstChild("DialogueGui") then return end
+    local function points()
+        local node=stats:FindFirstChild("SkillPoints") or stats:FindFirstChild("SkillPoint")
+        return node and tonumber(node.Value)
+    end
+    local available=points()
+    if available and available<=0 then return end
+    local key=tostring(stats.Prestige.Value).."|"..tostring(stats.Level.Value).."|"..stand
+    if standPowerBatch and (standPowerBatch.key==key or standPowerBatch.inFlight) then return end
+    local character=LocalPlayer.Character
+    local remote=character and character:FindFirstChild("RemoteFunction")
+    if not remote then return end
+    local batch={key=key,inFlight=true,done=false,expired=false}
+    standPowerBatch=batch
+    moduleLog("INFO","[AutoPrestige][StandPower] Preparing Destructive Power I-V; available points="..tostring(available or "server-validated"))
+    ctx:Spawn(function()
+        for _,tier in ipairs({"I","II","III","IV","V"}) do
+            local remaining=points()
+            if not ctx:Active() or batch.expired or ctx.pending
+                or LocalPlayer.PlayerGui:FindFirstChild("DialogueGui")
+                or LocalPlayer.Character~=character or remote.Parent~=character
+                or (remaining and remaining<=0) then break end
+            local skill="Destructive Power "..tier
+            local ok,result=pcall(function()
+                return ctx:Invoke(remote,"LearnSkill",{Skill=skill,SkillTreeType="Stand"})
+            end)
+            if not ctx:Active() then break end
+            moduleLog(ok and result~=false and "INFO" or "WARN","[AutoPrestige][StandPower] "..skill.." returned: "..tostring(result))
+            if not batch.expired then ctx:Wait(0.15) end
+        end
+        batch.inFlight=false
+        batch.done=true
+    end)
+    local deadline=os.clock()+8
+    while ctx:Active() and not batch.done and os.clock()<deadline do ctx:Wait(0.1) end
+    if not batch.done then
+        batch.expired=true
+        moduleLog("WARN","[AutoPrestige][StandPower] Preparation window elapsed; no further requests in this batch")
+    end
+end
+
 local function killNPC(npcName,playerDistance,dontDestroyOnKill,extraParameters)
+    ctx:Check()
+    prepareStandPower()
     ctx:Check()
     local combat=modules.CombatFarm
     if not combat or type(combat.DefeatTarget)~="function" then
@@ -926,7 +1010,7 @@ local function autoStoryStep()
         or (ctx.lucaTurnedIn==true and questMaxProgress==1 and questProgress<questMaxProgress))
     local isMoneyQuest=storyObjective=="Collect $5,000 To Cover For Popo's Real Fortune"
         or hasCurrentStoryQuest(questPanel,"Collect $5,000 To Cover For Popo's Real Fortune",10)
-    if isMoneyQuest and ctx.storySource=="Storyline #11" then
+    if isMoneyQuest and (ctx.storySource=="Storyline #11" or ctx.fugoDefeated or ctx.postFugoNextMista) then
         if not ctx.lastMoneyQuestStaleLog then
             ctx.lastMoneyQuestStaleLog=true
             moduleLog("INFO","[AutoPrestige] Trish Storyline #11 already accepted; ignoring the stale $5,000 objective while the Fugo mission refreshes")
@@ -935,8 +1019,8 @@ local function autoStoryStep()
     elseif not isMoneyQuest then
         ctx.lastMoneyQuestStaleLog=nil
     end
-    local isFugoQuest=storyObjective=="Defeat Fugo And His Purple Haze"
-        or hasCurrentStoryQuest(questPanel,"Defeat Fugo And His Purple Haze",11)
+    local isFugoQuest=not ctx.fugoDefeated and (storyObjective=="Defeat Fugo And His Purple Haze"
+        or hasCurrentStoryQuest(questPanel,"Defeat Fugo And His Purple Haze",11))
     local isPesciQuest=not (ctx.pesciDefeated or ctx.pesciTurnedIn)
         and (storyObjective=="Defeat Pesci"
             or hasCurrentStoryQuest(questPanel,"Defeat Pesci",12))
@@ -1072,6 +1156,29 @@ local function autoStoryStep()
         return true
     end
 
+    -- A completed Fugo fight is durable; a narrative hint is not quest credit.
+    -- Let a live Pesci/Ghiaccio objective win, otherwise follow the old #11/#12 route.
+    if not ctx.storyPreviouslyCompleted and not ctx.pesciDefeated and not ctx.fugoTurnedIn then
+        if isPesciQuest or isGhiaccioQuest or isDiavoloQuest then
+            saveStoryMilestone("fugoTurnedIn")
+            ctx.postFugoNextMista=nil
+        elseif ctx.postFugoNextMista or ctx.fugoDefeated
+            or ((ctx.storySource=="Storyline #10" or ctx.storySource=="Storyline #11")
+                and storyLevel>=16 and storyLevel<=17 and (questComplete or questMaxProgress==0)
+                and not isFugoQuest and not isSecurityQuest and not isLucaQuest and not isBucciaratiQuest) then
+            local target=ctx.postFugoNextMista and "Storyline #12" or "Storyline #11"
+            local retryAt=ctx.storyDialogueRetryAfter and ctx.storyDialogueRetryAfter[target] or 0
+            if os.clock()<(tonumber(retryAt) or 0) then ctx:Wait(0.5); return true end
+            moduleLog("INFO","[AutoPrestige][PostFugo] Resuming "..target.." without repeating the gang or money stages")
+            if storyDialogue(target,target=="Storyline #12" and "Post-Fugo Mista" or "Defeat Pesci") then
+                saveStoryMilestone("fugoTurnedIn")
+                ctx.postFugoNextMista=nil
+            end
+            ctx:Wait(0.2)
+            return true
+        end
+    end
+
     if ctx.pesciDefeated and not ctx.pesciTurnedIn then
         if isGhiaccioQuest then
             moduleLog("INFO","[AutoPrestige] Ghiaccio quest is already active; confirming Mista #12 handoff without refarming Pesci")
@@ -1171,7 +1278,9 @@ local function autoStoryStep()
             if isDiavoloQuest then ctx:MarkDiavoloDefeated() end
             local turnInConfirmed=false
             if isFugoQuest then
+                saveStoryMilestone("fugoDefeated")
                 turnInConfirmed=storyDialogue(turnInSource,"Defeat Pesci")
+                if turnInConfirmed then saveStoryMilestone("fugoTurnedIn") end
             elseif isPesciQuest then
                 ctx.pesciDefeated=true
                 saveStoryMilestone("pesciDefeated")
@@ -1229,6 +1338,7 @@ local function autoStoryStep()
     local gangNextIndex=activeStoryIndex+1
     if not ctx.storyPreviouslyCompleted and activeStoryIndex>=5 and activeStoryIndex<=9
         and ctx.gangConfirmedSource==ctx.storySource
+        and not ctx.fugoDefeated and not ctx.fugoTurnedIn
         and storyIndex(ctx.storySource)==activeStoryIndex
         and not mappedCombatQuest and not hasKoichiSuitcase
         and not (backpack and backpack:FindFirstChild("Lighter"))
@@ -1415,8 +1525,8 @@ local function autoStoryStep()
 
     -- Post-Fugo rejoin checkpoint: Trish's next conversation is still
     -- Storyline #11. Reuse that exact definition and wait for the Pesci row.
-    local resumeTrishAfterFugoFromSaved=(ctx.storySource=="Storyline #11"
-        or ctx.storySource=="Storyline #12")
+    local resumeTrishAfterFugoFromSaved=not ctx.fugoTurnedIn and not ctx.pesciDefeated
+        and (ctx.storySource=="Storyline #11" or ctx.storySource=="Storyline #12")
     local resumeTrishAfterFugoFromLevel=(ctx.storySource==nil and storyCycleOpen
         and storyLevel>=16 and storyLevel<=17)
     if not knownStoryQuest and not talkObjective
@@ -1529,6 +1639,8 @@ local function autoStoryStep()
         end
 
     elseif isMoneyQuest then
+        local retryAt=ctx.storyDialogueRetryAfter and ctx.storyDialogueRetryAfter["Storyline #11"] or 0
+        if os.clock()<(tonumber(retryAt) or 0) then ctx:Wait(0.5); return true end
         moduleLog("INFO", "[AutoPrestige] Quest: Collect $5,000")
         if LocalPlayer.PlayerStats.Money.Value >= 5000 then
             moduleLog("INFO","[AutoPrestige] $5,000 requirement confirmed; opening Trish Storyline #11")
@@ -1563,7 +1675,9 @@ local function autoStoryStep()
         moduleLog("INFO", "[AutoPrestige] Quest: Fugo")
         if killNPC("Fugo", 15) then
             task.wait(1)
-            storyDialogue("Storyline #11","Defeat Pesci")
+            local progress,maximum=questProgressState()
+            if maximum>0 and progress>=maximum then saveStoryMilestone("fugoDefeated") end
+            if storyDialogue("Storyline #11","Defeat Pesci") then saveStoryMilestone("fugoTurnedIn") end
             return true
         else
             return true

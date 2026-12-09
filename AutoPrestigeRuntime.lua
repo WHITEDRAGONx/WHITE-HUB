@@ -1,4 +1,4 @@
--- REVISION: 2c277409447b1dd52f4482788061ad42ba56d25bee47edb2ba89ef8805151c39
+-- REVISION: eb7dd231dd5334acbce58cdab5d09e35fb8159f6799c108b63096aed32137c6c
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -13,6 +13,7 @@ local task=setmetatable({
 -- AP-STORY-20261208-R22-LIVE-GANG-RESUME
 -- AP-STORY-20261208-R23-NARRATIVE-RESUME
 -- AP-STORY-20261208-R24-CREDITS-RESPAWN
+-- AP-STORY-20261208-R26-FUGO-MISTA-POWER
 local Dialogue = (function()
 -- Scoped reuse of WHITE HUB's verified Stand dialogue primitives; Merchant untouched.
 local Driver={}
@@ -75,23 +76,24 @@ local GANG_DIRECTION_VERBS={
     "talk to ","talk with ","speak to ","speak with ","meet ","go see ",
     "go to ","head to ","visit ","find ","go find ","look for ",
 }
-local function gangDirection(gui,npc)
+local function gangDirection(gui,npc,label)
     local index=tonumber(tostring(npc or ""):match("^Storyline #(%d+)$"))
-    if not index or index<5 or index>=10 then return nil,nil end
+    local postFugo=index==11 and label=="Story Trish after Fugo"
+    if not postFugo and (not index or index<5 or index>=10) then return nil,nil end
     local options=gui:FindFirstChild("Options",true)
     local parts={}
     for _,object in ipairs(gui:GetDescendants()) do
         if object:IsA("TextLabel") and visible(object,gui)
             and (not options or not object:IsDescendantOf(options)) then
             local value=tostring(object.Text or "")
-            if value~="" then parts[#parts+1]=value end
+            if #value>1 and value~=npc then parts[#parts+1]=value end
         end
     end
-    local page=table.concat(parts," | "):gsub("%s+"," "):sub(1,1600)
+    local page=table.concat(parts," "):gsub("%s+"," "):sub(1,1600)
     local normalized=page:lower():gsub("<[^>]->",""):gsub("’","'"):gsub("‘","'")
     local candidate=nil
-    for nextIndex=index+1,10 do
-        for _,name in ipairs(GANG_DIRECTION_NAMES[nextIndex] or {}) do
+    for nextIndex=index+1,(postFugo and 12 or 10) do
+        for _,name in ipairs(postFugo and {"mista"} or GANG_DIRECTION_NAMES[nextIndex] or {}) do
             local found=false
             for _,verb in ipairs(GANG_DIRECTION_VERBS) do
                 local first,last=normalized:find(verb..name,1,true)
@@ -479,15 +481,11 @@ function Driver:Drive(ctx,confirmed,label,reopenOnClose)
                     -- above prevents continuing after the step is credited.
                     local pending=ctx.pending
                     if pending then
-                        local nextSource,page=gangDirection(gui,pending.npc)
-                        if page and page~="" and page~=pending.lastNarrativePage then
-                            pending.lastNarrativePage=page
-                            pending.narrativePages=(pending.narrativePages or 0)+1
-                            if pending.narrativePages<=12 then
-                                ctx:Log("INFO","[Narrative] "..pending.npc.." text: "..page:sub(1,500))
-                            end
+                        local nextSource,page=gangDirection(gui,pending.npc,label)
+                        if nextSource and pending.narrativeTarget~=nextSource then
+                            ctx:Log("INFO","[Narrative] "..pending.npc.." direction: "..tostring(page):sub(1,500))
+                            pending.narrativeTarget=nextSource
                         end
-                        if nextSource then pending.narrativeTarget=nextSource end
                     end
                     local ok,method=advanceDialogue(ctx,button,gui,kind,attempts,true)
                     attempts=attempts+1
@@ -802,43 +800,9 @@ function Driver:Run(ctx,npc,options,confirmed,label,returnOnUnconfirmedClose)
         return false,"NPC prompt/definition not found: "..npc..detail
     end
 
-    local retryTrishAfterFugo=(npc=="Storyline #11" and label=="Story Trish after Fugo")
-    local closeUnconfirmed=retryTrishAfterFugo or returnOnUnconfirmedClose==true
-    local ok,info=self:Drive(ctx,confirmed,label or npc,closeUnconfirmed)
-    local retryNumber=0
-    while retryTrishAfterFugo and not ok
-        and (info=="dialogue-closed-unconfirmed" or info=="dialogue-not-opened")
-        and ctx:Active() do
-        if confirmed() then
-            ok,info=true,"Pesci quest is now visible"
-            break
-        end
-        retryNumber=retryNumber+1
-        ctx:Log("WARN",(label or npc).." did not activate Pesci yet; reopening Trish Storyline #11 (retry "
-            ..tostring(retryNumber)..")")
-        ctx:Wait(1.25)
-        if confirmed() then
-            ok,info=true,"Pesci quest is now visible"
-            break
-        end
-        local retryCharacter=player.Character
-        local retryRemote=retryCharacter and retryCharacter:FindFirstChild("RemoteEvent")
-        local retryTarget=storyTarget or liveStoryTarget
-        local reopened=false
-        if retryRemote and retryTarget then
-            ctx:Fire(retryRemote,"PromptTriggered",retryTarget)
-            reopened=true
-        elseif prompt and type(fireproximityprompt)=="function" then
-            local fireOk=pcall(fireproximityprompt,prompt)
-            reopened=fireOk
-        end
-        if not reopened then
-            info="Trish #12 could not be reopened: exact target/prompt unavailable"
-            ctx:Log("WARN",(label or npc).." retry stopped: "..info)
-            break
-        end
-        ok,info=self:Drive(ctx,confirmed,label or npc,true)
-    end
+    -- Return closed/unconfirmed dialogues to the Storyline router. Never
+    -- monopolize the worker with repeated Trish requests while the goal changes.
+    local ok,info=self:Drive(ctx,confirmed,label or npc,returnOnUnconfirmedClose==true)
     if ok then ctx.pending=nil end
     return ok,info
 end
@@ -923,7 +887,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261208-R24-CREDITS-RESPAWN'
+local AP_RUNTIME_BUILD='AP-STORY-20261208-R26-FUGO-MISTA-POWER'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1383,7 +1347,7 @@ local STORY_CYCLE_FIELDS={
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
     'storyCompletedRemoteAt','creditsConfirmedAt','creditsCompletionCharacter','creditsResetDone','gangConfirmedSource','storyObjectiveCache','lastGangResumeWait','gangNarrativeNext','gangRecoveryProbes',
     'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
-    'pesciDefeated','pesciTurnedIn',
+    'pesciDefeated','pesciTurnedIn','fugoDefeated','fugoTurnedIn','postFugoNextMista',
 }
 local function readStoryPrestige()
     return tonumber(stat('Prestige')) -- nil until PlayerStats.Prestige replicates; never defaulted to 0
@@ -1414,6 +1378,8 @@ local function archiveStoryRecord(record)
         bucciaratiTurnedIn=record.bucciaratiTurnedIn==true,
         pesciDefeated=record.pesciDefeated==true,
         pesciTurnedIn=record.pesciTurnedIn==true,
+        fugoDefeated=record.fugoDefeated==true,
+        fugoTurnedIn=record.fugoTurnedIn==true,
     }
 end
 -- Returns record, why, store, key, archive. The record is never a previous cycle's record.
@@ -1468,6 +1434,9 @@ function Context:EnsureStoryCycle()
         self.bucciaratiTurnedIn=record.bucciaratiTurnedIn==true
         self.pesciDefeated=record.pesciDefeated==true
         self.pesciTurnedIn=record.pesciTurnedIn==true
+        self.fugoDefeated=record.fugoDefeated==true
+        self.fugoTurnedIn=record.fugoTurnedIn==true
+        self.postFugoNextMista=record.postFugoNextMista==true and not self.fugoTurnedIn
 
         local savedIndex=tonumber(record.index)
         local restoreSource=record.source
