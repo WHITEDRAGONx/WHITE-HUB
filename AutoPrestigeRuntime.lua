@@ -1,4 +1,4 @@
--- REVISION: f00ae85e905f204c0906eb8f2dd191ad17fbf26b9dc50a7934665a5ecc6596f1
+-- REVISION: b9eb2c3fe8ab88f4cadb64e5723b0adf00e50c49e53d9a6900ac0a5e6556460b
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -10,6 +10,7 @@ local task=setmetatable({
 -- BEGIN Dialogue
 -- AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES
 -- AP-STORY-20261208-R21-GANG-HANDOFF
+-- AP-STORY-20261208-R22-LIVE-GANG-RESUME
 local Dialogue = (function()
 -- Scoped reuse of WHITE HUB's verified Stand dialogue primitives; Merchant untouched.
 local Driver={}
@@ -853,7 +854,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261208-R21-GANG-HANDOFF'
+local AP_RUNTIME_BUILD='AP-STORY-20261208-R22-LIVE-GANG-RESUME'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -1112,7 +1113,7 @@ function Context:StoryObjective()
         return false
     end
     local function hasTalkVerb(value)
-        return hasAny(value,{"talk to","meet ","speak to","go see","visit "})
+        return hasAny(value,{"talk to","talk with","meet ","speak to","speak with","go see","visit "})
     end
     local function consider(objective,source,priority)
         local index=tonumber(tostring(source):match("^Storyline #(%d+)$")) or 0
@@ -1192,7 +1193,8 @@ function Context:StoryObjective()
                             else
                                 consider("Talk to Mista","Storyline #7",2)
                             end
-                        elseif value:find("bruno",1,true) then
+                        elseif value:find("bruno",1,true)
+                            or (value:find("bucciarati",1,true) and not value:find("gang",1,true)) then
                             if lastSource=="Storyline #15" or hasAny(value,{"castle","trish","diavolo","the boss"}) then
                                 consider("Talk to Bruno at the castle","Storyline #16",2)
                             else
@@ -1310,7 +1312,7 @@ local STORY_CYCLE_FIELDS={
     'storyObjective','lastIgnoredStoryObjective','storyDialogueRetryAfter','storyDialogueCooldownLogged',
     'vampireQuestQuestConfirmed','lastVampireQuestAttemptAt','lastPostDiavoloRecoveryAt',
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
-    'storyCompletedRemoteAt','creditsResetDone','gangConfirmedSource','storyObjectiveCache',
+    'storyCompletedRemoteAt','creditsResetDone','gangConfirmedSource','storyObjectiveCache','lastGangResumeWait',
     'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
     'pesciDefeated','pesciTurnedIn',
 }

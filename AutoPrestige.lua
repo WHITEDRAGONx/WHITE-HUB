@@ -1,4 +1,4 @@
--- REVISION: 0439735f981047d99be278e45a718c58d14e2b2e3c9de8857438c41f709f7001
+-- REVISION: e3ec11be28042791d2cb7f973c8db9e8510bc97ba7aa4f529d99a7ad0c4ab476
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
@@ -24,6 +24,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
     moduleLog("INFO","Build AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD; prevent refarming Pesci after defeat and Mista handoff")
     moduleLog("INFO","Build AP-STORY-20261208-R21-GANG-HANDOFF; confirmed dialogue transitions and shared quest text snapshot")
+    moduleLog("INFO","Build AP-STORY-20261208-R22-LIVE-GANG-RESUME; live objectives take priority over restored gang checkpoints")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -474,6 +475,12 @@ local function advanceKnownStoryDialogue()
     local current=tostring(ctx.storySource or "")
     local nextSource=STORY_DIALOGUE_NEXT[current]
     if not nextSource then return false end
+    local index=tonumber(current:match("^Storyline #(%d+)$"))
+    if index and index>=5 and index<=9 and ctx.gangConfirmedSource~=current then
+        return false -- a restored checkpoint cannot prove the next NPC is still active
+    end
+    local retryAt=ctx.storyDialogueRetryAfter and ctx.storyDialogueRetryAfter[nextSource] or 0
+    if os.clock()<(tonumber(retryAt) or 0) then ctx:Wait(0.5); return true end
     moduleLog("INFO","[AutoPrestige] Storyline handoff "..current.." -> "..nextSource)
     local expected=nextSource=="Storyline #10" and "Bruno money handoff"
         or (nextSource=="Storyline #16" and "Post-Bruno handoff"
@@ -637,6 +644,8 @@ local function hasKnownStoryQuest(panel,activeStoryIndex,koichiQuestAlreadyCompl
         {"Meet Abbacchio",9},
         {"Talk to Bruno",10},
         {"Meet Bruno",10},
+        {"Talk to Bucciarati",10},
+        {"Meet Bucciarati",10},
         {"Talk to Trish",11},
         {"Meet Trish",11},
         {"Collect $5,000 To Cover For Popo's Real Fortune",10},
@@ -1163,12 +1172,10 @@ local function autoStoryStep()
     -- talk objectives get mapped here; combat targets remain handled by XenonLock.
     if talkObjective and mappedStorySource
         and (mappedStorySource~=ctx.storySource or storyObjective=="Talk to Abbacchio")
-        and not hasQuest(questPanel,"Defeat Fugo And His Purple Haze")
-        and not hasQuest(questPanel,"Defeat Pesci")
-        and not hasQuest(questPanel,"Defeat Ghiaccio")
-        and not hasQuest(questPanel,"Defeat Diavolo")
-        and not hasQuest(questPanel,"Defeat Bucciarati")
-        and not hasQuest(questPanel,"Defeat Leaky Eye Luca") then
+        and not mappedCombatQuest then
+        local retryAt=ctx.storyDialogueRetryAfter and ctx.storyDialogueRetryAfter[mappedStorySource] or 0
+        if os.clock()<(tonumber(retryAt) or 0) then ctx:Wait(0.5); return true end
+        ctx.lastGangResumeWait=nil
         moduleLog("INFO","[AutoPrestige] Story talk objective mapped to "..mappedStorySource
             .." ("..tostring(storyObjective)..")")
         if storyObjective=="Talk to Trish after Fugo" then
@@ -1183,6 +1190,22 @@ local function autoStoryStep()
             storyDialogue(mappedStorySource)
         end
         ctx:Wait(0.2)
+        return true
+    end
+
+    -- A saved gang checkpoint only describes the last recorded dialogue.
+    -- Manual progress may be several steps ahead; wait for live evidence rather
+    -- than falling into the generic Patch or saved-source retry path.
+    if not ctx.storyPreviouslyCompleted and activeStoryIndex>=5 and activeStoryIndex<=9
+        and ctx.gangConfirmedSource~=ctx.storySource and not mappedCombatQuest then
+        local signature=tostring(ctx.storySource).."|"..tostring(storyObjective).."|"..tostring(questProgress).."/"..tostring(questMaxProgress)
+        if ctx.lastGangResumeWait~=signature then
+            ctx.lastGangResumeWait=signature
+            moduleLog("INFO","[SessionResume] Waiting for live gang objective; saved checkpoint="..tostring(ctx.storySource)
+                .."; visible objective="..tostring(storyObjective or "none")
+                .."; counter="..tostring(questProgress).."/"..tostring(questMaxProgress))
+        end
+        ctx:Wait(1)
         return true
     end
 
