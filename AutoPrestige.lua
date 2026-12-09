@@ -1,4 +1,4 @@
--- REVISION: c7fae14574480d5a73e4d97ec4c010971fb30daf2220283ebd4ae39bc350ea28
+-- REVISION: 8a7fb12df914dae567d1ed5832571ad3d1f969aab0d9620f68e208d9c260996f
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
@@ -26,6 +26,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261208-R21-GANG-HANDOFF; confirmed dialogue transitions and shared quest text snapshot")
     moduleLog("INFO","Build AP-STORY-20261208-R22-LIVE-GANG-RESUME; live objectives take priority over restored gang checkpoints")
     moduleLog("INFO","Build AP-STORY-20261208-R23-NARRATIVE-RESUME; dialogue directions are separate from confirmed quest checkpoints")
+    moduleLog("INFO","Build AP-STORY-20261208-R25-HAMON-SKILLS; bounded post-story Spec allocation before Vampire farming")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -498,8 +499,8 @@ local function advanceKnownStoryDialogue()
 end
 
 -- Auto Prestige delegates NPC combat to the shared CombatFarm/XenonLock core.
--- Skill-tree LearnSkill calls are intentionally not automated here: they are
--- optional upgrades and must never compete with Storyline dialogue remotes.
+-- Skill-tree allocation is restricted to the post-story Hamon preparation
+-- below; no LearnSkill calls run inside the combat or Storyline dialogue loop.
 local function killNPC(npcName,playerDistance,dontDestroyOnKill,extraParameters)
     ctx:Check()
     local combat=modules.CombatFarm
@@ -579,8 +580,75 @@ local function checkPrestige(level, prestige)
     return true
 end
 
--- Skill-tree allocation is deliberately left to the user. AutoPrestige
--- must not send background LearnSkill requests while the Storyline is active.
+-- Post-story preparation only. One bounded, serial batch per Prestige cycle
+-- and runtime; never buy Stand or unrelated character upgrades.
+local hamonSkillBatch=nil
+local function prepareHamonSkills()
+    local stats=LocalPlayer.PlayerStats
+    if not ctx.storyPreviouslyCompleted or stats.Spec.Value~="Hamon (William Zeppeli)" then
+        return true
+    end
+    local prestige=tonumber(stats.Prestige.Value)
+    if hamonSkillBatch and hamonSkillBatch.prestige==prestige then
+        if hamonSkillBatch.done then return true end
+        if os.clock()>=hamonSkillBatch.deadline then
+            hamonSkillBatch.expired=true
+            hamonSkillBatch.done=true
+            moduleLog("WARN","[AutoPrestige][HamonSkills] Preparation window elapsed; continuing without further skill requests")
+            return true
+        end
+        ctx:Wait(0.1)
+        return false
+    end
+    if hamonSkillBatch and hamonSkillBatch.inFlight then return false end
+    if ctx.pending or LocalPlayer.PlayerGui:FindFirstChild("DialogueGui") then
+        ctx:Wait(0.1)
+        return false
+    end
+    local character=LocalPlayer.Character
+    local remote=character and character:FindFirstChild("RemoteFunction")
+    if not remote then ctx:Wait(0.1); return false end
+    local batch={prestige=prestige,deadline=os.clock()+12,done=false,inFlight=true}
+    hamonSkillBatch=batch
+    moduleLog("INFO","[AutoPrestige][HamonSkills] Preparing Breathing Technique and Hamon Punch I-III before Vampire combat")
+    ctx:Spawn(function()
+        local returned,failed=0,0
+        -- Ascending prerequisites; total advertised cost of these six nodes is
+        -- 10 points. The server remains the authority on available skill points.
+        for _,skill in ipairs({
+            "Breathing Technique I","Hamon Punch I",
+            "Breathing Technique II","Hamon Punch II",
+            "Breathing Technique III","Hamon Punch III",
+        }) do
+            if not ctx:Active() or batch.expired or os.clock()>=batch.deadline
+                or ctx.pending or LocalPlayer.PlayerGui:FindFirstChild("DialogueGui")
+                or LocalPlayer.Character~=character
+                or tonumber(stats.Prestige.Value)~=prestige
+                or stats.Spec.Value~="Hamon (William Zeppeli)" then break end
+            local hum=character:FindFirstChildOfClass("Humanoid")
+            if not hum or hum.Health<=0 or remote.Parent~=character then break end
+            local ok,result=pcall(function()
+                return ctx:Invoke(remote,"LearnSkill",{Skill=skill,SkillTreeType="Spec"})
+            end)
+            if not ctx:Active() then break end
+            if ok and result~=false then
+                returned=returned+1
+                moduleLog("INFO","[AutoPrestige][HamonSkills] "..skill.." request returned: "..tostring(result))
+            else
+                failed=failed+1
+                moduleLog("WARN","[AutoPrestige][HamonSkills] "..skill.." request failed/rejected: "..tostring(result))
+            end
+            if not batch.expired then ctx:Wait(0.15) end
+        end
+        batch.inFlight=false
+        batch.done=true
+        if ctx:Active() then
+            moduleLog("INFO",("[AutoPrestige][HamonSkills] Batch finished: %d returned, %d failed; verify learned nodes in game")
+                :format(returned,failed))
+        end
+    end)
+    return false
+end
 
 local function normalizeQuestText(value)
     return tostring(value or ""):lower():gsub("[%c]+"," "):gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
@@ -1566,6 +1634,7 @@ local function autoStoryStep()
     elseif ctx.storyPreviouslyCompleted and hasHamonSpec
     and LocalPlayer.PlayerStats.Level.Value >= 25
     and LocalPlayer.PlayerStats.Level.Value ~= 50 then
+        if not prepareHamonSkills() then return true end
         getgenv().HamonCharge = 10
 
         if not vampireQuestIsActive() then
