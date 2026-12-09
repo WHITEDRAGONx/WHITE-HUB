@@ -1,4 +1,4 @@
--- REVISION: 28559bfb553b4031f0ce4ba9fdff1d88572020e1f9d22555b786cadcb84763e0
+-- REVISION: 5b3e7bfc6c0391e4b592134e7d3fb20b6a5c2db48d3f9f49452928c899ec73b6
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
@@ -29,6 +29,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261208-R25-HAMON-SKILLS; bounded post-story Spec allocation before Vampire farming")
     moduleLog("INFO","Build AP-STORY-20261208-R26-FUGO-MISTA-POWER; bounded handoffs and Stand skill preparation")
     moduleLog("INFO","Build AP-STORY-20261208-R27-REQUIEM-WORTHINESS; prepare Worthiness and release unconfirmed optional evolution")
+    moduleLog("INFO","Build AP-STORY-20261208-R28-LIVE-COMBAT-FIRST; prioritize current combat quests and confirmed handoffs over stale dialogue")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -253,8 +254,13 @@ local function storyDialogue(sourceOverride,expectedQuest)
             return false,"story source unknown"
         end
     end
+    if source=="Storyline #3" and not expectedQuest and ctx.storySource=="Storyline #2" and not ctx.lucaDefeated then
+        expectedQuest="Defeat Leaky Eye Luca"
+    end
     local before=ctx:QuestFingerprint()
     local stats=LocalPlayer.PlayerStats
+    local beforeProgress=tonumber(stats.QuestProgress.Value) or 0
+    local beforeMaximum=tonumber(stats.QuestMaxProgress.Value) or 0
     local beforeMoney=tonumber(stats.Money.Value) or 0
     local beforeLevel=tonumber(stats.Level.Value) or 0
     local koichiSuitcaseBefore=hasKoichiSuitcaseItem()
@@ -298,6 +304,14 @@ local function storyDialogue(sourceOverride,expectedQuest)
             end
             -- If the Tool was already absent, require a visible quest-state change.
             return not stillHasSuitcase and ctx:QuestFingerprint()~=before
+        elseif expectedQuest=="Defeat Leaky Eye Luca" then
+            if liveTitle("Defeat Leaky Eye Luca") then return true end
+            -- Koichi delivery (1/1) -> Giorno #3 (0/1). Only accept a fresh
+            -- counter reset in the expected dialogue, not an unrelated Patch.
+            return pending and pending.npc=="Storyline #3" and pending.dialogueSeen
+                and ctx.storySource=="Storyline #2" and not hasKoichiSuitcaseItem()
+                and not ctx.lucaDefeated and beforeMaximum==1 and beforeProgress>=beforeMaximum
+                and tonumber(stats.QuestProgress.Value)==0 and tonumber(stats.QuestMaxProgress.Value)==1
         elseif expectedQuest=="Defeat Bucciarati" then
             if ctx:HasQuestTitle("Defeat Bucciarati") then return true end
             local stats=LocalPlayer:FindFirstChild("PlayerStats")
@@ -422,6 +436,9 @@ local function storyDialogue(sourceOverride,expectedQuest)
     ctx.storyDialogueCooldownLogged[source]=nil
     auditStage("STORY_DIALOGUE_CONFIRMED",{source=source,expected=expectedQuest or "quest fingerprint"})
     if gangNext then ctx.gangConfirmedSource=source end
+    if source=="Storyline #11" and expectedQuest=="Defeat Fugo" then
+        ctx.fugoAcceptedPrestige=tonumber(stats.Prestige.Value)
+    end
     if gangIndex and gangIndex>=5 and gangIndex<=10 then ctx.gangNarrativeNext=nil end
     return true
 end
@@ -986,7 +1003,8 @@ local function autoStoryStep()
     -- Storyline #2 completes the one-time suitcase handoff. Its completed row
     -- can linger in PlayerGui, so do not let it block the #2 -> #3 Giorno handoff.
     local hasKoichiSuitcase=hasKoichiSuitcaseItem()
-    local koichiQuestAlreadyComplete=activeStoryIndex>=2 and questComplete and not hasKoichiSuitcase
+    local koichiQuestAlreadyComplete=not hasKoichiSuitcase
+        and (activeStoryIndex>=3 or (activeStoryIndex>=2 and questComplete))
     local koichiSuitcaseQuest=hasKoichiSuitcase or (not koichiQuestAlreadyComplete
         and (storyObjective=="Return Koichi's Suitcase"
             or hasCurrentStoryQuest(questPanel,"Return Koichi's Suitcase",2)))
@@ -1006,14 +1024,26 @@ local function autoStoryStep()
     local isSecurityQuest=genericGiornoGuardQuest
         or storyObjective=="Help Giorno by Defeating Security Guards"
         or hasCurrentStoryQuest(questPanel,"Help Giorno by Defeating Security Guards",1)
-    local isLucaQuest=not ctx.lucaDefeated and (storyObjective=="Defeat Leaky Eye Luca"
+    -- A confirmed Giorno #3 checkpoint plus the active one-step objective
+    -- identifies the Luca fight even while the old Koichi label is fading.
+    -- Never use this route for a completed counter, later story or saved kill.
+    local genericLucaQuest=storyCycleOpen and activeStoryIndex==3 and ctx.storySource=="Storyline #3"
+        and storyLevel>=4 and storyLevel<7
+        and genericPatchActive and questMaxProgress==1 and questProgress==0
+        and not ctx.lucaDefeated and not ctx.lucaTurnedIn and not ctx.bucciaratiDefeated
+        and not hasKoichiSuitcase and not hasLighter
+        and (not storyObjective or storyObjective=="Talk to Giorno" or storyObjective=="Defeat Leaky Eye Luca")
+    local isLucaQuest=not ctx.lucaDefeated and (genericLucaQuest
+        or storyObjective=="Defeat Leaky Eye Luca"
         or hasCurrentStoryQuest(questPanel,"Defeat Leaky Eye Luca",3))
     local isBucciaratiQuest=not ctx.bucciaratiDefeated and (storyObjective=="Defeat Bucciarati"
         or hasCurrentStoryQuest(questPanel,"Defeat Bucciarati",4)
-        or (ctx.lucaTurnedIn==true and questMaxProgress==1 and questProgress<questMaxProgress))
+        or (ctx.lucaTurnedIn==true and activeStoryIndex>=3 and activeStoryIndex<=4
+            and questMaxProgress==1 and questProgress<questMaxProgress
+            and (not storyObjective or storyObjective=="Defeat Bucciarati")))
     local isMoneyQuest=storyObjective=="Collect $5,000 To Cover For Popo's Real Fortune"
         or hasCurrentStoryQuest(questPanel,"Collect $5,000 To Cover For Popo's Real Fortune",10)
-    if isMoneyQuest and (ctx.storySource=="Storyline #11" or ctx.fugoDefeated or ctx.postFugoNextMista) then
+    if isMoneyQuest and (activeStoryIndex>=11 or ctx.fugoDefeated or ctx.postFugoNextMista) then
         if not ctx.lastMoneyQuestStaleLog then
             ctx.lastMoneyQuestStaleLog=true
             moduleLog("INFO","[AutoPrestige] Trish Storyline #11 already accepted; ignoring the stale $5,000 objective while the Fugo mission refreshes")
@@ -1022,8 +1052,18 @@ local function autoStoryStep()
     elseif not isMoneyQuest then
         ctx.lastMoneyQuestStaleLog=nil
     end
-    local isFugoQuest=not ctx.fugoDefeated and (storyObjective=="Defeat Fugo And His Purple Haze"
-        or hasCurrentStoryQuest(questPanel,"Defeat Fugo And His Purple Haze",11))
+    -- The paid Trish #11 mission has a one-step counter. When its acceptance
+    -- was confirmed, the previous money/talk label is not a reason to reopen it.
+    local genericFugoQuest=storyCycleOpen and activeStoryIndex==11 and ctx.storySource=="Storyline #11"
+        and genericPatchActive and questMaxProgress==1 and questProgress==0
+        and not ctx.fugoDefeated and not ctx.fugoTurnedIn and not ctx.postFugoNextMista
+        and not ctx.pesciDefeated and not ctx.pesciTurnedIn
+        and (ctx.fugoAcceptedPrestige==storyPrestige or (storyLevel>=13 and storyLevel<16))
+        and (not storyObjective or storyObjective=="Talk to Trish"
+            or storyObjective=="Defeat Fugo And His Purple Haze")
+    local isFugoQuest=not ctx.fugoDefeated and not ctx.fugoTurnedIn and (
+        genericFugoQuest or storyObjective=="Defeat Fugo And His Purple Haze"
+        or hasCurrentStoryQuest(questPanel,"Defeat Fugo",11))
     local isPesciQuest=not (ctx.pesciDefeated or ctx.pesciTurnedIn)
         and (storyObjective=="Defeat Pesci"
             or hasCurrentStoryQuest(questPanel,"Defeat Pesci",12))
@@ -1031,6 +1071,21 @@ local function autoStoryStep()
         or hasCurrentStoryQuest(questPanel,"Defeat Ghiaccio",12)
     local isDiavoloQuest=storyObjective=="Defeat Diavolo"
         or hasCurrentStoryQuest(questPanel,"Defeat Diavolo",17)
+    -- Resolve combat before old dialogue/money branches. Prefer the latest
+    -- recognized boss objective within the current cycle, not an old row.
+    local combatStage=isDiavoloQuest and 17 or isGhiaccioQuest and 13 or isPesciQuest and 12
+        or isFugoQuest and 11 or isBucciaratiQuest and 4 or isLucaQuest and 3 or isSecurityQuest and 1 or 0
+    if combatStage>=3 then
+        isSecurityQuest=false
+        if not hasKoichiSuitcase then koichiSuitcaseQuest=false end
+    end
+    if combatStage>3 then isLucaQuest=false end
+    if combatStage>4 then isBucciaratiQuest=false end
+    if combatStage>=11 then isMoneyQuest=false end
+    if combatStage>11 then isFugoQuest=false end
+    if combatStage>12 then isPesciQuest=false end
+    if combatStage>13 then isGhiaccioQuest=false end
+    if combatStage>0 then talkObjective=false end
     local hasHamonSpec=LocalPlayer.PlayerStats.Spec.Value=="Hamon (William Zeppeli)"
     local function vampireQuestIsActive(fingerprintBeforeDialogue)
         local livePanel=LocalPlayer.PlayerGui:FindFirstChild("Quests",true) or questPanel
@@ -1138,6 +1193,12 @@ local function autoStoryStep()
 
     -- A confirmed boss defeat is durable. Retry only its hand-in dialogue;
     -- never refarm the same NPC because an old quest title remains visible.
+    if storyCycleOpen and ctx.lucaDefeated and not ctx.lucaTurnedIn and combatStage>3 then
+        saveStoryMilestone("lucaTurnedIn")
+    end
+    if storyCycleOpen and ctx.bucciaratiDefeated and not ctx.bucciaratiTurnedIn and combatStage>=11 then
+        saveStoryMilestone("bucciaratiTurnedIn")
+    end
     if ctx.lucaDefeated and not ctx.lucaTurnedIn then
         moduleLog("INFO","[AutoPrestige] Luca already defeated; retrying Giorno Storyline #3 for the Bruno handoff")
         if storyDialogue("Storyline #3","Defeat Bucciarati") then
@@ -1161,7 +1222,7 @@ local function autoStoryStep()
 
     -- A completed Fugo fight is durable; a narrative hint is not quest credit.
     -- Let a live Pesci/Ghiaccio objective win, otherwise follow the old #11/#12 route.
-    if not ctx.storyPreviouslyCompleted and not ctx.pesciDefeated and not ctx.fugoTurnedIn then
+    if not ctx.storyPreviouslyCompleted and not ctx.pesciDefeated and not ctx.fugoTurnedIn and not isFugoQuest then
         if isPesciQuest or isGhiaccioQuest or isDiavoloQuest then
             saveStoryMilestone("fugoTurnedIn")
             ctx.postFugoNextMista=nil
@@ -1183,7 +1244,7 @@ local function autoStoryStep()
     end
 
     if ctx.pesciDefeated and not ctx.pesciTurnedIn then
-        if isGhiaccioQuest then
+        if isGhiaccioQuest or isDiavoloQuest then
             moduleLog("INFO","[AutoPrestige] Ghiaccio quest is already active; confirming Mista #12 handoff without refarming Pesci")
             saveStoryMilestone("pesciTurnedIn")
         else
@@ -1516,7 +1577,7 @@ local function autoStoryStep()
         if trishAvailable then
             moduleLog("INFO","[AutoPrestige] Rejoin recovery: resuming Trish Una Storyline #11 automatically (Level="
                 ..tostring(storyLevel)..", Money="..tostring(moneyNow).."); no manual quest acceptance required")
-            storyDialogue("Storyline #11")
+            storyDialogue("Storyline #11","Defeat Fugo")
             return true
         else
             moduleLog("WARN","[AutoPrestige] Trish Storyline #11 definition unavailable during rejoin recovery: "..tostring(trishInfo))
@@ -1529,9 +1590,10 @@ local function autoStoryStep()
     -- Post-Fugo rejoin checkpoint: Trish's next conversation is still
     -- Storyline #11. Reuse that exact definition and wait for the Pesci row.
     local resumeTrishAfterFugoFromSaved=not ctx.fugoTurnedIn and not ctx.pesciDefeated
+        and (ctx.fugoDefeated or ctx.postFugoNextMista or (storyLevel>=16 and (questComplete or questMaxProgress==0)))
         and (ctx.storySource=="Storyline #11" or ctx.storySource=="Storyline #12")
     local resumeTrishAfterFugoFromLevel=(ctx.storySource==nil and storyCycleOpen
-        and storyLevel>=16 and storyLevel<=17)
+        and storyLevel>=16 and storyLevel<=17 and (questComplete or questMaxProgress==0))
     if not knownStoryQuest and not talkObjective
         and (resumeTrishAfterFugoFromSaved or resumeTrishAfterFugoFromLevel) then
         local trishAfterFugoAvailable,trishAfterFugoInfo=ctx:HasStoryDefinition("Storyline #11")
@@ -1548,7 +1610,18 @@ local function autoStoryStep()
 
     if genericPatchActive and not genericGiornoGuardQuest and not namedStoryQuest and not ctx.storyPreviouslyCompleted then
         local source,reason=ctx:TryStorySource()
+        local sourceIndex=storyIndex(source)
+        -- TryStorySource reads raw UI again; it must not undo the high-water
+        -- filtering already performed by this iteration of the story router.
+        if sourceIndex and (sourceIndex<activeStoryIndex
+            or (questIncomplete and sourceIndex==activeStoryIndex
+                and (sourceIndex==3 or sourceIndex==4 or sourceIndex==11 or sourceIndex==12 or sourceIndex==14))) then
+            ctx:Wait(0.5)
+            return true
+        end
         if source then
+            local retryAt=ctx.storyDialogueRetryAfter and ctx.storyDialogueRetryAfter[source] or 0
+            if os.clock()<(tonumber(retryAt) or 0) then ctx:Wait(0.5); return true end
             moduleLog("INFO","[AutoPrestige] Generic Patch objective "..tostring(questProgress).."/"
                 ..tostring(questMaxProgress).." has a Storyline source "..tostring(source).."; opening it")
             storyDialogue(source)
@@ -1615,6 +1688,9 @@ local function autoStoryStep()
         return true
 
     elseif isLucaQuest and getgenv().standList[LocalPlayer.PlayerStats.Stand.Value] then
+        if genericLucaQuest then
+            moduleLog("INFO","[AutoPrestige][LucaFastHandoff] Confirmed #3 + active Patch 0/1; starting combat without waiting for quest title")
+        end
         moduleLog("INFO", "[AutoPrestige] Quest: Leaky Eye Luca")
         if killNPC("Leaky Eye Luca", 15) then
             saveStoryMilestone("lucaDefeated")
@@ -1675,6 +1751,9 @@ local function autoStoryStep()
         return true
 
     elseif isFugoQuest then
+        if genericFugoQuest then
+            moduleLog("INFO","[AutoPrestige][FugoFastHandoff] Confirmed #11 + active Patch 0/1; starting combat without waiting for quest title")
+        end
         moduleLog("INFO", "[AutoPrestige] Quest: Fugo")
         if killNPC("Fugo", 15) then
             task.wait(1)
