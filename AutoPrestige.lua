@@ -1,4 +1,4 @@
--- REVISION: ece1a5bec7e8103e40d197bf157b915014c7a029b3e18f29136a551a74648abe
+-- REVISION: 0439735f981047d99be278e45a718c58d14e2b2e3c9de8857438c41f709f7001
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
@@ -23,6 +23,7 @@ support:Register(function(ctx)
     moduleLog("INFO","Build AP-STORY-20261129-R12-LUCA-HANDOFF-FILTER; completed earlier quest rows cannot rewind the Storyline checkpoint")
     moduleLog("INFO","Build AP-STORY-20261129-R13-LUCA-BRUNO-STATE; confirmed boss defeats are checkpointed and never farmed again")
     moduleLog("INFO","Build AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD; prevent refarming Pesci after defeat and Mista handoff")
+    moduleLog("INFO","Build AP-STORY-20261208-R21-GANG-HANDOFF; confirmed dialogue transitions and shared quest text snapshot")
     local task=ctx.Task
     local function autoPrestigeActive() return ctx:Active() end
     ctx:Wait(0.25)
@@ -249,7 +250,26 @@ local function storyDialogue(sourceOverride,expectedQuest)
     end
     local before=ctx:QuestFingerprint()
     local koichiSuitcaseBefore=hasKoichiSuitcaseItem()
+    local gangIndex=tonumber(source:match("^Storyline #(%d+)$"))
+    local gangNext=gangIndex and gangIndex>=5 and gangIndex<=9 and ("Storyline #"..tostring(gangIndex+1)) or nil
     local function confirmed()
+        local pending=ctx.pending
+        if gangNext and pending and pending.npc==source then
+            if pending.gangQuestCredit then return true end
+            if pending.dialogueSeen then
+                local _,nextSource=ctx:StoryObjective()
+                if nextSource==gangNext then return true end
+            end
+        end
+        -- Meet-NPC quests are confirmed by their exact credit or the next visible
+        -- objective, not by an unrelated side quest changing the generic counter.
+        if gangIndex and gangIndex>=6 and gangIndex<=9 then return false end
+        if source=="Storyline #10" then
+            if not (pending and pending.npc==source and pending.dialogueSeen) then return false end
+            local objective,nextSource=ctx:StoryObjective()
+            return objective=="Collect $5,000 To Cover For Popo's Real Fortune"
+                or nextSource=="Storyline #11" or ctx:QuestFingerprint()~=before
+        end
         if expectedQuest=="First Giorno mission" then
             return (storyStartAccepted())
         elseif expectedQuest=="Return Koichi's Suitcase" then
@@ -355,6 +375,7 @@ local function storyDialogue(sourceOverride,expectedQuest)
     ctx.storyDialogueRetryAfter[source]=nil
     ctx.storyDialogueCooldownLogged[source]=nil
     auditStage("STORY_DIALOGUE_CONFIRMED",{source=source,expected=expectedQuest or "quest fingerprint"})
+    if gangNext then ctx.gangConfirmedSource=source end
     return true
 end
 
@@ -454,7 +475,7 @@ local function advanceKnownStoryDialogue()
     local nextSource=STORY_DIALOGUE_NEXT[current]
     if not nextSource then return false end
     moduleLog("INFO","[AutoPrestige] Storyline handoff "..current.." -> "..nextSource)
-    local expected=nextSource=="Storyline #10" and "Talk to Bruno"
+    local expected=nextSource=="Storyline #10" and "Bruno money handoff"
         or (nextSource=="Storyline #16" and "Post-Bruno handoff"
         or (nextSource=="Storyline #17" and "Defeat Diavolo" or nil))
     storyDialogue(nextSource,expected)
@@ -551,20 +572,26 @@ local function normalizeQuestText(value)
     return tostring(value or ""):lower():gsub("[%c]+"," "):gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
 end
 
+local questTextCache
 local function hasQuest(panel, questName)
     if not panel then return false end
     if panel:FindFirstChild(questName) then return true end
 
-    -- Keep this scan inside the small Quests container. Searching all of
-    -- PlayerGui every 0.5s was expensive and caused avoidable frame spikes.
-    local wanted=normalizeQuestText(questName)
-    for _,object in ipairs(panel:GetDescendants()) do
-        if object:IsA("TextLabel") or object:IsA("TextButton") then
-            local value=normalizeQuestText(object.Text)
-            if value~="" and (value==wanted or value:find(wanted,1,true)) then
-                return true
+    -- Share a single normalized snapshot across the many title checks in a tick.
+    local now=os.clock()
+    if not questTextCache or questTextCache.panel~=panel or now-questTextCache.at>=0.12 then
+        local values={}
+        for _,object in ipairs(panel:GetDescendants()) do
+            if object:IsA("TextLabel") or object:IsA("TextButton") then
+                local value=normalizeQuestText(object.Text)
+                if value~="" then values[#values+1]=value end
             end
         end
+        questTextCache={panel=panel,at=now,values=values}
+    end
+    local wanted=normalizeQuestText(questName)
+    for _,value in ipairs(questTextCache.values) do
+        if value==wanted or value:find(wanted,1,true) then return true end
     end
     return false
 end
@@ -1110,6 +1137,26 @@ local function autoStoryStep()
     else
         ctx.koichiSuitcaseTurnInActive=nil
         ctx.koichiSuitcaseRetryLogged=nil
+    end
+
+    -- A dialogue confirmed in this session authorizes the next dialogue-only
+    -- gang handoff even while the previous objective label is fading out.
+    -- Never override a live combat/money objective, a pending delivery, or a later stage.
+    local gangNextIndex=activeStoryIndex+1
+    if not ctx.storyPreviouslyCompleted and activeStoryIndex>=5 and activeStoryIndex<=9
+        and ctx.gangConfirmedSource==ctx.storySource
+        and storyIndex(ctx.storySource)==activeStoryIndex
+        and not mappedCombatQuest and not hasKoichiSuitcase
+        and not (backpack and backpack:FindFirstChild("Lighter"))
+        and not (character and character:FindFirstChild("Lighter"))
+        and (not objectiveStoryIndex or objectiveStoryIndex<=gangNextIndex) then
+        local nextSource="Storyline #"..tostring(gangNextIndex)
+        local retryAt=ctx.storyDialogueRetryAfter and ctx.storyDialogueRetryAfter[nextSource] or 0
+        if os.clock()>=(tonumber(retryAt) or 0) then
+            moduleLog("INFO","[AutoPrestige][GangHandoff] Confirmed "..ctx.storySource.." -> "..nextSource)
+        end
+        storyDialogue(nextSource)
+        return true
     end
 
     -- Recover cleanly when the executor/runtime is restarted mid-story. Only

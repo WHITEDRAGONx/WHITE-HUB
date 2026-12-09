@@ -1,4 +1,4 @@
--- REVISION: c1656058fe866f31004852cba80d0ee9bab3dc21cbe2c12d6dadd1d412406c0d
+-- REVISION: f00ae85e905f204c0906eb8f2dd191ad17fbf26b9dc50a7934665a5ecc6596f1
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -9,6 +9,7 @@ local task=setmetatable({
 },{__index=rawTask})
 -- BEGIN Dialogue
 -- AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES
+-- AP-STORY-20261208-R21-GANG-HANDOFF
 local Dialogue = (function()
 -- Scoped reuse of WHITE HUB's verified Stand dialogue primitives; Merchant untouched.
 local Driver={}
@@ -612,7 +613,7 @@ function Driver:ResolveStory(npc)
     if not index then return nil,"invalid Storyline index" end
     local root=ReplicatedStorage:FindFirstChild("Dialogue")
     local definition=root and root:FindFirstChild(npc)
-    local live=findLiveStoryModel(npc)
+    local live=not definition and findLiveStoryModel(npc) or nil
     local summary={
         "ReplicatedStorage.Dialogue="..(definition and definition:GetFullName() or (root and "no exact child" or "root missing")),
         "Workspace.Dialogues="..(live and live:GetFullName() or "no matching model"),
@@ -643,7 +644,7 @@ function Driver:Run(ctx,npc,options,confirmed,label,returnOnUnconfirmedClose)
     local storyIndex=npc:match("^Storyline #(%d+)$")
     local storyDefinitionRoot=ReplicatedStorage:FindFirstChild("Dialogue")
     local storyTarget=storyIndex and storyDefinitionRoot and storyDefinitionRoot:FindFirstChild(npc)
-    local liveStoryTarget=storyIndex and findLiveStoryModel(npc)
+    local liveStoryTarget=storyIndex and not storyTarget and findLiveStoryModel(npc)
     local namedDialogueTarget,namedDialogueRootName,namedDialogueResolvedName,namedDialogueSearch=nil,nil,nil,nil
     if not storyIndex then
         namedDialogueTarget,namedDialogueRootName,namedDialogueResolvedName,namedDialogueSearch=
@@ -657,6 +658,8 @@ function Driver:Run(ctx,npc,options,confirmed,label,returnOnUnconfirmedClose)
 
     currentContext=ctx; ctx:Check()
     ctx.pending={name=label or npc,npc=npc,confirmed=confirmed}
+    local creditCharacter=player.Character
+    ctx:BindGangQuestCredit(creditCharacter and creditCharacter:FindFirstChild("RemoteEvent"))
 
     -- Numbered YBA story NPCs use the exact RemoteEvent payload observed in
     -- RemoteSpy: PromptTriggered + ReplicatedStorage.Dialogue["Storyline #N"].
@@ -850,7 +853,7 @@ local function readTransfer()
     return decoded and validTransferRecord(record) and record or nil
 end
 
-local AP_RUNTIME_BUILD='AP-STORY-20261201-R20-REDEEMED-CONSUMABLE-ALIASES'
+local AP_RUNTIME_BUILD='AP-STORY-20261208-R21-GANG-HANDOFF'
 local function buildQueuedTransferLoader(record)
     local q=string.format
     local lines={
@@ -976,6 +979,41 @@ function Context:Fire(remote,...)
     end
     remote:FireServer(...)
 end
+-- Observe only matching quest-credit messages on the current character, without
+-- depending on WHITE SPY or installing a global hook. One listener per character.
+local GANG_QUEST_CREDIT={
+    ["Storyline #5"]="give giorno the lighter",
+    ["Storyline #6"]="meet fugo",
+    ["Storyline #7"]="meet mista",
+    ["Storyline #8"]="meet narancia",
+    ["Storyline #9"]="meet abbacchio",
+}
+function Context:BindGangQuestCredit(remote)
+    local pending=self.pending
+    if not pending or not GANG_QUEST_CREDIT[pending.npc] or not remote then return end
+    if self.gangCreditRemote==remote and self.gangCreditConnection then return end
+    if self.gangCreditConnection then
+        pcall(function() self.gangCreditConnection:Disconnect() end)
+        self.gangCreditConnection=nil
+    end
+    local ok,connection=pcall(function()
+        return remote.OnClientEvent:Connect(function(kind,reward)
+            if kind~="Quest Completed" or type(reward)~="table" then return end
+            local activePending=self.pending
+            local expected=activePending and GANG_QUEST_CREDIT[activePending.npc]
+            if expected and type(reward.Quest)=="string" and reward.Quest:lower()==expected
+                and self:Active() and player().Character==remote.Parent then
+                activePending.gangQuestCredit=true
+                self.storyObjectiveCache=nil
+            end
+        end)
+    end)
+    if ok and connection then
+        self.gangCreditRemote=remote
+        self.gangCreditConnection=connection
+        self.connections[#self.connections+1]=connection
+    end
+end
 function Context:Spawn(callback,...)
     if not self:Active() then return end
     self.tasks=self.tasks+1; local args=table.pack(...)
@@ -1059,6 +1097,11 @@ function Context:StoryObjective()
     local pg=p and p:FindFirstChild('PlayerGui')
     if not pg then return nil,nil end
     local lastSource=tostring(self.storySource or "")
+    local now=os.clock()
+    local cached=self.storyObjectiveCache
+    if cached and cached.pg==pg and cached.source==lastSource and now-cached.at<0.12 then
+        return cached.objective,cached.mapped
+    end
     local bestObjective,bestSource=nil,nil
     local bestIndex,bestPriority=-1,-1
 
@@ -1082,10 +1125,14 @@ function Context:StoryObjective()
         end
     end
 
-    for _,object in ipairs(pg:GetDescendants()) do
+    -- Do not scan the hub's own console/log labels as if they were game quests.
+    -- Inspect only game GUI roots, and do ancestor checks only for relevant text.
+    for _,root in ipairs(pg:GetChildren()) do
+        if not root.Name:lower():match("^whitehub") and root.Name~="DialogueGui" then
+        for _,object in ipairs(root:GetDescendants()) do
         if object:IsA('TextLabel') or object:IsA('TextButton') then
             local value=normalizeStoryObjective(object.Text)
-            if value~="" then
+            if value~="" and (hasTalkVerb(value) or hasAny(value,{"defeat","suitcase","lighter","collect $5,000"})) then
                 local node=object
                 local isVisible=true
                 while node and node~=pg do
@@ -1174,6 +1221,9 @@ function Context:StoryObjective()
         end
     end
 
+        end
+    end
+    self.storyObjectiveCache={pg=pg,source=lastSource,at=now,objective=bestObjective,mapped=bestSource}
     return bestObjective,bestSource
 end
 
@@ -1260,7 +1310,7 @@ local STORY_CYCLE_FIELDS={
     'storyObjective','lastIgnoredStoryObjective','storyDialogueRetryAfter','storyDialogueCooldownLogged',
     'vampireQuestQuestConfirmed','lastVampireQuestAttemptAt','lastPostDiavoloRecoveryAt',
     'lastPostGhiaccioRecoveryAt','lastRemoteAuditStoryState','lastMoneyQuestStaleLog','storyStart',
-    'storyCompletedRemoteAt','creditsResetDone',
+    'storyCompletedRemoteAt','creditsResetDone','gangConfirmedSource','storyObjectiveCache',
     'lucaDefeated','lucaTurnedIn','bucciaratiDefeated','bucciaratiTurnedIn',
     'pesciDefeated','pesciTurnedIn',
 }
