@@ -1,4 +1,4 @@
--- REVISION: 008f84427e2377be47daca206fb2f2079b4b3c58793f2fe782db19f913f9ff95
+-- REVISION: ece1a5bec7e8103e40d197bf157b915014c7a029b3e18f29136a551a74648abe
 -- WHITE HUB AutoPrestige compatibility header
 -- AP-STORY-20261129-R19-PESCI-STALE-OBJECTIVE-GUARD
 -- Legacy compatibility marker for cached Main.lua builds that still validate R10.20:
@@ -1191,12 +1191,12 @@ local function autoStoryStep()
         return true
     end
 
-    -- New Storyline cycle: nothing confirmed yet in this Prestige cycle, no quest evidence and Level < 10.
+    -- New Storyline cycle: nothing confirmed yet in this Prestige cycle, no story quest evidence (a finished counter is ignored) and Level < 10.
     -- Giorno #1 (Security Guards) is the first mission; see startStoryCycle for the interaction/confirmation.
     local storyStartCandidate=not ctx.storyPreviouslyCompleted and ctx.storySource==nil
         and (tonumber(ctx.storyHighWaterIndex) or 0)==0 and storyLevel<10
         and not knownStoryQuest and not mappedCombatQuest and not talkObjective
-        and not hasLighter and not isSecurityQuest and questMaxProgress==0
+        and not hasLighter and not isSecurityQuest and (questMaxProgress==0 or questComplete)
     if storyStartCandidate then
         startStoryCycle()
         return true
@@ -1281,7 +1281,7 @@ local function autoStoryStep()
             moduleLog("WARN","[AutoPrestige] Generic Patch counter is not a Storyline objective; ignoring it and waiting for a mapped story task: "
                 ..tostring(reason))
         end
-        ctx:Wait(0.2)
+        ctx:Wait(source and 0.2 or 3)
         return true
     end
 
