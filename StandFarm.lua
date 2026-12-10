@@ -122,7 +122,7 @@ local function sameOrderedNames(a, b)
 end
 
 -- Official Trading Tier List v1.81 is the source of truth for Stand Farm protection.
--- Unlisted skins return nil and remain conservatively protected when Keep Valuable Skin is ON.
+-- Unlisted skins and unranked variants return nil; nil is NOT a valuable tier.
 local function valuableSkinClass(skin, stand)
     if not catalog or type(catalog.IsValuableSkin)~="function" then return nil end
     local ok,value=pcall(catalog.IsValuableSkin,catalog,skin,stand)
@@ -286,7 +286,7 @@ local function notifyStorageWebhook(kind, checkpoint, slotLabel)
         elapsed = counters.elapsed,
         reason = verified
             and ("Manual transfer verified in " .. tostring(slotLabel))
-            or "Valuable or unclassified skin detected; manual storage is required before another roll",
+            or "Valuable A-tier+ or Keep Any Shiny skin detected; manual storage is required before another roll",
         manual_storage_required = not verified,
         manual_storage_verified = verified,
         manual_storage_slot = slotLabel,
@@ -616,10 +616,11 @@ local function shouldReplace(stand, char, token)
         local keepAnyShiny = config:Get("StandFarmKeepAnyShiny") == true
         local keepValuable = config:Get("StandFarmKeepValuableSkin") ~= false
         local protectAny = keepAnyShiny
-        local protectValuable = keepValuable and classification ~= false
+        -- Only an explicit A/S/S+ classification is valuable. Unknown/unranked
+        -- variants must remain eligible for replacement instead of stopping the farm.
+        local protectValuable = keepValuable and classification == true
         if protectAny or protectValuable then
-            local detail = protectAny and "shiny skin (Keep Any Shiny)"
-                or (classification == true and "valuable A-tier+ skin" or "unclassified skin")
+            local detail = protectAny and "shiny skin (Keep Any Shiny)" or "valuable A-tier+ skin"
             if not manualStorageCheckpoint then
                 manualStorageCheckpoint = {
                     stand = stand,
