@@ -416,44 +416,6 @@ local function finishStandFarmCombat(token, reason)
     end
 end
 
-local function startDioHeavenCombat()
-    if not _config or _config:Get("DioHeavenFarmEnabled")~=true then
-        return nil,"DIO Heaven Farm is disabled"
-    end
-    if isRunning or activeMode~=nil then
-        return nil,("CombatFarm busy (mode=%s running=%s tasks=%s)")
-            :format(tostring(activeMode),tostring(isRunning),tostring(outstandingTasks))
-    end
-    local modules=_G.WhiteHubModules
-    if modules and modules.AutoPrestigeRuntime and modules.AutoPrestigeRuntime:IsBusy() then
-        return nil,"Auto Prestige pending"
-    end
-    runId=runId+1
-    local token=runId
-    stopRequested=false
-    activeMode="DioHeaven"
-    isRunning=true
-    pauseItemFarmForCombat()
-    moduleLog("INFO","[CombatFarm][DIO Heaven Farm] Starting direct Jotaro quest-remote and DIO OH loop.")
-    return token
-end
-
-local function finishDioHeavenCombat(token,reason)
-    if token~=runId then return end
-    isRunning=false
-    activeMode=nil
-    stopRequested=false
-    if _movement then
-        pcall(function() _movement:SetNoclip(false) end)
-        pcall(function() _movement:ClearFocus() end)
-        pcall(function() _movement:FixCamera() end)
-    end
-    resumeItemFarmAfterCombat()
-    if reason and reason~="" then
-        moduleLog("INFO","[CombatFarm][DIO Heaven Farm] "..tostring(reason))
-    end
-end
-
 local function standFarmPrompt(promptName)
     local prompt=findQuestPrompt(promptName)
     if prompt then return prompt end
@@ -1003,49 +965,6 @@ end
 
 function CombatFarm:RunStandFarmDialogue(promptName,label)
     return runStandFarmDialogue(promptName,label or promptName)
-end
-
-function CombatFarm:StartDioHeavenFarm()
-    local token,reason=startDioHeavenCombat()
-    if not token then return false,reason end
-    task.spawn(function()
-        local finishReason="DIO Heaven Farm stopped"
-        while isTokenActive(token,"DioHeaven") do
-            local dialogueRoot=ReplicatedStorage:FindFirstChild("Dialogue")
-            local dialogue=dialogueRoot and dialogueRoot:FindFirstChild("Heaven Ascension DIO Quest")
-            local character=Player.Character
-            local remote=character and character:FindFirstChild("RemoteEvent")
-            if not dialogue or not remote or not remote:IsA("RemoteEvent") then
-                moduleLog("WARN","[CombatFarm][DIO Heaven Farm] Jotaro quest dialogue or Character RemoteEvent is not available; retrying.")
-                task.wait(1)
-            else
-                local fired,fireError=pcall(function()
-                    auditedFire(remote,"PromptTriggered",dialogue)
-                end)
-                if not fired then
-                    moduleLog("WARN","[CombatFarm][DIO Heaven Farm] Quest remote failed: "..tostring(fireError))
-                    task.wait(1)
-                else
-                    moduleLog("INFO","[CombatFarm][DIO Heaven Farm] Fired Heaven Ascension DIO Quest remote.")
-                    task.wait(0.45)
-                    local defeated,defeatInfo=defeatOneStandFarmTarget(token,{
-                        "Heaven Ascension DIO","Heaven Ascended DIO",
-                        "DIO (Heaven Ascended)","DIO Heaven Ascension"
-                    },"Heaven Ascension DIO",90,"DioHeaven")
-                    if not isTokenActive(token,"DioHeaven") then break end
-                    if defeated then
-                        moduleLog("INFO","[CombatFarm][DIO Heaven Farm] Heaven Ascension DIO defeated; requesting the next quest.")
-                        task.wait(0.65)
-                    else
-                        moduleLog("WARN","[CombatFarm][DIO Heaven Farm] DIO target was not confirmed: "..tostring(defeatInfo).."; retrying quest remote.")
-                        task.wait(2)
-                    end
-                end
-            end
-        end
-        if token==runId then finishDioHeavenCombat(token,finishReason) end
-    end)
-    return true,"DIO Heaven Farm started"
 end
 
 function CombatFarm:ExchangeRequiemArrow()
@@ -1736,8 +1655,6 @@ function CombatFarm:Stop()
         goToSafeSpot(tostring(previousMode) .. " Farm disabled")
     elseif previousMode == "StandFarm" then
         goToSafeSpot("Stand Farm progression combat stopped")
-    elseif previousMode == "DioHeaven" then
-        goToSafeSpot("DIO Heaven Farm stopped")
     elseif previousMode == "AutoPrestige" then
         -- Stop invalidates runId, so DefeatTarget's own cleanup is skipped. Recover the owner from
         -- the under-target position; forced so the 0.75s throttle cannot skip it. NPC/Quest unchanged.
@@ -1783,7 +1700,6 @@ assert(type(CombatFarm.DefeatStandFarmTarget) == "function", "CombatFarm export 
 assert(type(CombatFarm.RunStandFarmDialogue) == "function", "CombatFarm export missing RunStandFarmDialogue")
 assert(type(CombatFarm.ExchangeRequiemArrow) == "function", "CombatFarm export missing ExchangeRequiemArrow")
 assert(type(CombatFarm.RunMIHFinal) == "function", "CombatFarm export missing RunMIHFinal")
-assert(type(CombatFarm.StartDioHeavenFarm) == "function", "CombatFarm export missing StartDioHeavenFarm")
 assert(type(CombatFarm.Stop) == "function", "CombatFarm export missing Stop")
 assert(type(CombatFarm.IsRunning) == "function", "CombatFarm export missing IsRunning")
 
