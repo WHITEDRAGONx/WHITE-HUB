@@ -108,6 +108,7 @@ local questInfo = {
     ["William Zeppeli [Lvl. 25+]"] = { enemy = "Vampire", autoChoose = true },
     ["Doppio [Lvl. 30+]"] = { enemy = "Dio", autoChoose = true },
     ["Dio [Lvl. 35+]"] = { enemy = "Jotaro", autoChoose = false },
+    ["Heaven Ascension DIO"] = { special = "DIO_HEAVEN", autoChoose = false },
 
     -- Detected level quests which need their own objective/controller mapping.
     ["Darius, The Executioner [Lvl. 20+]"] = { special = "PVP_STAND", autoChoose = false },
@@ -310,7 +311,6 @@ local function ensureStandSummoned(character)
                 or (activeMode=="Quest" and _config:Get("QuestFarmEnabled")==true)
                 or (activeMode=="StandFarm" and _config:Get("StandFarmEnabled")==true
                     and (_config:Get("StandFarmAutoRequiem")==true or _config:Get("StandFarmAutoMIH")==true))
-                or (activeMode=="DioHeaven" and _config:Get("DioHeavenFarmEnabled")==true)
                 or (activeMode=="AutoPrestige" and _config:Get("AutoPrestige")==true
                     and env.AutoPrestigeEnabled==true)
                 or activeMode=="PlayerTarget")
