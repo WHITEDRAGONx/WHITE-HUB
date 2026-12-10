@@ -791,6 +791,68 @@ runPromptDialogueFast = function(prompt, token, isComplete, waitTimeout, label, 
     return finishDialogue(false, tostring(info or (label .. " local route failed")))
 end
 
+local DIO_HEAVEN_NPC_ALIASES = {
+    "Heaven Ascension DIO",
+    "Heaven Ascended DIO",
+    "DIO (Heaven Ascended)",
+    "DIO Heaven Ascension",
+}
+
+local function runDioHeavenQuest(token)
+    local dialogueRoot = ReplicatedStorage:FindFirstChild("Dialogue")
+    local questDialogue = dialogueRoot and dialogueRoot:FindFirstChild("Heaven Ascension DIO Quest")
+    local character = Player.Character
+    local remote = character and character:FindFirstChild("RemoteEvent")
+
+    if not questDialogue or not remote or not remote:IsA("RemoteEvent") then
+        moduleLog("WARN", "[CombatFarm][Quest][DIO OH] Jotaro quest dialogue or Character RemoteEvent is unavailable.")
+        return false
+    end
+
+    local fired, fireError = pcall(function()
+        auditedFire(remote, "PromptTriggered", questDialogue)
+    end)
+    if not fired then
+        moduleLog("WARN", "[CombatFarm][Quest][DIO OH] Jotaro quest remote failed: " .. tostring(fireError))
+        return false
+    end
+
+    moduleLog("INFO", "[CombatFarm][Quest][DIO OH] Fired Heaven Ascension DIO quest remote; searching for the boss.")
+    if not waitToken(0.45, token, "Quest") then return false end
+
+    local deadline = tick() + 90
+    local nextLog = tick() + 20
+    local target, source = getClosestNPCByAliases(DIO_HEAVEN_NPC_ALIASES)
+    while isTokenActive(token, "Quest") and not target and tick() < deadline do
+        if tick() >= nextLog then
+            nextLog = tick() + 20
+            moduleLog("INFO", "[CombatFarm][Quest][DIO OH] Waiting for a live Heaven Ascension DIO model.")
+        end
+        task.wait(0.25)
+        target, source = getClosestNPCByAliases(DIO_HEAVEN_NPC_ALIASES)
+    end
+
+    if not isTokenActive(token, "Quest") then return false end
+    if not target then
+        moduleLog("WARN", "[CombatFarm][Quest][DIO OH] No live Heaven Ascension DIO model matched the known aliases within 90 seconds.")
+        return false
+    end
+
+    local targetName = tostring(target.Name)
+    moduleLog("INFO", "[CombatFarm][Quest][DIO OH] Boss confirmed: " .. targetName .. " | source=" .. tostring(source or "unknown"))
+    local ok, defeated = pcall(killTarget, targetName, token, nil, target)
+    if not ok then
+        moduleLog("ERROR", "[CombatFarm][Quest][DIO OH] Shared combat routine failed: " .. tostring(defeated))
+        return false
+    end
+    if defeated == true then
+        moduleLog("INFO", "[CombatFarm][Quest][DIO OH] Heaven Ascension DIO defeated.")
+        return true
+    end
+    moduleLog("WARN", "[CombatFarm][Quest][DIO OH] Shared combat routine did not confirm the defeat.")
+    return false
+end
+
 local function runQuestFarm(token)
     local autoChoose = _config:Get("AutoChooseQuest")
     if autoChoose then
@@ -808,6 +870,10 @@ local function runQuestFarm(token)
     if not data then
         moduleLog("WARN", "[CombatFarm] Quest was detected by the UI but its objective is not mapped yet: " .. tostring(currentQuest))
         return false
+    end
+    if data.special == "DIO_HEAVEN" then
+        moduleLog("INFO", "[CombatFarm][Quest] Running Heaven Ascension DIO as a Quest Farm objective.")
+        return runDioHeavenQuest(token)
     end
     if data.special then
         moduleLog("WARN", "[CombatFarm] Special quest is visible but not automated yet: " .. tostring(currentQuest) .. " (" .. tostring(data.special) .. ").")
