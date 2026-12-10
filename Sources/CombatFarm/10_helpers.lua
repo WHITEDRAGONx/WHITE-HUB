@@ -173,6 +173,16 @@ local function isTokenActive(token, expectedMode)
                 return false
             end
         end
+        if activeMode == "DioHeaven" then
+            if _config:Get("DioHeavenFarmEnabled")~=true
+                or _config:Get("FarmEnabled")==true
+                or _config:Get("NPCFarmEnabled")==true
+                or _config:Get("QuestFarmEnabled")==true
+                or _config:Get("AutoPrestige")==true
+                or _config:Get("StandFarmEnabled")==true then
+                return false
+            end
+        end
         if activeMode == "PlayerTarget" then
             -- Another character-controlling worker was enabled: end the target lock.
             if _config:Get("NPCFarmEnabled")==true or _config:Get("QuestFarmEnabled")==true
@@ -712,7 +722,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         questFinishedNow = ((maxProgress or 0) > 0 and (progress or 0) >= (maxProgress or 0))
     end
 
-    if killed and targetKind ~= "Player" and activeMode ~= "StandFarm"
+    if killed and targetKind ~= "Player" and activeMode ~= "StandFarm" and activeMode ~= "DioHeaven"
         and token == runId and isTokenActive(token) and not questFinishedNow then
         local nextTarget = getClosestNPC(targetName, target)
         local nextHRP = nextTarget and nextTarget:FindFirstChild("HumanoidRootPart")

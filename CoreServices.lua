@@ -1,4 +1,4 @@
--- REVISION: 00f7a2fd0b58fa90f19485a4c6c064718e7613ca1de89fe20fd318179b951c83
+-- REVISION: 9762db30e9df72d8c1fbdbd729efe0b92262ae90a2aa95a8fa4a02b994dc92c1
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -80,6 +80,7 @@ local Defaults = {
     StandFarmEnabled = false,
     StandFarmAutoRequiem = false,
     StandFarmAutoMIH = false,
+    DioHeavenFarmEnabled = false,
     StandFarmConsumables = {"Mysterious Arrow", "Rib Cage of The Saint's Corpse"},
     StandFarmUseLuckyArrow = false, -- Explicit opt-in; selected Lucky Arrows cannot be consumed without authorization.
     StandFarmKeepValuableSkin = true, -- Preserve A-tier+ community value skins; unknown names fail safe.
@@ -162,7 +163,8 @@ local function ApplyDefaults(data)
     if type(data.FarmEnabled) ~= "boolean" then data.FarmEnabled = false end
     if type(data.EventItemsFarmEnabled) ~= "boolean" then data.EventItemsFarmEnabled = false end
     if data.FarmEnabled == true or data.AutoPrestige == true or data.StandFarmEnabled == true
-        or data.QuestFarmEnabled == true or data.NPCFarmEnabled == true then
+        or data.QuestFarmEnabled == true or data.NPCFarmEnabled == true
+        or data.DioHeavenFarmEnabled == true then
         data.EventItemsFarmEnabled = false
     end
     if type(data.HalloweenRewardCategory) ~= "string" then data.HalloweenRewardCategory = Defaults.HalloweenRewardCategory end
@@ -171,6 +173,7 @@ local function ApplyDefaults(data)
     if type(data.SellItems) ~= "table" then data.SellItems = {} end
     if type(data.StandFarmAutoRequiem) ~= "boolean" then data.StandFarmAutoRequiem = false end
     if type(data.StandFarmAutoMIH) ~= "boolean" then data.StandFarmAutoMIH = false end
+    if type(data.DioHeavenFarmEnabled) ~= "boolean" then data.DioHeavenFarmEnabled = false end
     if type(data.StandFarmUseLuckyArrow) ~= "boolean" then data.StandFarmUseLuckyArrow = false end
     if type(data.StandFarmKeepValuableSkin) ~= "boolean" then data.StandFarmKeepValuableSkin = true end
     if type(data.StandFarmKeepAnyShiny) ~= "boolean" then data.StandFarmKeepAnyShiny = false end

@@ -310,6 +310,7 @@ local function ensureStandSummoned(character)
                 or (activeMode=="Quest" and _config:Get("QuestFarmEnabled")==true)
                 or (activeMode=="StandFarm" and _config:Get("StandFarmEnabled")==true
                     and (_config:Get("StandFarmAutoRequiem")==true or _config:Get("StandFarmAutoMIH")==true))
+                or (activeMode=="DioHeaven" and _config:Get("DioHeavenFarmEnabled")==true)
                 or (activeMode=="AutoPrestige" and _config:Get("AutoPrestige")==true
                     and env.AutoPrestigeEnabled==true)
                 or activeMode=="PlayerTarget")

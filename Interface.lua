@@ -1,4 +1,4 @@
--- REVISION: fbb055e7552388f5cb8740bd306ef5f275f2f867c523768e081dbe930120696e
+-- REVISION: b9e07291cea27630ab4c38b61ca4e1109fade78d06b5a960812a6586737b3b06
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2562,6 +2562,60 @@ function UI:Create()
             -- The progression is automatic: no Made in Heaven target/skin selection
             -- is required, and the running Stand Farm reads this flag live.
             if _config then _config:Set("StandFarmAutoMIH", enabled) end
+        end)
+
+    local dioHeavenInfo=UI:AddLabel(FarmPage,
+        "Directly requests the Heaven Ascension DIO quest from Jotaro's remote, then repeatedly defeats Heaven Ascension DIO. No dimension, location or Auto MIH checks.")
+    dioHeavenInfo.TextWrapped=true
+    dioHeavenInfo.Size=UDim2.new(1,-4,0,38)
+    dioHeavenInfo.TextYAlignment=Enum.TextYAlignment.Top
+    MakeToggle(FarmPage,"DIO Heaven Farm",
+        _config and _config:Get("DioHeavenFarmEnabled")==true,function(enabled)
+            if not _config then return end
+            if enabled then
+                if not stopPrestigeForSwitch("DIO Heaven Farm",true) then
+                    _config:Set("DioHeavenFarmEnabled",false)
+                    UI:SetToggleValue("DIO Heaven Farm",false)
+                    return
+                end
+                if _standFarm and _standFarm:IsRunning() then
+                    _standFarm:Stop()
+                end
+                if _config:Get("StandFarmEnabled")==true then
+                    _config:Set("StandFarmEnabled",false)
+                    UI:SetToggleValue("Stand Farm (BETA)",false)
+                end
+                _config:SetMany({
+                    DioHeavenFarmEnabled=true,
+                    NPCFarmEnabled=false,
+                    QuestFarmEnabled=false,
+                    EventItemsFarmEnabled=false,
+                    AutoPrestige=false,
+                })
+                if _farm and _farm.WaitForCollection then _farm:WaitForCollection(3) end
+                if _combatFarm then
+                    local running=_combatFarm:IsRunning()
+                    if running then _combatFarm:Stop() end
+                    local callOk,started,startReason=pcall(function()
+                        return _combatFarm:StartDioHeavenFarm()
+                    end)
+                    if not callOk or not started then
+                        _config:Set("DioHeavenFarmEnabled",false)
+                        UI:SetToggleValue("DIO Heaven Farm",false)
+                        UI:ShowPopup("DIO Heaven Farm could not start: "..tostring(callOk and startReason or started),5)
+                    end
+                else
+                    _config:Set("DioHeavenFarmEnabled",false)
+                    UI:SetToggleValue("DIO Heaven Farm",false)
+                    UI:ShowPopup("CombatFarm module is unavailable.",5)
+                end
+            else
+                _config:Set("DioHeavenFarmEnabled",false)
+                if _combatFarm then
+                    local running,mode=_combatFarm:IsRunning()
+                    if running and mode=="DioHeaven" then _combatFarm:Stop() end
+                end
+            end
         end)
     local requiemExceptionInfo = UI:AddLabel(FarmPage,
         "Crazy Diamond Requiem has a separate Suno quest (healing, criminals, villain-Stand players and Yoshikage Kira). This automation will not consume an arrow for that path.")
