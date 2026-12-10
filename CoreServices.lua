@@ -1392,7 +1392,9 @@ function Webhook:SendStandFarmResult(result)
     elseif type(rawSkin) == "string" and rawSkin ~= "" then
         local ok, info = false, nil
         if _skinCatalog and type(_skinCatalog.GetSkinInfo) == "function" then
-            ok, info = pcall(_skinCatalog.GetSkinInfo, _skinCatalog, rawSkin, result.stand)
+            -- The game displays Six Pistols; the tier catalog uses Sex Pistols.
+            local catalogStand = result.stand == "Six Pistols" and "Sex Pistols" or result.stand
+            ok, info = pcall(_skinCatalog.GetSkinInfo, _skinCatalog, rawSkin, catalogStand)
         end
         if ok and type(info) == "table" then
             skinName = info.name or rawSkin
