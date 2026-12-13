@@ -1,4 +1,4 @@
--- REVISION: 88a6a10cc2b69a06cd5e0638d4f352d45ec0e003716422ed0c06141aa54b20e4
+-- REVISION: e752b2ab6339a46ea17b3579937dd6569c1143547e5a2c52560d39170fa6d75f
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1633,18 +1633,24 @@ local function applyRemoteControl(modules, payload, device)
 
     local states = payload.states
     if type(states) ~= "table" then return false, "Remote-control states are missing" end
-    local target, enabledCount = nil, 0
     for _, key in ipairs({"item", "stand", "prestige", "quest", "npc"}) do
         if type(states[key]) ~= "boolean" then
             return false, "Invalid remote-control value for " .. key
         end
-        if states[key] then
-            enabledCount = enabledCount + 1
-            target = key
-        end
     end
-    if enabledCount > 1 then
-        return false, "Conflicting remote systems; only one farm mode may be enabled per account"
+
+    -- These are the real WHITE HUB ownership rules:
+    -- Item Farm can coexist with Quest or NPC (CombatFarm pauses and resumes it).
+    -- Quest and NPC cannot run together. Stand Farm and Auto Prestige each own
+    -- character progression and conflict with every other farm mode.
+    if states.stand and (states.item or states.prestige or states.quest or states.npc) then
+        return false, "Stand Farm conflicts with the other farm modes"
+    end
+    if states.prestige and (states.item or states.stand or states.quest or states.npc) then
+        return false, "Auto Prestige conflicts with the other farm modes"
+    end
+    if states.quest and states.npc then
+        return false, "Quest Farm and NPC Farm cannot run together"
     end
     if remoteApplyBusy then return false, "A remote-control update is already being applied" end
     remoteApplyBusy = true
@@ -1656,69 +1662,84 @@ local function applyRemoteControl(modules, payload, device)
         local prestige = modules.AutoPrestigeRuntime
 
         local combatRunning, combatMode = combat:IsRunning()
-        if combatRunning and combatMode == "PlayerTarget" and target ~= nil then
+        local needsMovementMode = states.stand or states.prestige or states.quest or states.npc
+        if combatRunning and combatMode == "PlayerTarget" and needsMovementMode then
             return false, "Player Target is active; remote farm switching was deferred"
         end
 
         local prestigeStatus = prestige:GetStatus()
-        local keepPrestige = target == "prestige" and prestigeStatus.running == true
-        local keepStand = target == "stand" and stand:IsRunning() == true
-        local keepCombat = (target == "quest" and combatRunning and combatMode == "Quest")
-            or (target == "npc" and combatRunning and combatMode == "NPC")
+        local keepPrestige = states.prestige and prestigeStatus.running == true
+        local keepStand = states.stand and stand:IsRunning() == true
+        local keepQuest = states.quest and combatRunning and combatMode == "Quest"
+        local keepNPC = states.npc and combatRunning and combatMode == "NPC"
 
-        if target == "prestige" and not keepPrestige and prestige:IsBusy() then
+        if states.prestige and not keepPrestige and prestige:IsBusy() then
             return false, "Auto Prestige has unresolved work; remote start was deferred"
         end
 
-        if target ~= "prestige"
+        if not states.prestige
             and (config:Get("AutoPrestige") == true or prestigeStatus.running == true or prestige:IsBusy()) then
             prestige:Stop("Stopped by Discord remote control")
         end
 
-        if target ~= "stand"
+        if not states.stand
             and (config:Get("StandFarmEnabled") == true or stand:IsRunning() == true) then
             stand:Stop()
         end
 
         combatRunning, combatMode = combat:IsRunning()
-        if combatRunning and combatMode ~= "PlayerTarget" then
-            local keepMode = (target == "quest" and combatMode == "Quest")
-                or (target == "npc" and combatMode == "NPC")
-                or (target == "stand" and combatMode == "StandFarm")
-                or (target == "prestige" and combatMode == "AutoPrestige")
-            if not keepMode then combat:Stop() end
+        if combatRunning then
+            local shouldStopCombat =
+                (combatMode == "Quest" and not states.quest)
+                or (combatMode == "NPC" and not states.npc)
+                or (combatMode == "StandFarm" and not states.stand)
+                or (combatMode == "AutoPrestige" and not states.prestige)
+            if shouldStopCombat then combat:Stop() end
         end
 
         config:SetMany({
-            FarmEnabled = target == "item",
-            StandFarmEnabled = target == "stand" and keepStand,
-            AutoPrestige = target == "prestige" and keepPrestige,
-            QuestFarmEnabled = target == "quest",
-            NPCFarmEnabled = target == "npc",
+            StandFarmEnabled = states.stand and keepStand or false,
+            AutoPrestige = states.prestige and keepPrestige or false,
+            QuestFarmEnabled = states.quest,
+            NPCFarmEnabled = states.npc,
         })
 
-        if target == "stand" and not keepStand then
+        local itemSet, itemReason = combat:SetItemFarmIntent(states.item)
+        if itemSet ~= true then
+            return false, itemReason or "Could not update Item Farm intent"
+        end
+
+        if states.stand and not keepStand then
             local started, startReason = stand:Start()
             if started ~= true then
                 return false, startReason or "Stand Farm refused the remote start"
             end
-        elseif target == "prestige" and not keepPrestige then
+        elseif states.prestige and not keepPrestige then
             local started, startReason = prestige:Start()
             if started ~= true then
                 return false, startReason or "Auto Prestige refused the remote start"
             end
-        elseif target == "quest" and not keepCombat then
+        elseif states.quest and not keepQuest then
             combat:StartQuest()
             local running, mode = combat:IsRunning()
             if running ~= true or mode ~= "Quest" then
+                config:Set("QuestFarmEnabled", false)
                 return false, "Quest Farm did not enter the running state"
             end
-        elseif target == "npc" and not keepCombat then
+        elseif states.npc and not keepNPC then
             combat:StartNPC()
             local running, mode = combat:IsRunning()
             if running ~= true or mode ~= "NPC" then
+                config:Set("NPCFarmEnabled", false)
                 return false, "NPC Farm did not enter the running state"
             end
+        end
+
+        -- StartQuest/StartNPC temporarily pause Config.FarmEnabled. Re-apply
+        -- the separate desired Item Farm intent after their pause hook captures it.
+        itemSet, itemReason = combat:SetItemFarmIntent(states.item)
+        if itemSet ~= true then
+            return false, itemReason or "Could not synchronize Item Farm intent"
         end
 
         return true
@@ -1741,8 +1762,13 @@ startPresence = function(modules)
     local runtime = tostring((_runtimeLog and _runtimeLog.RuntimeId) or HttpService:GenerateGUID(false))
     local function snapshot()
         local config = modules.Config
+        local itemIntent = config:Get("FarmEnabled") == true
+        if modules.CombatFarm and type(modules.CombatFarm.GetItemFarmIntent) == "function" then
+            local ok, value = pcall(modules.CombatFarm.GetItemFarmIntent, modules.CombatFarm)
+            if ok then itemIntent = value == true end
+        end
         return {
-            item = config:Get("FarmEnabled") == true,
+            item = itemIntent,
             stand = config:Get("StandFarmEnabled") == true,
             prestige = config:Get("AutoPrestige") == true,
             quest = config:Get("QuestFarmEnabled") == true,

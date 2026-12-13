@@ -1,4 +1,4 @@
--- REVISION: 25552523411ba13237ff4359c2e78f8ea54fbd996dc11aa6084fb5da92713972
+-- REVISION: 4573defcd31c90f9287f51904cc9a9ab5b377b8c6652ebceb9ffe095004bd05d
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2393,6 +2393,25 @@ local function startMode(mode)
 end
 
 
+
+function CombatFarm:GetItemFarmIntent()
+    if itemFarmPausedByCombat then
+        return itemFarmWasEnabled == true
+    end
+    return _config ~= nil and _config:Get("FarmEnabled") == true or false
+end
+
+function CombatFarm:SetItemFarmIntent(enabled)
+    if not _config then return false, "CombatFarm configuration is unavailable" end
+    enabled = enabled == true
+    if itemFarmPausedByCombat then
+        itemFarmWasEnabled = enabled
+        _config:Set("FarmEnabled", false, true)
+        return true
+    end
+    return _config:Set("FarmEnabled", enabled)
+end
+
 function CombatFarm:GetSkillCatalog()
     local standName, _, preset = getStandPreset()
     local source = "generic"
@@ -4055,5 +4074,7 @@ assert(type(CombatFarm.ExchangeRequiemArrow) == "function", "CombatFarm export m
 assert(type(CombatFarm.RunMIHFinal) == "function", "CombatFarm export missing RunMIHFinal")
 assert(type(CombatFarm.Stop) == "function", "CombatFarm export missing Stop")
 assert(type(CombatFarm.IsRunning) == "function", "CombatFarm export missing IsRunning")
+assert(type(CombatFarm.GetItemFarmIntent) == "function", "CombatFarm export missing GetItemFarmIntent")
+assert(type(CombatFarm.SetItemFarmIntent) == "function", "CombatFarm export missing SetItemFarmIntent")
 
 return CombatFarm
