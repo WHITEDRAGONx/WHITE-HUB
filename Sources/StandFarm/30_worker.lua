@@ -362,16 +362,42 @@ local function loop(token, mode)
                     if not stored and needsApproval and slotInfo then
                         do
                             local slotOptions=type(slotInfo[1])=="table"
-                            local approvalSlotInfo=slotInfo
+                            local approvalSlotInfo=not slotOptions and slotInfo or nil
                             local approvalAction,localWon
                             local prompt=false
-                            -- The game popup still handles a single verified low-value
-                            -- slot. Multi-slot destructive choice is deliberately Discord-only.
-                            if not slotOptions and ui and type(ui.ShowStandDecision)=="function" then
+                            if ui and type(ui.ShowStandDecision)=="function" then
                                 local ok,shown=pcall(ui.ShowStandDecision,ui,{
-                                    stand=storeResult.stand,skin=storeResult.skin,swap=slotInfo,
-                                },function(action)
-                                    if active(token) and not approvalAction and (action=="replace_slot" or action=="cancel_store") then
+                                    stand=storeResult.stand,
+                                    skin=storeResult.skin,
+                                    swap=not slotOptions and slotInfo or nil,
+                                    slot_options=slotOptions and slotInfo or nil,
+                                },function(action,selectedSlot)
+                                    if not active(token) or approvalAction then return end
+                                    if action=="replace_slot" and slotOptions then
+                                        local matched
+                                        if type(selectedSlot)=="table" then
+                                            for _,candidate in ipairs(slotInfo) do
+                                                if candidate.slot==selectedSlot.slot
+                                                    and candidate.display==selectedSlot.display
+                                                    and candidate.stand==selectedSlot.stand
+                                                    and candidate.skin==selectedSlot.skin
+                                                    and candidate.text==selectedSlot.text
+                                                    and candidate.tier==selectedSlot.tier
+                                                    and candidate.points==selectedSlot.points then
+                                                    matched=candidate
+                                                    break
+                                                end
+                                            end
+                                        end
+                                        if matched then
+                                            matched.explicit=true
+                                            approvalSlotInfo=matched
+                                            approvalAction,localWon=action,true
+                                        else
+                                            approvalAction,localWon="cancel_store",true
+                                            storeReason="Selected slot did not match the verified storage snapshot; the protected Stand remains equipped"
+                                        end
+                                    elseif action=="replace_slot" or action=="cancel_store" then
                                         approvalAction,localWon=action,true
                                     end
                                 end)
