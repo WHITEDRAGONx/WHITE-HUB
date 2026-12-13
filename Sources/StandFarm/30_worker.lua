@@ -259,7 +259,6 @@ local function loop(token, mode)
                             tier=tier,
                             points=points,
                             -- Pass the local Roblox username explicitly with this decision.
-                            roblox_username=player and player.Name or "Not provided",
                             reason=result.kind=="target_found" and "Selected target"
                                 or (result.any_shiny and "Keep Any Shiny" or "Keep Valuable Skin"),
                         })
