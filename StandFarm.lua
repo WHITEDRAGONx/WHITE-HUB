@@ -1,4 +1,4 @@
--- REVISION: 0aeae28e64ba7da9323fc5c0f282d5cff3f7785e16010fbf22402bf045c16c13
+-- REVISION: 8c00d7810741348f14f3b8fba678b435df952572c5bb1c2abcd8890d1280158a
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2344,7 +2344,7 @@ local function loop(token, mode)
                                     skin_name=storeResult.skin,
                                     tier=tier,
                                     points=points,
-                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped; it is not deleted.",
+                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped, then one Rokakaka removes it so Stand Farm can continue; this permanently removes the old Stand.",
                                 })
                                 if createOk and type(approval)=="table"
                                     and type(approval.decision_id)=="string" then
