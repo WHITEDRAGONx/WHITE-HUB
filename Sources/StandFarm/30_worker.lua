@@ -211,6 +211,18 @@ local function loop(token, mode)
         if not active(token) then break end
         if reason then
             if result and (result.kind=="target_found" or result.kind=="manual_storage_required") then
+                -- Notify Discord immediately when the protected result is found;
+                -- the player must still choose KEEP or DISCARD in the in-game popup.
+                notifyStorageWebhook("stand_found_pending", {
+                    stand=result.stand or stand,
+                    skin=result.skin,
+                    any_shiny=result.any_shiny == true,
+                    valuable=result.valuable == true,
+                    desired_skin=result.desired_skin == true,
+                    reason=result.kind=="target_found" and "Selected Stand/skin target found; waiting for in-game decision"
+                        or (result.any_shiny and "Keep Any Shiny matched; waiting for in-game decision"
+                        or "Keep Valuable Skin matched; waiting for in-game decision"),
+                })
                 local decision=nil
                 local modules=_G.WhiteHubModules
                 local ui=modules and modules.UI
