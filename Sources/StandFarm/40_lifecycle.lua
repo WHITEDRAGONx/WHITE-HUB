@@ -127,9 +127,6 @@ function StandFarm:Start(resumeRecord)
                 manualStorageLastVerified=nil
                 log("INFO","[StandFarm] Equipped Stand/skin changed; evaluating the new result with current protection rules")
             end
-            manualStorageCheckpoint=nil
-            manualStorageLastVerified=nil
-            log("INFO","[StandFarm] Equipped Stand/skin changed; evaluating the new result with current protection rules")
         end
     end
     if dialogueGui() then return false, "Close existing dialogue before starting Stand Farm" end
