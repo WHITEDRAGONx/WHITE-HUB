@@ -274,19 +274,24 @@ local function notifyStorageWebhook(kind, checkpoint, slotLabel)
     if type(url) ~= "string" or url == "" or type(checkpoint) ~= "table" then return end
     local counters = metricSnapshot()
     local verified = kind == "manual_storage_verified"
+    local decisionPending = kind == "stand_found_pending"
     local result = {
         kind = kind,
         mode = "stand",
         consumable = activeConsumable,
         stand = checkpoint.stand,
         skin = checkpoint.skin,
+        any_shiny = checkpoint.any_shiny == true,
+        valuable = checkpoint.valuable == true,
+        desired_skin = checkpoint.desired_skin == true,
         pity = readPity(),
         rolls = counters.rolls or rolls,
         elapsed = counters.elapsed,
-        reason = verified
-            and ("Manual transfer verified in " .. tostring(slotLabel))
-            or "Valuable A-tier+ or Keep Any Shiny skin detected; manual storage is required before another roll",
-        manual_storage_required = not verified,
+        reason = decisionPending and (checkpoint.reason or "Protected Stand/skin found; waiting for in-game decision")
+            or (verified and ("Manual transfer verified in " .. tostring(slotLabel))
+            or "Valuable A-tier+ or Keep Any Shiny skin detected; manual storage is required before another roll"),
+        decision_pending = decisionPending,
+        manual_storage_required = not verified and not decisionPending,
         manual_storage_verified = verified,
         manual_storage_slot = slotLabel,
         pending = pending ~= nil,
