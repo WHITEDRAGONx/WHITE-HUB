@@ -275,19 +275,24 @@ local function notifyStorageWebhook(kind, checkpoint, slotLabel)
     if type(url) ~= "string" or url == "" or type(checkpoint) ~= "table" then return end
     local counters = metricSnapshot()
     local verified = kind == "manual_storage_verified"
+    local decisionPending = kind == "stand_found_pending"
     local result = {
         kind = kind,
         mode = "stand",
         consumable = activeConsumable,
         stand = checkpoint.stand,
         skin = checkpoint.skin,
+        any_shiny = checkpoint.any_shiny == true,
+        valuable = checkpoint.valuable == true,
+        desired_skin = checkpoint.desired_skin == true,
         pity = readPity(),
         rolls = counters.rolls or rolls,
         elapsed = counters.elapsed,
-        reason = verified
-            and ("Manual transfer verified in " .. tostring(slotLabel))
-            or "Valuable A-tier+ or Keep Any Shiny skin detected; manual storage is required before another roll",
-        manual_storage_required = not verified,
+        reason = decisionPending and (checkpoint.reason or "Protected Stand/skin found; waiting for in-game decision")
+            or (verified and ("Manual transfer verified in " .. tostring(slotLabel))
+            or "Valuable A-tier+ or Keep Any Shiny skin detected; manual storage is required before another roll"),
+        decision_pending = decisionPending,
+        manual_storage_required = not verified and not decisionPending,
         manual_storage_verified = verified,
         manual_storage_slot = slotLabel,
         pending = pending ~= nil,
@@ -2152,6 +2157,18 @@ local function loop(token, mode)
         if not active(token) then break end
         if reason then
             if result and (result.kind=="target_found" or result.kind=="manual_storage_required") then
+                -- Notify Discord immediately when the protected result is found;
+                -- the player must still choose KEEP or DISCARD in the in-game popup.
+                notifyStorageWebhook("stand_found_pending", {
+                    stand=result.stand or stand,
+                    skin=result.skin,
+                    any_shiny=result.any_shiny == true,
+                    valuable=result.valuable == true,
+                    desired_skin=result.desired_skin == true,
+                    reason=result.kind=="target_found" and "Selected Stand/skin target found; waiting for in-game decision"
+                        or (result.any_shiny and "Keep Any Shiny matched; waiting for in-game decision"
+                        or "Keep Valuable Skin matched; waiting for in-game decision"),
+                })
                 local decision=nil
                 local modules=_G.WhiteHubModules
                 local ui=modules and modules.UI
