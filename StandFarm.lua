@@ -1,4 +1,4 @@
--- REVISION: 9b344fb16e62fcda21b2a8e9b961f7df9865a2bdd14ba3f9ac48efc4952a9e47
+-- REVISION: f378ae40d4cc64b500227ffe3bfb6605a6118dcf30a49ee09772902282d22bef
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2997,23 +2997,63 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
     end
     local function findButton(root,phrase)
         local target=clean(phrase)
-        local exact,partial={},{}
+        local exactButtons,exactControls,partialButtons={}, {}, {}
+        local function addUnique(list,object)
+            if object and not table.find(list,object) then list[#list+1]=object end
+        end
+        local function belongsToStandPage(object)
+            return object==standsFrame or standsFrame:IsDescendantOf(object)
+        end
         for _,object in ipairs(root:GetDescendants()) do
-            if object:IsA("GuiButton") then
+            if object:IsA("GuiObject") and not belongsToStandPage(object) then
                 local name=clean(object.Name)
                 local body=clean(textBlob(object))
-                if name==target or body==target then
-                    exact[#exact+1]=object
-                elseif body:find(target,1,true) then
-                    partial[#partial+1]=object
+                if object:IsA("GuiButton") then
+                    if name==target or body==target then
+                        addUnique(exactButtons,object)
+                    elseif body:find(target,1,true) or name:find(target,1,true) then
+                        addUnique(partialButtons,object)
+                    end
+                elseif name==target or body==target then
+                    -- Some YBA tabs are a Frame with the click target/text as a
+                    -- child, rather than a TextButton carrying its own label.
+                    addUnique(exactControls,object)
                 end
             end
         end
-        if #exact==1 then return exact[1] end
-        if #exact>1 then return nil,"ambiguous button: "..phrase end
-        if #partial==1 then return partial[1] end
-        if #partial>1 then return nil,"ambiguous button: "..phrase end
-        return nil,"button not found: "..phrase
+        if #exactButtons==1 then return exactButtons[1] end
+        if #exactButtons>1 then return nil,"ambiguous button: "..phrase end
+        if #exactControls==1 then return exactControls[1] end
+        if #exactControls>1 then return nil,"ambiguous control: "..phrase end
+        if #partialButtons==1 then return partialButtons[1] end
+        if #partialButtons>1 then return nil,"ambiguous button: "..phrase end
+
+        -- Resolve a text-only tab label to its nearest clickable ancestor.
+        local textControls={}
+        for _,object in ipairs(root:GetDescendants()) do
+            if (object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox"))
+                and clean(object.Text)==target then
+                local node=object
+                while node and node~=root do
+                    if node:IsA("GuiButton") then
+                        addUnique(textControls,node)
+                        break
+                    end
+                    if node~=object and node:IsA("GuiObject") then
+                        local activeNode=false
+                        pcall(function() activeNode=node.Active or node.Selectable end)
+                        if activeNode then
+                            addUnique(textControls,node)
+                            break
+                        end
+                    end
+                    node=node.Parent
+                end
+            end
+        end
+        if #textControls==1 then return textControls[1] end
+        if #textControls>1 then return nil,"ambiguous text control: "..phrase end
+        return nil,"button/control not found: "..phrase
     end
     local function activateButton(button)
         if not button or not button.Parent then return false,"button disappeared" end
@@ -3069,34 +3109,102 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
     end
 
     local function slotButtonFor(index)
-        local wanted="slot "..tostring(index)
+        local number=tostring(index)
+        local wanted="slot "..number
+        local compact="slot"..number
         local matches={}
+        local function addUnique(object)
+            if object and not table.find(matches,object) then matches[#matches+1]=object end
+        end
+        local function hasSlotLabel(value)
+            local body=clean(value)
+            return body:match("^"..wanted.."%s")~=nil
+                or body:match("^"..compact.."%s")~=nil
+                or body:find(wanted,1,true)~=nil
+                or body:find(compact,1,true)~=nil
+        end
+        local function slotCount(value)
+            local body=clean(value)
+            local count=0
+            for i=1,3 do
+                if body:find("slot "..tostring(i),1,true)
+                    or body:find("slot"..tostring(i),1,true) then count=count+1 end
+            end
+            return count
+        end
+        local function overlaps(a,b)
+            if not a or not b then return false end
+            local ap,as,bp,bs=a.AbsolutePosition,a.AbsoluteSize,b.AbsolutePosition,b.AbsoluteSize
+            return ap.X<bp.X+bs.X and ap.X+as.X>bp.X
+                and ap.Y<bp.Y+bs.Y and ap.Y+as.Y>bp.Y
+        end
+        local function resolveLabel(label)
+            local cursor=label
+            while cursor and cursor~=standsFrame do
+                if cursor:IsA("GuiButton") then return cursor end
+                cursor=cursor.Parent
+            end
+            cursor=label.Parent
+            while cursor and cursor~=standsFrame do
+                if cursor:IsA("GuiObject") then
+                    local body=clean(textBlob(cursor))
+                    if hasSlotLabel(body) and slotCount(body)<=1 then
+                        local contained={}
+                        for _,child in ipairs(cursor:GetDescendants()) do
+                            if child:IsA("GuiButton") and visible(child,hud)
+                                and child.AbsoluteSize.X>0 and child.AbsoluteSize.Y>0
+                                and overlaps(child,label) then
+                                addUnique(contained,child)
+                            end
+                        end
+                        if #contained==1 then return contained[1] end
+                        if #contained>1 then return nil end
+                        if visible(cursor,hud) and cursor.AbsoluteSize.X>0 and cursor.AbsoluteSize.Y>0 then
+                            return cursor
+                        end
+                    end
+                end
+                cursor=cursor.Parent
+            end
+            return nil
+        end
+
         for _,object in ipairs(standsFrame:GetDescendants()) do
-            if object:IsA("GuiButton") then
-                local body=clean(textBlob(object))
+            if object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
+                local label=clean(object.Text)
+                if hasSlotLabel(label) and not label:find("purchase new slot",1,true)
+                    and not label:find("unlock",1,true) then
+                    addUnique(resolveLabel(object))
+                end
+            end
+            if object:IsA("GuiObject") then
                 local name=clean(object.Name)
-                local hasSlot=body:find(wanted,1,true)~=nil
-                    or name==("slot"..tostring(index)) or name==wanted
-                if hasSlot and not body:find("purchase new slot",1,true)
-                    and not body:find("unlock",1,true) then
-                    matches[#matches+1]=object
+                if name==compact or name==wanted then
+                    if visible(object,hud) and object.AbsoluteSize.X>0 and object.AbsoluteSize.Y>0 then
+                        if object:IsA("GuiButton") then
+                            addUnique(object)
+                        else
+                            local buttons={}
+                            for _,child in ipairs(object:GetDescendants()) do
+                                if child:IsA("GuiButton") and visible(child,hud)
+                                    and child.AbsoluteSize.X>0 and child.AbsoluteSize.Y>0 then
+                                    addUnique(buttons,child)
+                                end
+                            end
+                            if #buttons==1 then addUnique(buttons[1])
+                            elseif #buttons==0 then addUnique(object) end
+                        end
+                    end
                 end
             end
         end
         if #matches==1 then return matches[1] end
         if #matches>1 then
-            -- Prefer the button whose own name or label is the slot identifier,
-            -- not an ancestor action which happens to mention the slot.
-            local exact={}
-            for _,button in ipairs(matches) do
-                local name=clean(button.Name)
-                local body=clean(textBlob(button))
-                if name==("slot"..tostring(index)) or name==wanted
-                    or body:match("^"..wanted..":") or body==wanted then
-                    exact[#exact+1]=button
-                end
+            local buttonMatches={}
+            for _,object in ipairs(matches) do
+                if object:IsA("GuiButton") then addUnique(buttonMatches,object) end
             end
-            if #exact==1 then return exact[1] end
+            if #buttonMatches==1 then return buttonMatches[1] end
         end
         return nil
     end
@@ -3180,7 +3288,22 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
     end
 
     if #slots==0 then
-        return finish(false,"No unlocked Slot 1–3 could be identified in the Stands menu")
+        local uiHints={}
+        for _,object in ipairs(standsFrame:GetDescendants()) do
+            if visible(object,hud) and object:IsA("GuiObject") then
+                local name=clean(object.Name)
+                local body=clean(textBlob(object))
+                if (name:find("slot",1,true) or body:find("slot",1,true)
+                    or body:find("equipped",1,true) or body:find("none",1,true))
+                    and #uiHints<12 then
+                    local hint=(object.ClassName..":"..tostring(object.Name).." ["..body:sub(1,90).."]")
+                    if not table.find(uiHints,hint) then uiHints[#uiHints+1]=hint end
+                end
+            end
+        end
+        log("WARN","[Store] No slot row control matched. Visible UI hints: "
+            ..(#uiHints>0 and table.concat(uiHints," | ") or "no slot/equipped/none labels found"))
+        return finish(false,"No clickable Slot 1–3 row could be resolved from the visible Stands UI")
     end
     table.sort(slots,function(a,b)
         if a.empty~=b.empty then return a.empty end
