@@ -1,4 +1,4 @@
--- REVISION: 7ac94456813d635ba6c39d85d504300b63e6bfeccb1ab44302b98e0db3d4842a
+-- REVISION: d779d234e5bf2289e56cb0263b261bbbd4a122a0231374408c8aa24acc3bdf9d
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1496,6 +1496,264 @@ function Webhook:SendPrestigeComplete()
         .. "Auto Prestige has been disabled automatically.\n"
         .. "The script will now return to normal item farming."
     )
+end
+
+
+
+-- ===== WHITE HUB Remote Control (per-installation Discord link) =====
+local REMOTE_CONTROL_BASE = "https://white-hub-remote.romeugomesmoreira.workers.dev"
+local REMOTE_DEVICE_FILE = "WHITE_HUB_REMOTE_DEVICE.json"
+
+local function remoteEnvironment()
+    local ok, value = pcall(function()
+        if type(getgenv) == "function" then return getgenv() end
+        return _G
+    end)
+    if ok and type(value) == "table" then return value end
+    return _G
+end
+
+local function remoteDeviceFromStorage()
+    local env = remoteEnvironment()
+    local cached = rawget(env, "__WhiteHubRemoteDevice")
+    if type(cached) == "table" and type(cached.access_token) == "string"
+        and #cached.access_token >= 32 then
+        return cached
+    end
+
+    if type(isfile) == "function" and type(readfile) == "function" then
+        local existsOk, exists = pcall(isfile, REMOTE_DEVICE_FILE)
+        if existsOk and exists then
+            local readOk, storedText = pcall(readfile, REMOTE_DEVICE_FILE)
+            if readOk and type(storedText) == "string" and storedText ~= "" then
+                local decodeOk, device = pcall(function()
+                    return HttpService:JSONDecode(storedText)
+                end)
+                if decodeOk and type(device) == "table"
+                    and type(device.access_token) == "string"
+                    and #device.access_token >= 32 then
+                    rawset(env, "__WhiteHubRemoteDevice", device)
+                    rawset(env, "__WhiteHubRemoteDevicePersistent", true)
+                    return device
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function saveRemoteDevice(device)
+    local env = remoteEnvironment()
+    rawset(env, "__WhiteHubRemoteDevice", device)
+    rawset(env, "__WhiteHubRemoteDevicePersistent", false)
+
+    if type(writefile) == "function" then
+        local encodeOk, encoded = pcall(function()
+            return HttpService:JSONEncode(device)
+        end)
+        if encodeOk and type(encoded) == "string" then
+            local writeOk = pcall(writefile, REMOTE_DEVICE_FILE, encoded)
+            if writeOk then
+                rawset(env, "__WhiteHubRemoteDevicePersistent", true)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function remoteApiRequest(method, path, accessToken, payload)
+    local req = http_request or request or (syn and syn.request)
+    if type(req) ~= "function" then
+        return nil, nil, "Executor HTTP request is unavailable"
+    end
+
+    local headers = {["Accept"] = "application/json"}
+    if accessToken and accessToken ~= "" then
+        headers["Authorization"] = "Bearer " .. accessToken
+    end
+
+    local requestOptions = {
+        Url = REMOTE_CONTROL_BASE .. path,
+        Method = method,
+        Headers = headers,
+    }
+
+    if payload ~= nil then
+        local encodeOk, body = pcall(function()
+            return HttpService:JSONEncode(payload)
+        end)
+        if not encodeOk then return nil, nil, "Could not encode request" end
+        headers["Content-Type"] = "application/json"
+        requestOptions.Body = body
+    end
+
+    local requestOk, response = pcall(req, requestOptions)
+    if not requestOk or type(response) ~= "table" then
+        return nil, nil, "HTTP request failed"
+    end
+
+    local statusCode = tonumber(response.StatusCode or response.Status or response.status)
+    local rawBody = response.Body or response.body or ""
+    local decoded = nil
+    if type(rawBody) == "string" and rawBody ~= "" then
+        local decodeOk, value = pcall(function()
+            return HttpService:JSONDecode(rawBody)
+        end)
+        if decodeOk and type(value) == "table" then decoded = value end
+    end
+
+    return statusCode, decoded, nil
+end
+
+function Webhook:GetRemoteDeviceStatus()
+    local device = remoteDeviceFromStorage()
+    if not device then return {linked = false} end
+    local env = remoteEnvironment()
+    return {
+        linked = true,
+        device_id = tostring(device.device_id or ""),
+        label = tostring(device.label or "WHITE HUB device"),
+        persistent = rawget(env, "__WhiteHubRemoteDevicePersistent") == true,
+    }
+end
+
+function Webhook:LinkRemoteDevice(code, label)
+    code = tostring(code or ""):upper():gsub("%s+", "")
+    if #code ~= 12 or code:find("[^A-HJ-NP-Z2-9]") then
+        return false, "Enter the 12-character code generated by Discord /link."
+    end
+
+    local statusCode, data, requestError = remoteApiRequest(
+        "POST",
+        "/api/link/claim",
+        nil,
+        {
+            code = code,
+            label = tostring(label or ("WHITE HUB / " .. Player.Name)):sub(1, 80),
+        }
+    )
+
+    if statusCode ~= 201 or type(data) ~= "table"
+        or data.ok ~= true or type(data.access_token) ~= "string"
+        or #data.access_token < 32 or type(data.device_id) ~= "string" then
+        if requestError then return false, requestError end
+        local message = type(data) == "table" and tostring(data.error or "") or ""
+        if message == "" then message = "The code was rejected or expired. Run Discord /link again." end
+        return false, message
+    end
+
+    local device = {
+        device_id = data.device_id,
+        access_token = data.access_token,
+        label = tostring(label or "WHITE HUB device"):sub(1, 80),
+        linked_at = os.time(),
+    }
+    local persistent = saveRemoteDevice(device)
+    if persistent then
+        log("INFO", "This WHITE HUB installation was linked to Discord; device token saved locally.")
+        return true, "Discord linked successfully. This installation can now receive private decisions."
+    end
+
+    log("WARN", "Discord link succeeded, but executor file storage is unavailable; the link token lasts only for this executor session.")
+    return true, "Discord linked for this executor session. File storage is unavailable, so avoid closing/restarting the executor."
+end
+
+function Webhook:CreateRemoteDecision(info)
+    if type(info) ~= "table" then return nil, "Invalid decision data" end
+    local device = remoteDeviceFromStorage()
+    if not device then return nil, "No Discord account linked to this installation" end
+
+    local runToken = tostring(info.run_token or "")
+    if runToken == "" then
+        local guidOk, guid = pcall(function() return HttpService:GenerateGUID(false) end)
+        if not guidOk then return nil, "Could not create a session identifier" end
+        runToken = guid
+    end
+
+    local statusCode, data, requestError = remoteApiRequest(
+        "POST",
+        "/api/decisions",
+        device.access_token,
+        {
+            run_token = runToken,
+            stand_name = tostring(info.stand_name or ""),
+            skin_name = tostring(info.skin_name or ""),
+            tier = tostring(info.tier or ""),
+            points = tonumber(info.points),
+            reason = tostring(info.reason or ""),
+        }
+    )
+
+    if statusCode ~= 201 or type(data) ~= "table"
+        or data.ok ~= true or type(data.decision_id) ~= "string" then
+        local message = requestError or (type(data) == "table" and tostring(data.error or "") or "")
+        if message == "" then message = "Remote decision request was not accepted" end
+        log("WARN", "Discord remote decision could not be created: " .. message:sub(1, 150))
+        return nil, message
+    end
+
+    log("INFO", "Private Discord KEEP/DISCARD request sent for the protected Stand result.")
+    return {decision_id = data.decision_id, run_token = runToken}
+end
+
+function Webhook:PollRemoteDecision(decisionId, runToken)
+    local device = remoteDeviceFromStorage()
+    if not device then return nil, "unlinked" end
+    decisionId = tostring(decisionId or "")
+    runToken = tostring(runToken or "")
+    if decisionId == "" or runToken == "" then return nil, "invalid" end
+
+    local statusCode, data, requestError = remoteApiRequest(
+        "GET",
+        "/api/decisions/" .. decisionId .. "?run_token=" .. runToken,
+        device.access_token,
+        nil
+    )
+    if statusCode ~= 200 or type(data) ~= "table" or data.ok ~= true then
+        if statusCode == 401 then return nil, "unauthorized" end
+        if statusCode == 404 then return nil, "missing" end
+        return nil, requestError or ("http_" .. tostring(statusCode or "unknown"))
+    end
+
+    if data.status == "expired" then return nil, "expired" end
+    if data.action ~= "keep" and data.action ~= "discard" then
+        return nil, tostring(data.status or "pending")
+    end
+
+    local claimStatus, claimData, claimError = remoteApiRequest(
+        "POST",
+        "/api/decisions/" .. decisionId .. "/claim",
+        device.access_token,
+        {run_token = runToken}
+    )
+    if claimStatus == 200 and type(claimData) == "table"
+        and claimData.ok == true
+        and (claimData.action == "keep" or claimData.action == "discard") then
+        return claimData.action, "claimed"
+    end
+
+    if claimStatus == 409 then return nil, "already_claimed" end
+    return nil, claimError or ("claim_http_" .. tostring(claimStatus or "unknown"))
+end
+
+function Webhook:CancelRemoteDecision(decisionId, runToken)
+    local device = remoteDeviceFromStorage()
+    if not device then return false, "unlinked" end
+    decisionId = tostring(decisionId or "")
+    runToken = tostring(runToken or "")
+    if decisionId == "" or runToken == "" then return false, "invalid" end
+
+    local statusCode, data, requestError = remoteApiRequest(
+        "POST",
+        "/api/decisions/" .. decisionId .. "/cancel",
+        device.access_token,
+        {run_token = runToken}
+    )
+    if statusCode == 200 and type(data) == "table" and data.ok == true then
+        return true
+    end
+    return false, requestError or ("cancel_http_" .. tostring(statusCode or "unknown"))
 end
 
 Bundle.Webhook = Webhook
