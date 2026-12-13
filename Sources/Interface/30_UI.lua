@@ -3201,6 +3201,8 @@ end
 
 function UI:Destroy()
     uiAudio:Destroy()
+    local decisionGui=PlayerGui:FindFirstChild("WhiteHubStandDecision")
+    if decisionGui then decisionGui:Destroy() end
     standUiSnapshot=nil
     if _choices then _choices:Close() end
     if activeSkillCapture then
