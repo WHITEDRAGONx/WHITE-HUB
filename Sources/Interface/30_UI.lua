@@ -662,6 +662,136 @@ function UI:ShowPopup(message, duration)
     end)
 end
 
+function UI:ShowStandDecision(info, callback)
+    if type(info)~="table" or type(callback)~="function" then return false end
+    local screenGui=PlayerGui:FindFirstChild("WhiteHubStandDecision")
+    if screenGui then screenGui:Destroy() end
+    screenGui=Instance.new("ScreenGui")
+    screenGui.Name="WhiteHubStandDecision"
+    screenGui.DisplayOrder=80
+    screenGui.ResetOnSpawn=false
+    screenGui.IgnoreGuiInset=true
+    screenGui.Parent=PlayerGui
+
+    local shade=Instance.new("TextButton")
+    shade.Name="Backdrop"
+    shade.Size=UDim2.fromScale(1,1)
+    shade.BackgroundColor3=Color3.fromRGB(0,0,0)
+    shade.BackgroundTransparency=0.38
+    shade.Text=""
+    shade.AutoButtonColor=false
+    shade.Parent=screenGui
+
+    local frame=Instance.new("Frame")
+    frame.Name="StandDecision"
+    frame.AnchorPoint=Vector2.new(0.5,0.5)
+    frame.Position=UDim2.fromScale(0.5,0.5)
+    frame.Size=UDim2.new(0.88,0,0,270)
+    frame.BackgroundColor3=THEME.PANEL
+    frame.BorderSizePixel=0
+    frame.Parent=screenGui
+    Instance.new("UICorner",frame).CornerRadius=UDim.new(0,12)
+    addStroke(frame,THEME.GOLD_BRIGHT,1.5,0.05)
+    addGradient(frame,THEME.PANEL2,THEME.BG2,90)
+
+    local title=Instance.new("TextLabel")
+    title.Size=UDim2.new(1,-28,0,30)
+    title.Position=UDim2.new(0,14,0,12)
+    title.BackgroundTransparency=1
+    title.Text="STAND FOUND"
+    title.TextColor3=THEME.GOLD_BRIGHT
+    title.TextSize=17
+    title.Font=Enum.Font.GothamBold
+    title.TextXAlignment=Enum.TextXAlignment.Left
+    title.Parent=frame
+
+    local stand=Instance.new("TextLabel")
+    stand.Size=UDim2.new(1,-28,0,28)
+    stand.Position=UDim2.new(0,14,0,52)
+    stand.BackgroundTransparency=1
+    stand.Text="Stand: "..tostring(info.stand or "Unknown")
+    stand.TextColor3=THEME.WHITE
+    stand.TextSize=14
+    stand.Font=Enum.Font.GothamBold
+    stand.TextXAlignment=Enum.TextXAlignment.Left
+    stand.TextTruncate=Enum.TextTruncate.AtEnd
+    stand.Parent=frame
+
+    local skin=Instance.new("TextLabel")
+    skin.Size=UDim2.new(1,-28,0,34)
+    skin.Position=UDim2.new(0,14,0,83)
+    skin.BackgroundTransparency=1
+    skin.Text="Skin: "..tostring(info.skin or "Unknown")
+    skin.TextColor3=THEME.WHITE
+    skin.TextSize=12
+    skin.Font=Enum.Font.Gotham
+    skin.TextWrapped=true
+    skin.TextXAlignment=Enum.TextXAlignment.Left
+    skin.Parent=frame
+
+    local details=Instance.new("TextLabel")
+    details.Size=UDim2.new(1,-28,0,42)
+    details.Position=UDim2.new(0,14,0,125)
+    details.BackgroundTransparency=1
+    local points=tonumber(info.points)
+    details.Text=("Tier: %s\nValue: %s"):format(tostring(info.tier or "Unranked"),
+        points and (tostring(points).." points") or "Not listed")
+    details.TextColor3=THEME.MUTED
+    details.TextSize=12
+    details.Font=Enum.Font.GothamMedium
+    details.TextXAlignment=Enum.TextXAlignment.Left
+    details.TextYAlignment=Enum.TextYAlignment.Top
+    details.Parent=frame
+
+    local reason=Instance.new("TextLabel")
+    reason.Size=UDim2.new(1,-28,0,22)
+    reason.Position=UDim2.new(0,14,0,171)
+    reason.BackgroundTransparency=1
+    reason.Text=tostring(info.reason or "Protected result")
+    reason.TextColor3=THEME.MUTED2
+    reason.TextSize=10
+    reason.Font=Enum.Font.Gotham
+    reason.TextXAlignment=Enum.TextXAlignment.Left
+    reason.Parent=frame
+
+    local decided=false
+    local function choose(value)
+        if decided then return end
+        decided=true
+        if screenGui and screenGui.Parent then screenGui:Destroy() end
+        callback(value)
+    end
+
+    local keep=Instance.new("TextButton")
+    keep.Name="Keep"
+    keep.Size=UDim2.new(0.5,-20,0,42)
+    keep.Position=UDim2.new(0,14,1,-56)
+    keep.BackgroundColor3=Color3.fromRGB(42,112,73)
+    keep.BorderSizePixel=0
+    keep.Text="KEEP"
+    keep.TextColor3=Color3.new(1,1,1)
+    keep.TextSize=14
+    keep.Font=Enum.Font.GothamBold
+    keep.Parent=frame
+    Instance.new("UICorner",keep).CornerRadius=UDim.new(0,8)
+    keep.MouseButton1Click:Connect(function() choose("keep") end)
+
+    local discard=Instance.new("TextButton")
+    discard.Name="Discard"
+    discard.Size=UDim2.new(0.5,-20,0,42)
+    discard.Position=UDim2.new(0.5,6,1,-56)
+    discard.BackgroundColor3=THEME.RED
+    discard.BorderSizePixel=0
+    discard.Text="DISCARD"
+    discard.TextColor3=Color3.new(1,1,1)
+    discard.TextSize=14
+    discard.Font=Enum.Font.GothamBold
+    discard.Parent=frame
+    Instance.new("UICorner",discard).CornerRadius=UDim.new(0,8)
+    discard.MouseButton1Click:Connect(function() choose("discard") end)
+    return true
+end
+
 function UI:SetToggleValue(toggleName, value)
     local toggle = toggleObjects[toggleName]
     if toggle then
