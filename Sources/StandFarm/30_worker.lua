@@ -279,7 +279,7 @@ local function loop(token, mode)
                             reason=result.kind=="target_found" and "Selected target" or
                                 (result.any_shiny and "Keep Any Shiny" or "Keep Valuable Skin")
                         },function(choice)
-                            if decision==nil and (choice=="keep" or choice=="discard") then
+                            if decision==nil and (choice=="keep" or choice=="keep_store" or choice=="discard") then
                                 decision=choice
                                 decisionSource="local"
                             end
@@ -288,10 +288,10 @@ local function loop(token, mode)
                 end
 
                 if promptOk or remoteDecision then
-                    status="Stand Farm waiting for KEEP or DISCARD"
+                    status="Stand Farm waiting for KEEP, KEEP + STORE or DISCARD"
                     log("INFO",remoteDecision
-                        and "Protected Stand/skin found; waiting for in-game or private Discord KEEP/DISCARD"
-                        or "Stand/skin matched a protected condition; waiting for in-game KEEP or DISCARD")
+                        and "Protected Stand/skin found; waiting for in-game or private Discord KEEP / KEEP + STORE / DISCARD"
+                        or "Stand/skin matched a protected condition; waiting for in-game KEEP / KEEP + STORE / DISCARD")
                     local nextRemotePollAt=0
                     while active(token) and decision==nil do
                         task.wait(0.1)
@@ -305,7 +305,7 @@ local function loop(token, mode)
                                 remoteDecision,
                                 remoteRunToken
                             )
-                            if pollOk and (action=="keep" or action=="discard") then
+                            if pollOk and (action=="keep" or action=="keep_store" or action=="discard") then
                                 decision=action
                                 decisionSource="discord"
                                 if ui and type(ui.CloseStandDecision)=="function" then
@@ -330,6 +330,92 @@ local function loop(token, mode)
                     outcome=result
                     stoppedOn="Stand kept by user: "..tostring(result.stand).." + "..tostring(result.skin)
                     log("INFO",stoppedOn)
+                    break
+                elseif decision=="keep_store" then
+                    local storeResult={
+                        stand=result.stand or stand,
+                        skin=shownSkin,
+                    }
+                    local stored,storeReason,slotInfo,needsApproval=StandFarm:StoreProtectedStand(token,storeResult,nil)
+                    if not stored and needsApproval and slotInfo then
+                        if not webhook or type(webhook.CreateRemoteDecision)~="function"
+                            or type(webhook.PollRemoteDecision)~="function" then
+                            storeReason="The chosen slot is occupied; a linked Discord DM is required to approve the swap. The current Stand remains equipped."
+                            stored=false
+                        else
+                            local guidOk,approvalRunToken=pcall(function()
+                                return game:GetService("HttpService"):GenerateGUID(false)
+                            end)
+                            local approvalId=nil
+                            if guidOk and type(approvalRunToken)=="string" then
+                                local createOk,approval=pcall(webhook.CreateRemoteDecision,webhook,{
+                                    run_token=approvalRunToken,
+                                    decision_type="overwrite",
+                                    target_slot=slotInfo.display,
+                                    occupied_stand=slotInfo.stand,
+                                    occupied_skin=slotInfo.skin,
+                                    stand_name=storeResult.stand,
+                                    skin_name=storeResult.skin,
+                                    tier=tier,
+                                    points=points,
+                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped; it is not deleted.",
+                                })
+                                if createOk and type(approval)=="table"
+                                    and type(approval.decision_id)=="string" then
+                                    approvalId=approval.decision_id
+                                end
+                            end
+
+                            local approvalAction=nil
+                            if approvalId and approvalRunToken then
+                                log("INFO","Slot "..tostring(slotInfo.display).." is occupied; waiting for a second private Discord approval before swapping")
+                                local nextApprovalPollAt=0
+                                while active(token) and approvalAction==nil do
+                                    task.wait(0.1)
+                                    if os.clock()>=nextApprovalPollAt then
+                                        nextApprovalPollAt=os.clock()+2
+                                        local pollOk,action,remoteState=pcall(
+                                            webhook.PollRemoteDecision,
+                                            webhook,
+                                            approvalId,
+                                            approvalRunToken
+                                        )
+                                        if pollOk and (action=="replace_slot" or action=="cancel_store") then
+                                            approvalAction=action
+                                            log("INFO","Private Discord slot approval received: "..action:upper())
+                                        elseif pollOk and (remoteState=="expired" or remoteState=="unauthorized"
+                                            or remoteState=="missing" or remoteState=="unlinked"
+                                            or remoteState=="already_claimed") then
+                                            approvalAction="cancel_store"
+                                            storeReason="Slot swap approval is no longer available ("..tostring(remoteState).."); the protected Stand remains equipped"
+                                        end
+                                    end
+                                end
+                            else
+                                storeReason="Could not create the second Discord slot-approval message; the protected Stand remains equipped"
+                            end
+
+                            if approvalAction=="replace_slot" and active(token) then
+                                stored,storeReason=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
+                            else
+                                stored=false
+                                storeReason=storeReason or "Slot swap was cancelled; the protected Stand remains equipped"
+                            end
+                        end
+                    end
+
+                    if stored then
+                        outcome=nil
+                        reason=nil
+                        stoppedOn=nil
+                        manualStorageCheckpoint=nil
+                        log("INFO","KEEP + STORE confirmed: "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." saved in "..tostring(slotInfo and slotInfo.display or "an empty slot").."; Stand Farm resumes")
+                        continue
+                    end
+
+                    outcome=result
+                    stoppedOn="KEEP + STORE was not completed; preserving equipped result: "..tostring(storeReason)
+                    log("WARN",stoppedOn)
                     break
                 elseif decision=="discard" then
                     -- Explicit DISCARD authorizes exactly one Rokakaka attempt
