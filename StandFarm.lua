@@ -2151,10 +2151,64 @@ local function loop(token, mode)
         end
         if not active(token) then break end
         if reason then
-            outcome = result
-            stoppedOn = reason
-            log("INFO", reason)
-            break
+            if result and (result.kind=="target_found" or result.kind=="manual_storage_required") then
+                local decision=nil
+                local modules=_G.WhiteHubModules
+                local ui=modules and modules.UI
+                if ui and type(ui.ShowStandDecision)=="function" then
+                    local skinInfo=nil
+                    if catalog and type(catalog.GetSkinInfo)=="function" and result.skin and result.skin~="None" then
+                        local infoOk,info=pcall(catalog.GetSkinInfo,catalog,result.skin,result.stand)
+                        if infoOk then skinInfo=info end
+                    end
+                    local tier=skinInfo and skinInfo.tier or "Unranked"
+                    local points=skinInfo and tonumber(skinInfo.totalPoints) or nil
+                    local shownSkin=result.skin or "Unknown"
+                    local promptOk=pcall(function()
+                        ui:ShowStandDecision({
+                            stand=result.stand or stand,
+                            skin=shownSkin,
+                            tier=tier,
+                            points=points,
+                            reason=result.kind=="target_found" and "Selected target" or
+                                (result.any_shiny and "Keep Any Shiny" or "Keep Valuable Skin")
+                        },function(choice)
+                            if decision==nil and (choice=="keep" or choice=="discard") then
+                                decision=choice
+                            end
+                        end)
+                    end)
+                    if promptOk then
+                        status="Stand Farm waiting for KEEP or DISCARD"
+                        log("INFO","Stand/skin matched a protected condition; waiting for explicit KEEP or DISCARD")
+                        while active(token) and decision==nil do task.wait(0.1) end
+                    end
+                end
+                if decision=="keep" then
+                    outcome=result
+                    stoppedOn="Stand kept by user: "..tostring(result.stand).." + "..tostring(result.skin)
+                    log("INFO",stoppedOn)
+                    break
+                elseif decision=="discard" then
+                    manualStorageCheckpoint=nil
+                    manualStorageLastVerified=nil
+                    outcome=nil
+                    reason=nil
+                    replace=true
+                    log("WARN","User chose DISCARD for "..tostring(result.stand).." + "..tostring(result.skin).."; proceeding with Rokakaka")
+                else
+                    -- Missing UI, cancelled runtime or a failed prompt must never discard a protected result.
+                    outcome=result
+                    stoppedOn="Stand decision UI unavailable or cancelled; preserving equipped result"
+                    log("WARN",stoppedOn)
+                    break
+                end
+            else
+                outcome = result
+                stoppedOn = reason
+                log("INFO", reason)
+                break
+            end
         end
 
         if replace then
@@ -2419,14 +2473,12 @@ function StandFarm:Start(resumeRecord)
             end
             if not stillCurrent() then return false,"Stand/Character changed during protection check; retry safely" end
             if stand==checkpoint.stand and skin==checkpoint.skin then
-                config:Set("StandFarmEnabled",false)
-                stoppedOn="Valuable/shiny skin still equipped; store it or remove it manually before restarting"
-                log("INFO",stoppedOn)
-                return false,stoppedOn
+                log("INFO","Protected Stand/skin is still equipped; starting the decision prompt instead of requiring manual storage")
+            else
+                manualStorageCheckpoint=nil
+                manualStorageLastVerified=nil
+                log("INFO","[StandFarm] Equipped Stand/skin changed; evaluating the new result with current protection rules")
             end
-            manualStorageCheckpoint=nil
-            manualStorageLastVerified=nil
-            log("INFO","[StandFarm] Equipped Stand/skin changed; evaluating the new result with current protection rules")
         end
     end
     if dialogueGui() then return false, "Close existing dialogue before starting Stand Farm" end
@@ -2460,22 +2512,14 @@ function StandFarm:Start(resumeRecord)
         if not char then return false, "Character not ready" end
         local _, reason, storageResult = shouldReplace(stand, char, nil)
         if reason then
-            if storageResult and storageResult.kind == "manual_storage_required" then
-                config:Set("StandFarmEnabled", false)
-                stoppedOn = reason
-                log("WARN", reason)
-                notifyStorageWebhook("manual_storage_required", manualStorageCheckpoint, nil)
-            elseif storageResult and storageResult.kind == "target_found" then
-                config:Set("StandFarmEnabled", false)
-                stoppedOn = reason
-                log("INFO", reason)
-                notifyCompletion(runToken, {
-                    kind="target", desired_skin=true,
-                    stand=storageResult.stand or stand,
-                    skin=storageResult.skin
-                })
+            if storageResult and (storageResult.kind == "manual_storage_required"
+                or storageResult.kind == "target_found") then
+                -- Let the worker present the same explicit KEEP/DISCARD choice
+                -- for a protected Stand already equipped when the user starts the farm.
+                log("INFO","Existing protected Stand/skin detected; deferring decision to the Stand Farm popup")
+            else
+                return false, reason
             end
-            return false, reason
         end
     end
 
