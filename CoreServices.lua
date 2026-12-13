@@ -1376,7 +1376,9 @@ end
 function Webhook:SendStandFarmResult(result)
     if type(result) ~= "table" then return false end
     local title = "Stand Farm stopped"
-    if result.kind == "target" or result.kind == "target_found" then
+    if result.kind == "stand_found_pending" then
+        title = "STAND FOUND — KEEP or DISCARD required"
+    elseif result.kind == "target" or result.kind == "target_found" then
         title = result.skin and result.skin ~= "None" and result.skin ~= "" and "Target Stand / skin found" or "Target Stand found"
     elseif result.kind == "skin" then
         title = result.desired_skin and "Target skin found — preserved" or "Skin found — preserved"
@@ -1421,6 +1423,7 @@ function Webhook:SendStandFarmResult(result)
         .. "Pity: `" .. resultText(result.pity, 20) .. "` | Confirmed rolls: `" .. resultText(result.rolls, 20) .. "`\n"
         .. "Elapsed: `" .. math.floor(tonumber(result.elapsed) or 0) .. "s`\n"
         .. "Reason: `" .. resultText(result.reason, 240) .. "`"
+        .. (result.decision_pending and "\n**ACTION REQUIRED:** Open the game and confirm **KEEP** or **DISCARD** in the WHITE HUB popup. The result is waiting for your choice." or "")
         .. (result.manual_storage_required and "\n**Action required:** store this Stand manually in Slot 1, 2 or 3, then verify the selected slot in WHITE HUB." or "")
         .. (result.manual_storage_verified and ("\n**Storage check passed:** equipped Stand is empty and " .. resultText(result.manual_storage_slot, 20) .. " reports the same skin.") or "")
         .. (result.pending and "\n**Item result unresolved — verify manually before restarting.**" or ""), true
