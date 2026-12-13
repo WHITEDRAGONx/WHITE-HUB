@@ -502,7 +502,12 @@ local function loop(token, mode)
                                 task.spawn(function() pcall(webhook.CancelRemoteDecision,webhook,approvalId,approvalRunToken) end)
                             end
                             if approvalAction=="replace_slot" and active(token) then
+                                log("INFO","[StoreUI] Revalidating explicitly approved slot "..tostring(approvalSlotInfo and approvalSlotInfo.display))
                                 stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,approvalSlotInfo)
+                                log("INFO",("[StoreUI] Approved storage result: stored=%s slot=%s occupied=%s stand=%s skin=%s reason=%s"):format(
+                                    tostring(stored),tostring(slotInfo and slotInfo.display),
+                                    tostring(slotInfo and slotInfo.occupied),tostring(slotInfo and slotInfo.stand),
+                                    tostring(slotInfo and slotInfo.skin),tostring(storeReason)))
                             else
                                 stored=false
                                 if approvalAction=="cancel_store" then
@@ -519,6 +524,7 @@ local function loop(token, mode)
                             local swapChar=getCharacter()
                             local swappedStand=readStand()
                             if not swapChar or player.Character~=swapChar or swappedStand~=slotInfo.stand then
+                                log("WARN","[StoreUI] Post-store Stand check failed: equipped="..tostring(swappedStand).." expected="..tostring(slotInfo.stand))
                                 outcome=nil
                                 stoppedOn="Protected Stand was stored, but swapped slot Stand could not be confirmed; Rokakaka was not used"
                                 log("WARN",stoppedOn)
@@ -527,6 +533,7 @@ local function loop(token, mode)
                             local swappedSkin,swappedSkinReason=getSkin(swapChar,token)
                             if not active(token) then break end
                             if not swappedSkin or swappedSkin~=slotInfo.skin then
+                                log("WARN","[StoreUI] Post-store skin check failed: equipped skin="..tostring(swappedSkin).." expected="..tostring(slotInfo.skin).." reason="..tostring(swappedSkinReason))
                                 outcome=nil
                                 stoppedOn="Protected Stand was stored, but swapped slot skin could not be confirmed; Rokakaka was not used: "
                                     ..tostring(swappedSkinReason or "skin mismatch")
