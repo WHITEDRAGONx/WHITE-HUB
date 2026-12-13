@@ -16,7 +16,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261206-UX-R21-CUSTOM-CLICK"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261213-R22-COMPACT-DECISION"
 UI.Build = UI_BUILD
 
 local THEME = {
