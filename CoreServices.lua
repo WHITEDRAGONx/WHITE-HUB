@@ -1,4 +1,4 @@
--- REVISION: ad0191bb4b75c0a7999a0be74fcd2d5234c1dbe654942c05690c3c0e0c6eee6a
+-- REVISION: 322d45ee6cbe2c10baf9c732b60f1b06ab38ecc8452cbc531a89de7b884e56d5
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1671,6 +1671,31 @@ function Webhook:CreateRemoteDecision(info)
         runToken = guid
     end
 
+    -- Resolve the username from the live LocalPlayer at decision time.
+    -- Do not let a stale placeholder from another module shadow this value.
+    local robloxUsername = ""
+    local playerOk, currentPlayer = pcall(function()
+        return Players.LocalPlayer
+    end)
+    if playerOk and currentPlayer then
+        local nameOk, currentName = pcall(function() return currentPlayer.Name end)
+        if nameOk and type(currentName) == "string" then
+            robloxUsername = currentName:match("^%s*(.-)%s*$") or ""
+        end
+    end
+    if robloxUsername == "" then
+        local supplied = tostring(info.roblox_username or ""):match("^%s*(.-)%s*$") or ""
+        if supplied ~= "" and supplied:lower() ~= "not provided"
+            and supplied:lower() ~= "unknown" then
+            robloxUsername = supplied
+        end
+    end
+    if robloxUsername == "" then robloxUsername = "Unknown" end
+    robloxUsername = robloxUsername:gsub("[%c]", ""):sub(1, 20)
+    if robloxUsername == "" then robloxUsername = "Unknown" end
+    log(robloxUsername == "Unknown" and "WARN" or "INFO",
+        "Discord decision Roblox account: " .. robloxUsername)
+
     local statusCode, data, requestError = remoteApiRequest(
         "POST",
         "/api/decisions",
@@ -1682,7 +1707,7 @@ function Webhook:CreateRemoteDecision(info)
             tier = tostring(info.tier or ""),
             points = tonumber(info.points),
             reason = tostring(info.reason or ""),
-            roblox_username = tostring(info.roblox_username or Player.Name or "Unknown"):sub(1, 20),
+            roblox_username = robloxUsername,
         }
     )
 
