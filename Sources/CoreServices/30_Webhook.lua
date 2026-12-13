@@ -524,12 +524,14 @@ local function applyRemoteControl(modules, payload, device)
         end
 
         local anyManagedMode = states.item or states.stand or states.prestige or states.quest or states.npc
+        local eventItemsEnabled = config:Get("EventItemsFarmEnabled") == true
+        if anyManagedMode then eventItemsEnabled = false end
         config:SetMany({
             StandFarmEnabled = states.stand,
             AutoPrestige = states.prestige and keepPrestige or false,
             QuestFarmEnabled = states.quest,
             NPCFarmEnabled = states.npc,
-            EventItemsFarmEnabled = anyManagedMode and false or (config:Get("EventItemsFarmEnabled") == true),
+            EventItemsFarmEnabled = eventItemsEnabled,
         })
 
         local itemSet, itemReason = combat:SetItemFarmIntent(states.item)
