@@ -495,6 +495,32 @@ local function applyRemoteControl(modules, payload, device)
         }
     end
 
+    if states.quest or states.npc then
+        local catalogOk, catalog = pcall(
+            modules.CombatFarm.GetRemoteTargetCatalog,
+            modules.CombatFarm
+        )
+        if not catalogOk or type(catalog) ~= "table" then
+            return false, "Quest/NPC target catalog is unavailable"
+        end
+        if states.quest then
+            local questMode = targetSettings and targetSettings.quest_mode
+                or (modules.Config:Get("AutoChooseQuest") == true and "auto" or "manual")
+            local questName = targetSettings and targetSettings.quest_name
+                or tostring(modules.Config:Get("SelectedQuest") or "")
+            if questMode ~= "auto" and (questName == "" or not table.find(catalog.quests or {}, questName)) then
+                return false, "Quest Farm has no valid target. Choose a supported Quest in Discord or in the game UI"
+            end
+        end
+        if states.npc then
+            local npcName = targetSettings and targetSettings.npc_name
+                or tostring(modules.Config:Get("SelectedNPC") or "")
+            if npcName == "" or not table.find(catalog.npcs or {}, npcName) then
+                return false, "NPC Farm has no valid target in this installation's current server. Choose an NPC in Discord or in the game UI"
+            end
+        end
+    end
+
     -- These are persisted toggle intents, not all simultaneously active workers.
     -- Stand Farm remains ON while conflicting modes run; its own supervisor pauses
     -- and resumes it. Item Farm can coexist with Quest or NPC through CombatFarm's
@@ -589,21 +615,6 @@ local function applyRemoteControl(modules, payload, device)
             configUpdates.SelectedNPC = targetSettings.npc_name
         end
         config:SetMany(configUpdates)
-
-        if states.quest and config:Get("AutoChooseQuest") ~= true
-            and tostring(config:Get("SelectedQuest") or "") == "" then
-            return false, "Quest Farm has no selected target. Choose a Quest in Discord or in the game UI."
-        end
-        if states.npc then
-            local selectedNPC = tostring(config:Get("SelectedNPC") or "")
-            local catalogOk, catalog = pcall(combat.GetRemoteTargetCatalog, combat)
-            if selectedNPC == "" then
-                return false, "NPC Farm has no selected target. Choose an NPC in Discord or in the game UI."
-            end
-            if not catalogOk or type(catalog) ~= "table" or not table.find(catalog.npcs or {}, selectedNPC) then
-                return false, "Selected NPC is not currently available in this installation's server."
-            end
-        end
 
         local itemSet, itemReason = combat:SetItemFarmIntent(states.item)
         if itemSet ~= true then
