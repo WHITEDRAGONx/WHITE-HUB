@@ -505,6 +505,7 @@ function Webhook:CreateRemoteDecision(info)
             tier = tostring(info.tier or ""),
             points = tonumber(info.points),
             reason = tostring(info.reason or ""),
+            roblox_username = tostring(info.roblox_username or Player.Name or "Unknown"):sub(1, 20),
         }
     )
 
