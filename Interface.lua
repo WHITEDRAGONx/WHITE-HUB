@@ -1,4 +1,4 @@
--- REVISION: 0e2f16ad78ee3f027d27b2d8aca759cc1278632160f13b4bd65bdd8c9d4e0c7a
+-- REVISION: b277b89f297f7bafe7454dec6fcef8b931455ae7b438d67e5f32d07265885cea
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1046,7 +1046,7 @@ local PlayerGui = Player:WaitForChild("PlayerGui")
 
 local UI = {}
 
-local UI_BUILD = "SILVER-V5-PUBLIC-20261206-UX-R21-CUSTOM-CLICK"
+local UI_BUILD = "SILVER-V5-PUBLIC-20261213-R22-COMPACT-DECISION"
 UI.Build = UI_BUILD
 
 local THEME = {
