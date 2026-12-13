@@ -1023,9 +1023,16 @@ local function confirmStorage(ctx,original,chosen,result)
         local row=page and page.rows[chosen.index]
         local equipped=page and page.rows[0].value
         if page then
+            local equippedLabel=tostring(equipped or ""):gsub("^%s*EQUIPPED:%s*","")
+            -- Some YBA HUD layouts show only the Stand name in the EQUIPPED row.
+            -- The equipped skin is independently verified through ReturnStandSkin below;
+            -- do not require the skin label to be duplicated in the visible row.
+            local equippedOccupiedMatch=chosen.occupied and (
+                showsResult(equipped,chosen.stand,chosen.skin)
+                or sameLabel(equippedLabel,chosen.stand)
+            )
             sawTransfer=row and showsResult(row.value,result.stand,result.skin)
-                and ((chosen.empty and emptyLabel(equipped))
-                    or (chosen.occupied and showsResult(equipped,chosen.stand,chosen.skin)))
+                and ((chosen.empty and emptyLabel(equipped)) or equippedOccupiedMatch)
         end
         -- A plain Stand has no unique skin identifier. Its post-swap row
         -- must actually be seen. A missing page alone proves nothing.
