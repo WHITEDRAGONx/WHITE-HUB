@@ -1,4 +1,4 @@
-local function interact(token, name, expectedBefore, expectedAfter)
+local function interact(token, name, expectedBefore, expectedAfter, authorizedDiscard)
     if not active(token) then return false, "Stopped" end
     if interactionBusy or pending or dialogueGui() then
         return false, "Existing dialogue or pending result; close and verify it manually"
@@ -46,10 +46,26 @@ local function interact(token, name, expectedBefore, expectedAfter)
         end
     end
     if name == "Rokakaka" then
-        -- Always repeat the authoritative skin check immediately before reset.
-        local replace, reason = shouldReplace(before, char, token)
-        if not active(token) then return false, "Stopped" end
-        if not replace then return false, reason or "Stand no longer replaceable; nothing consumed" end
+        -- A user DISCARD is a one-use authorization for this exact equipped result.
+        -- Re-read the server skin immediately before activation; never let this
+        -- override apply to a different Stand, skin, Character, or later roll.
+        if type(authorizedDiscard)=="table" then
+            local currentSkin,skinReason=getSkin(char,token)
+            if not active(token) then return false,"Stopped" end
+            if getCharacter()~=char or readStand()~=before
+                or before~=authorizedDiscard.stand
+                or currentSkin~=authorizedDiscard.skin then
+                return false,"Discard authorization no longer matches the equipped Stand/skin; nothing consumed"
+            end
+            if not currentSkin or currentSkin=="" then
+                return false,skinReason or "Discard skin check inconclusive; nothing consumed"
+            end
+        else
+            -- Normal automatic replacement remains protected by the tier rules.
+            local replace, reason = shouldReplace(before, char, token)
+            if not active(token) then return false, "Stopped" end
+            if not replace then return false, reason or "Stand no longer replaceable; nothing consumed" end
+        end
     end
     if dialogueGui() then return false, "Another dialogue opened before activation" end
     if getCharacter() ~= char or readStand() ~= before then
