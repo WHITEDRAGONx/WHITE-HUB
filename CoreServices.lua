@@ -1,4 +1,4 @@
--- REVISION: d1b550d39f423db55df0539ffcbf821228089e846e9b89a7387b346b3a8316e3
+-- REVISION: 04182c0740b928559c2a428dec4d6da9bc6289d9945694a304ad05cb6453fd85
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1844,7 +1844,7 @@ startPresence = function(modules)
                             remoteApplyErrorRevision, remoteApplyErrorText = nil, nil
                         end
                     end
-                    return math.clamp(tonumber(data.interval) or 30, 15, 120)
+                    return math.clamp(tonumber(data.interval) or 5, 5, 120)
                 end
                 return nil
             end)
