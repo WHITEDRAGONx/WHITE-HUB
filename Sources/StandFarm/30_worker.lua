@@ -207,7 +207,14 @@ local function loop(token, mode)
         end
 
         if replace == nil then
-            replace, reason, result = shouldReplace(stand, char, token)
+            if authorizedDiscard and authorizedDiscard.stand==stand then
+                -- Carry the user's one-shot DISCARD authorization across a
+                -- harmless stock/respawn wait; still revalidated inside interact().
+                replace=true
+            else
+                authorizedDiscard=nil
+                replace, reason, result = shouldReplace(stand, char, token)
+            end
         end
         if not active(token) then break end
         if reason then
