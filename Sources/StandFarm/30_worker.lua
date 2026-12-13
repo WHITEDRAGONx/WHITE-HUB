@@ -511,13 +511,15 @@ local function loop(token, mode)
 
             local ok, err = interact(token, "Rokakaka", nil, nil, authorizedDiscard)
             if not active(token) then break end
+            local authorizationLabel = type(authorizedDiscard)=="table" and authorizedDiscard.storageSwap==true
+                and "ALLOW SWAP + ROKA" or "DISCARD"
             if not ok then
                 if pending then
                     log("WARN", "Rokakaka action is still pending; waiting for authoritative result without duplicate use")
                     if not waitPendingResolution(token, err) then break end
                 else
                     if authorizedDiscard then
-                        stoppedOn="DISCARD could not be completed safely: "..tostring(err).."; preserving the Stand and stopping to prevent repeated prompts"
+                        stoppedOn=authorizationLabel.." could not be completed safely: "..tostring(err).."; preserving the Stand and stopping to prevent repeated prompts"
                         log("WARN",stoppedOn)
                         break
                     end
@@ -531,7 +533,7 @@ local function loop(token, mode)
             if not awaitStand(token, "None", 12) then
                 if not active(token) then break end
                 if authorizedDiscard then
-                    stoppedOn="DISCARD Rokakaka result was not confirmed; preserving state and stopping without another prompt"
+                    stoppedOn=authorizationLabel.." Rokakaka result was not confirmed; preserving state and stopping without another prompt"
                     log("WARN",stoppedOn)
                     break
                 end
