@@ -377,7 +377,7 @@ local function loop(token, mode)
                                     skin_name=storeResult.skin,
                                     tier=tier,
                                     points=points,
-                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped; it is not deleted.",
+                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped, then one Rokakaka removes it so Stand Farm can continue; this permanently removes the old Stand.",
                                 })
                                 if createOk and type(approval)=="table"
                                     and type(approval.decision_id)=="string" then
