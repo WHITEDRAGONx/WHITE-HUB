@@ -1,3 +1,6 @@
+-- Held from the one native Equip Stand click until storage (and, for a
+-- swap, the single approved removal) is confirmed. Never carry across runs.
+local storagePendingToken
 local function interact(token, name, expectedBefore, expectedAfter, authorizedDiscard)
     if not active(token) then return false, "Stopped" end
     if interactionBusy or pending or dialogueGui() then
@@ -50,6 +53,15 @@ local function interact(token, name, expectedBefore, expectedAfter, authorizedDi
         -- Re-read the server skin immediately before activation; never let this
         -- override apply to a different Stand, skin, Character, or later roll.
         if type(authorizedDiscard)=="table" then
+            if authorizedDiscard.storageSwap then
+                local proof=authorizedDiscard.storage
+                if storagePendingToken~=token or not proof or proof~=manualStorageLastVerified
+                    or not proof.swapped or proof.slot~=authorizedDiscard.display
+                    or getSkinAt(char,authorizedDiscard.slot,token)~=proof.skin
+                    or (proof.skin=="None" and not authorizedDiscard.checkPlainRow()) then
+                    return false,"Stored result no longer confirmed in the approved slot; nothing consumed"
+                end
+            end
             local currentSkin,skinReason=getSkin(char,token)
             if not active(token) then return false,"Stopped" end
             if getCharacter()~=char or readStand()~=before
@@ -843,6 +855,10 @@ local function ensureItem(token, name)
         if not ownerActive() then return false,"Stand Farm owner inactive" end
         local confirmed=inventory:Count(name)
         if confirmed>=required then return "STOCK_CONFIRMED" end
+        if storagePendingToken==token then
+            -- The receiving server cannot revalidate this one-use approval.
+            return "STAND_HOP_RETRY","Waiting for local stock during an approved slot swap"
+        end
         log("WARN",("No %s stock progress after %.0fs (%d/%d); trying shared ServerHop")
             :format(name,elapsed,confirmed,required))
         local requested,reason=restockHop(token,name)

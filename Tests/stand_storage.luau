@@ -1,0 +1,258 @@
+-- Exercise the real catalog, worker, GUI reader, skin reads and item flow.
+-- Object names are deliberately arbitrary. These are fixtures, not a HUD dump.
+local Bundle={}
+-- INSERT CATALOG
+local function makeFarm(game,task,os)
+    local CFrame={new=function() return {Position=0} end}
+-- INSERT STAND FARM
+end
+
+local function node(parent,class,name,text,x,y)
+    local n={Parent=parent,Name=name,ClassName=class,Text=text or "",children={},
+        AbsolutePosition={X=x or 0,Y=y or 0},AbsoluteSize={X=120,Y=20},
+        Active=true,Visible=true,Enabled=true,Interactable=true}
+    if parent then table.insert(parent.children,n) end
+    function n:IsA(t)
+        return t==class or (t=="GuiButton" and (class=="TextButton" or class=="ImageButton"))
+            or (t=="GuiObject" and (class=="Frame" or class=="TextLabel" or self:IsA("GuiButton")))
+    end
+    function n:IsDescendantOf(root)
+        return self.Parent~=nil and (self.Parent==root or self.Parent:IsDescendantOf(root))
+    end
+    function n:GetFullName()
+        return self.Parent and self.Parent:GetFullName().."."..name or name
+    end
+    function n:GetChildren() return self.children end
+    function n:GetDescendants()
+        local all={}
+        local function visit(p)
+            for _,child in ipairs(p.children) do
+                table.insert(all,child)
+                visit(child)
+            end
+        end
+        visit(self)
+        return all
+    end
+    function n:FindFirstChild(key)
+        for _,child in ipairs(self.children) do if child.Name==key then return child end end
+    end
+    function n:FindFirstChildOfClass(t)
+        for _,child in ipairs(self.children) do if child:IsA(t) then return child end end
+    end
+    n.FindFirstChildWhichIsA=n.FindFirstChildOfClass
+    return n
+end
+
+local function run(case,expected)
+    local now,guid,log,requests=0,0,{},{}
+    local selects,equips,rokas,rolls,wrong,retries,navigations=0,0,0,0,0,0,0
+    local selected,respawnAt,loadAt,showAt=0,nil,nil,nil
+    local player=node(nil,"Player","Player")
+    local gui=node(player,"PlayerGui","PlayerGui")
+    local hud=node(gui,"ScreenGui","HUD")
+    local bag=node(player,"Backpack","Backpack")
+    local stats=node(player,"Folder","PlayerStats")
+    local stand=node(stats,"StringValue","Stand")
+    local pity=node(stats,"IntValue","PityCount")
+    stand.Value,pity.Value="Purple Haze",12
+    local skins={Stand="Crimson Mist",Slot1="None",Slot2="Vexus Crimson",Slot3="Autumn Vines"}
+    local displaced="Cream"
+    local function spawn()
+        local char=node(player,"Model","Body")
+        player.Character=char
+        node(char,"Humanoid","Humanoid").Health=100
+        node(char,"Part","HumanoidRootPart").Position=setmetatable({},{__sub=function() return {Magnitude=0} end})
+        local remote=node(char,"RemoteFunction","RemoteFunction")
+        function remote:InvokeServer(action,key)
+            if action=="LearnSkill" then return true end
+            assert(action=="ReturnStandSkin")
+            return skins[key]
+        end
+    end
+    spawn()
+    local menu=node(hud,"Frame","Top")
+    local hamburger=node(menu,"ImageButton","Open","",600,400)
+    node(menu,"TextLabel","Hover","MAIN MENU",470,400).Visible=false
+    local tabs=node(hud,"Frame","Categories")
+    local tab=node(tabs,"ImageButton","Second","",200,40)
+    node(tab,"TextLabel","Title","Stands",200,40)
+    node(tabs,"TextButton","First","Character",200,10)
+    node(tabs,"TextButton","Third","Fighting Styles",200,70)
+    local page=node(hud,"Frame","Dynamic")
+    local list=node(page,"Frame","Owned")
+    local equipped=node(list,"TextButton","Current","EQUIPPED: Crimson Mist\n(Purple Haze)",0,10)
+    local row=node(list,"Frame","A","",0,40)
+    local first=node(row,"TextLabel","Label","SLOT 1: Cream",0,40)
+    local hit=node(row,"ImageButton","Input","",0,40)
+    local second=node(list,"TextButton","B","SLOT 2: Vexus Crimson\n(King Crimson)",0,70)
+    local third=node(list,"TextButton","C","SLOT 3: Autumn Vines\n(Hermit Purple)",0,100)
+    node(list,"TextButton","Buy","PURCHASE NEW SLOT",0,130)
+    node(list,"TextButton","Hidden","SLOT 1: Empty",0,40).Visible=false
+    local panel=node(page,"Frame","Details")
+    node(panel,"TextLabel","Header","Currently Selected:",200,10)
+    local choice=node(panel,"TextLabel","Value","EQUIPPED",200,40)
+    local equip=node(page,"TextButton","Swap","Equip Stand",200,70)
+    local function selectSlot(index)
+        selects=selects+1
+        selected=index
+        if case~="missed" then choice.Text="SLOT "..index end
+        if case=="late_change" then first.Text="SLOT 1: Beach Boy" end
+    end
+    hit.click=function() selectSlot(1) end
+    second.click=function() selectSlot(2) end
+    third.click=function() selectSlot(3) end
+    hamburger.click=function() navigations=navigations+1; showAt=now+0.35 end
+    tab.click=function() navigations=navigations+1; tabs.Visible=false; page.Visible=true end
+    tabs.Visible=case=="open_menu"
+    page.Visible=case~="video" and not tabs.Visible
+    if case=="empty" or case=="false_empty" or case=="empty_no_transfer" then
+        second.Text="SLOT 2: Empty"
+        if case~="false_empty" then skins.Slot2="None" end
+    elseif case=="unknown" then first.Text="SLOT 1: Loading..."
+    elseif case=="duplicate" then node(list,"TextButton","Copy","SLOT 1: Empty",0,160)
+    elseif case=="unranked" then first.Text="SLOT 1: Mystery (Cream)"; skins.Slot1="Mystery"
+    elseif case=="low" or case=="keep_shiny" then first.Text="SLOT 1: Nocturne (Cream)"; skins.Slot1="Nocturne"
+    elseif case=="all_valuable" then first.Text="SLOT 1: Cream Nog (Cream)"; skins.Slot1="Cream Nog"
+    elseif case=="locked" then first.Text="SLOT 1: Locked"
+    elseif case=="other_hud" then node(gui,"ScreenGui","HUD")
+    elseif case=="extra_slot" then node(list,"TextButton","Ten","SLOT 10: Empty",0,200)
+    elseif case=="cross_panel" then choice.Visible=false; node(page,"TextLabel","Other","SLOT 1",300,200)
+    elseif case=="combined" then panel.children[1].Text="Currently Selected: SLOT 1"; choice.Visible=false; selected=1
+    elseif case=="preselected" then selected=1; choice.Text="SLOT 1"
+    elseif case=="shadow" then first.ContentText="SLOT 1: Cream"; first.Text="<b>SLOT 1:</b> Cream"
+    elseif case=="missing" then hud.Name="Other"; player:FindFirstChild("PlayerGui").children={}
+    elseif case=="split" then first.Text="SLOT 1:"; node(row,"TextLabel","Value","Cream",0,40)
+    elseif case=="nobutton" then hit.Visible=false
+    elseif case=="no_selection" then choice.Visible=false
+    elseif case=="wrong_equipped" then equipped.Text="EQUIPPED: Autumn Vines (Hermit Purple)"
+    elseif case=="other_target" then first.Text="SLOT 1: Beach Boy"
+    end
+    local blocked=node(nil,"TextButton","Overlay")
+    function gui:GetGuiObjectsAtPosition(x,y)
+        if case=="broken_gui" then error("injected GUI error") end
+        local found={}
+        for _,b in ipairs(hud:GetDescendants()) do
+            if b:IsA("GuiButton") and b.AbsolutePosition.X+60==x and b.AbsolutePosition.Y+10==y then
+                local shown=true
+                local p=b
+                while p and p~=hud do shown=shown and p.Visible; p=p.Parent end
+                if shown then table.insert(found,b) end
+            end
+        end
+        if case=="blocked" and found[1]==equip then table.insert(found,1,blocked) end
+        return found
+    end
+    equip.click=function()
+        equips=equips+1
+        local key="Slot"..selected
+        if case=="no_transfer" or case=="empty_no_transfer" then return end
+        local previous=skins[key]
+        local target=selected==2 and second or first
+        equipped.Text="EQUIPPED: "..(selected==2 and "None" or (case=="low" and "Nocturne (Cream)" or displaced))
+        target.Text="SLOT "..selected..": Crimson Mist (Purple Haze)"
+        target.ContentText=nil
+        if case=="split" then row.children[3].Visible=false end
+        stand.Value=selected==2 and "None" or displaced
+        skins.Stand,skins[key]=previous,"Crimson Mist"
+        if case=="wrong_skin" then skins.Stand="Nocturne" end
+        if case=="bad_ui" then target.Text="SLOT 1: Autumn Vines (Hermit Purple)" end
+        if case=="bad_selection" then choice.Text="???" end
+        if case=="missing_proof" then skins[key]="None" end
+        if case=="wrong_stand" then stand.Value="Star Platinum" end
+        if case=="video" then loadAt=now+1; respawnAt=now+1.6 end
+    end
+    local input={}
+    function input:SendMouseButtonEvent(x,y,_,pressed)
+        if pressed then return end
+        local target=gui:GetGuiObjectsAtPosition(x,y)[1]
+        if target and target.click then target.click() else wrong=wrong+1 end
+    end
+    local services={Players={LocalPlayer=player},VirtualInputManager=input,
+        HttpService={GenerateGUID=function() guid=guid+1; return "guid"..guid end}}
+    local game={GetService=function(_,key) return services[key] end}
+    local cfg={StandFarmKeepValuableSkin=true,StandFarmPityLimit=225,StandFarmAutoRestock=false,
+        StandFarmKeepAnyShiny=case=="keep_shiny",
+        StandFarmTargets=case=="other_target" and {"Beach Boy"} or {}}
+    function cfg:Get(key) return self[key] end
+    function cfg:Set(key,value) self[key]=value end
+    local task={spawn=function(fn,...) fn(...) end,delay=function() retries=retries+1 end}
+    function task.wait(seconds)
+        now=now+(seconds or 0.1)
+        assert(now<60,"timeout: "..case)
+        if showAt and now>=showAt then tabs.Visible=true; showAt=nil end
+        if loadAt and now>=loadAt then player.Character=nil; page.Visible=false; loadAt=nil end
+        if respawnAt and now>=respawnAt then spawn(); respawnAt=nil end
+    end
+    local inv={}
+    local roka=node(bag,"Tool","Rokakaka")
+    local arrow=node(bag,"Tool","Mysterious Arrow")
+    function inv:FindConsumableTool(name) return bag:FindFirstChild(name) end
+    function inv:Count(name) return name=="Rokakaka" and 2-rokas or 2-rolls end
+    function inv:EquipTool(name)
+        if case=="before_roka" then skins.Slot1="None" end
+        if case=="changed_hand" then skins.Stand="Nocturne" end
+        return self:FindConsumableTool(name)
+    end
+    function roka:Activate()
+        rokas=rokas+1
+        assert(stand.Value=="Cream" and skins.Slot1=="Crimson Mist" and #requests==2)
+        stand.Value,skins.Stand="None","None"
+        respawnAt=now+0.3
+    end
+    function arrow:Activate()
+        rolls=rolls+1
+        assert(stand.Value=="None" and not respawnAt)
+        stand.Value,pity.Value="Star Platinum",225
+    end
+    local webhook={}
+    function webhook:CreateRemoteDecision(request)
+        table.insert(requests,request)
+        return {decision_id=case=="same_id" and "1" or tostring(#requests)}
+    end
+    function webhook:PollRemoteDecision(id,token)
+        assert(token==requests[tonumber(id)].run_token)
+        if id=="1" then return "keep_store","claimed" end
+        if case=="cancel" then return "cancel_store","claimed" end
+        if case=="expired" then return nil,"expired" end
+        if case=="changed" then first.Text="SLOT 1: Beach Boy" end
+        if case=="free_now" then second.Text="SLOT 2: None"; skins.Slot2="None" end
+        if case=="new_skin" then skins.Stand="Magellan" end
+        return "replace_slot","claimed"
+    end
+    local farm=makeFarm(game,task,{clock=function() return now end,time=function() return 1 end})
+    farm:Init({Config=cfg,Inventory=inv,Webhook=webhook,GameCatalog=Bundle.GameCatalog,
+        RuntimeLog={Write=function(_,_,_,msg) table.insert(log,msg) end}})
+    local started,reason=farm:Start()
+    local actual=table.concat({#requests,selects,equips,rokas,rolls},",")
+    local report=case.." expected "..expected.." got "..actual.."\n"..table.concat(log,"\n")
+    assert(started,reason)
+    assert(actual==expected and retries==0 and wrong==0 and not cfg.StandFarmEnabled,report)
+    assert(navigations==(case=="video" and 2 or case=="open_menu" and 1 or 0),report)
+    assert(not farm:GetStatus().manual_storage_busy,report)
+    if #requests==2 then
+        local dm=requests[2]
+        assert(dm.decision_type=="overwrite" and dm.target_slot=="Slot 1" and dm.occupied_stand=="Cream",report)
+        assert(dm.occupied_skin==(case=="low" and "Nocturne" or "None"),report)
+    end
+    if case=="duplicate" or case=="unknown" or case=="missing" then
+        assert(table.concat(log):find("[StoreUI]",1,true),report)
+    end
+    if rokas>0 then assert(farm:GetStatus().metrics.rokas==1,report) end
+    if rolls>0 then assert(farm:GetStatus().rolls==1,report) end
+    print("PASS "..case)
+end
+-- Expected counts: decision requests, row clicks, Equip clicks, Rokakakas, next rolls.
+for _,case in ipairs({"video","open_menu","low","shadow","split","extra_slot"}) do run(case,"2,1,1,1,1") end
+run("preselected","2,0,1,1,1")
+run("combined","2,0,1,1,1")
+run("empty","1,1,1,0,1")
+run("empty_no_transfer","1,1,1,0,0")
+for _,case in ipairs({"unknown","duplicate","unranked","missing","false_empty","nobutton",
+    "no_selection","wrong_equipped","other_target","keep_shiny","all_valuable","locked","other_hud",
+    "cross_panel"}) do run(case,"1,0,0,0,0") end
+for _,case in ipairs({"cancel","expired","changed","same_id","new_skin","free_now","broken_gui"}) do run(case,"2,0,0,0,0") end
+for _,case in ipairs({"missed","late_change","blocked"}) do run(case,"2,1,0,0,0") end
+for _,case in ipairs({"no_transfer","wrong_skin","missing_proof","wrong_stand","before_roka","changed_hand","bad_ui","bad_selection"}) do
+    run(case,"2,1,1,0,0")
+end

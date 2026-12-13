@@ -324,7 +324,7 @@ local function loop(token, mode)
                                 remoteDecision,
                                 remoteRunToken
                             )
-                            if pollOk and (action=="keep" or action=="keep_store" or action=="discard") then
+                            if decision==nil and pollOk and (action=="keep" or action=="keep_store" or action=="discard") then
                                 decision=action
                                 decisionSource="discord"
                                 if ui and type(ui.CloseStandDecision)=="function" then
@@ -380,14 +380,15 @@ local function loop(token, mode)
                                     reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped, then one Rokakaka removes it so Stand Farm can continue; this permanently removes the old Stand.",
                                 })
                                 if createOk and type(approval)=="table"
-                                    and type(approval.decision_id)=="string" then
+                                    and type(approval.decision_id)=="string" and approval.decision_id~=""
+                                    and approval.decision_id~=remoteDecision then
                                     approvalId=approval.decision_id
                                 end
                             end
 
                             local approvalAction=nil
                             if approvalId and approvalRunToken then
-                                log("INFO","Slot "..tostring(slotInfo.display).." is occupied; waiting for a second private Discord approval before swapping")
+                                log("INFO",tostring(slotInfo.display).." is occupied; waiting for a second private Discord approval before swapping")
                                 local nextApprovalPollAt=0
                                 while active(token) and approvalAction==nil do
                                     task.wait(0.1)
@@ -415,10 +416,12 @@ local function loop(token, mode)
                             end
 
                             if approvalAction=="replace_slot" and active(token) then
-                                stored,storeReason=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
+                                stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
                             else
                                 stored=false
-                                storeReason=storeReason or "Slot swap was cancelled; the protected Stand remains equipped"
+                                if approvalAction=="cancel_store" and approvalId then
+                                    storeReason="Swap cancelled or expired; the protected Stand remains equipped"
+                                end
                             end
                         end
                     end
@@ -448,6 +451,10 @@ local function loop(token, mode)
                                 stand=swappedStand,
                                 skin=swappedSkin,
                                 storageSwap=true,
+                                slot=slotInfo.slot,
+                                display=slotInfo.display,
+                                storage=manualStorageLastVerified,
+                                checkPlainRow=slotInfo.checkPlainRow,
                             }
                             log("INFO","ALLOW SWAP + ROKA verified: protected Stand is stored; one Rokakaka is authorized for "
                                 ..tostring(swappedStand).." + "..tostring(swappedSkin))
@@ -459,12 +466,13 @@ local function loop(token, mode)
                         reason=nil
                         stoppedOn=nil
                         manualStorageCheckpoint=nil
-                        log("INFO","KEEP + STORE confirmed: "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." saved in "..tostring(slotInfo and slotInfo.display or "an empty slot").."; Stand Farm resumes")
+                        log("INFO","KEEP + STORE confirmed: "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." saved in "..tostring(slotInfo.display)
+                            ..(slotInfo.occupied and "; verifying approved Rokakaka" or "; Stand Farm resumes"))
                         continue
                     end
 
                     outcome=result
-                    stoppedOn="KEEP + STORE was not completed; preserving equipped result: "..tostring(storeReason)
+                    stoppedOn="KEEP + STORE stopped: "..tostring(storeReason)
                     log("WARN",stoppedOn)
                     break
                 elseif decision=="discard" then
@@ -499,10 +507,13 @@ local function loop(token, mode)
             end
             -- The empty-Stand branch drains all spawned consumables before the next roll.
             -- Avoid doing that full sweep twice per cycle; missing stock still uses ensureItem.
-            local stocked, stockReason, changed = ensureSelectedConsumable(token)
-            if not active(token) then break end
-            if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
-            if changed then continue end
+            local stocked, stockReason, changed
+            if not authorizedSlotSwap then
+                stocked, stockReason, changed = ensureSelectedConsumable(token)
+                if not active(token) then break end
+                if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
+                if changed then continue end
+            end
 
             stocked, stockReason, changed = ensureItem(token, "Rokakaka")
             if not active(token) then break end
@@ -527,8 +538,10 @@ local function loop(token, mode)
                     task.wait(1)
                 end
                 if not active(token) then break end
-                if authorizedDiscard then break end
-                continue
+                if not authorizedSlotSwap then
+                    if authorizedDiscard then break end
+                    continue
+                end
             end
             if not awaitStand(token, "None", 12) then
                 if not active(token) then break end
@@ -539,6 +552,7 @@ local function loop(token, mode)
                 end
                 continue
             end
+            if authorizedSlotSwap then storagePendingToken=nil end
             authorizedDiscard=nil
             if player.Character == char then
                 respawnFrom, preparedCharacter = char, nil
@@ -626,7 +640,7 @@ local function loop(token, mode)
             config:Set("StandFarmEnabled", true)
             log("INFO","Stand Farm worker handed off to the queued rejoin; saved toggle remains ON")
         else
-            local completed = stoppedOn=="Pity limit"
+            local completed = storagePendingToken==token or stoppedOn=="Pity limit"
                 or (outcome and (outcome.kind=="target_found" or outcome.kind=="manual_storage_required"))
             if completed then
                 config:Set("StandFarmEnabled", false)
@@ -634,7 +648,11 @@ local function loop(token, mode)
                     pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
                 end
                 if not stoppedOn then stoppedOn="Stand Farm requirement reached" end
-                log("INFO","Stand Farm completed a configured requirement; toggle OFF")
+                if storagePendingToken==token then
+                    log("WARN","Storage or removal is unconfirmed; automatic retry disabled. Check the equipped Stand and slot")
+                else
+                    log("INFO","Stand Farm completed a configured requirement; toggle OFF")
+                end
                 notifyCompletion(token, outcome)
             elseif config:Get("StandFarmEnabled")==true then
                 config:Set("StandFarmEnabled",true)

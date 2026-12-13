@@ -1,4 +1,4 @@
--- REVISION: f378ae40d4cc64b500227ffe3bfb6605a6118dcf30a49ee09772902282d22bef
+-- REVISION: 59b5e0b807922c756106eb4ea1f7972063900eba7def9cd0d5ab8809379c9317
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -907,6 +907,9 @@ local function clearConfirmedPending()
     end
 end
 
+-- Held from the one native Equip Stand click until storage (and, for a
+-- swap, the single approved removal) is confirmed. Never carry across runs.
+local storagePendingToken
 local function interact(token, name, expectedBefore, expectedAfter, authorizedDiscard)
     if not active(token) then return false, "Stopped" end
     if interactionBusy or pending or dialogueGui() then
@@ -959,6 +962,15 @@ local function interact(token, name, expectedBefore, expectedAfter, authorizedDi
         -- Re-read the server skin immediately before activation; never let this
         -- override apply to a different Stand, skin, Character, or later roll.
         if type(authorizedDiscard)=="table" then
+            if authorizedDiscard.storageSwap then
+                local proof=authorizedDiscard.storage
+                if storagePendingToken~=token or not proof or proof~=manualStorageLastVerified
+                    or not proof.swapped or proof.slot~=authorizedDiscard.display
+                    or getSkinAt(char,authorizedDiscard.slot,token)~=proof.skin
+                    or (proof.skin=="None" and not authorizedDiscard.checkPlainRow()) then
+                    return false,"Stored result no longer confirmed in the approved slot; nothing consumed"
+                end
+            end
             local currentSkin,skinReason=getSkin(char,token)
             if not active(token) then return false,"Stopped" end
             if getCharacter()~=char or readStand()~=before
@@ -1752,6 +1764,10 @@ local function ensureItem(token, name)
         if not ownerActive() then return false,"Stand Farm owner inactive" end
         local confirmed=inventory:Count(name)
         if confirmed>=required then return "STOCK_CONFIRMED" end
+        if storagePendingToken==token then
+            -- The receiving server cannot revalidate this one-use approval.
+            return "STAND_HOP_RETRY","Waiting for local stock during an approved slot swap"
+        end
         log("WARN",("No %s stock progress after %.0fs (%d/%d); trying shared ServerHop")
             :format(name,elapsed,confirmed,required))
         local requested,reason=restockHop(token,name)
@@ -2291,7 +2307,7 @@ local function loop(token, mode)
                                 remoteDecision,
                                 remoteRunToken
                             )
-                            if pollOk and (action=="keep" or action=="keep_store" or action=="discard") then
+                            if decision==nil and pollOk and (action=="keep" or action=="keep_store" or action=="discard") then
                                 decision=action
                                 decisionSource="discord"
                                 if ui and type(ui.CloseStandDecision)=="function" then
@@ -2347,14 +2363,15 @@ local function loop(token, mode)
                                     reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped, then one Rokakaka removes it so Stand Farm can continue; this permanently removes the old Stand.",
                                 })
                                 if createOk and type(approval)=="table"
-                                    and type(approval.decision_id)=="string" then
+                                    and type(approval.decision_id)=="string" and approval.decision_id~=""
+                                    and approval.decision_id~=remoteDecision then
                                     approvalId=approval.decision_id
                                 end
                             end
 
                             local approvalAction=nil
                             if approvalId and approvalRunToken then
-                                log("INFO","Slot "..tostring(slotInfo.display).." is occupied; waiting for a second private Discord approval before swapping")
+                                log("INFO",tostring(slotInfo.display).." is occupied; waiting for a second private Discord approval before swapping")
                                 local nextApprovalPollAt=0
                                 while active(token) and approvalAction==nil do
                                     task.wait(0.1)
@@ -2382,10 +2399,12 @@ local function loop(token, mode)
                             end
 
                             if approvalAction=="replace_slot" and active(token) then
-                                stored,storeReason=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
+                                stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
                             else
                                 stored=false
-                                storeReason=storeReason or "Slot swap was cancelled; the protected Stand remains equipped"
+                                if approvalAction=="cancel_store" and approvalId then
+                                    storeReason="Swap cancelled or expired; the protected Stand remains equipped"
+                                end
                             end
                         end
                     end
@@ -2415,6 +2434,10 @@ local function loop(token, mode)
                                 stand=swappedStand,
                                 skin=swappedSkin,
                                 storageSwap=true,
+                                slot=slotInfo.slot,
+                                display=slotInfo.display,
+                                storage=manualStorageLastVerified,
+                                checkPlainRow=slotInfo.checkPlainRow,
                             }
                             log("INFO","ALLOW SWAP + ROKA verified: protected Stand is stored; one Rokakaka is authorized for "
                                 ..tostring(swappedStand).." + "..tostring(swappedSkin))
@@ -2426,12 +2449,13 @@ local function loop(token, mode)
                         reason=nil
                         stoppedOn=nil
                         manualStorageCheckpoint=nil
-                        log("INFO","KEEP + STORE confirmed: "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." saved in "..tostring(slotInfo and slotInfo.display or "an empty slot").."; Stand Farm resumes")
+                        log("INFO","KEEP + STORE confirmed: "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." saved in "..tostring(slotInfo.display)
+                            ..(slotInfo.occupied and "; verifying approved Rokakaka" or "; Stand Farm resumes"))
                         continue
                     end
 
                     outcome=result
-                    stoppedOn="KEEP + STORE was not completed; preserving equipped result: "..tostring(storeReason)
+                    stoppedOn="KEEP + STORE stopped: "..tostring(storeReason)
                     log("WARN",stoppedOn)
                     break
                 elseif decision=="discard" then
@@ -2466,10 +2490,13 @@ local function loop(token, mode)
             end
             -- The empty-Stand branch drains all spawned consumables before the next roll.
             -- Avoid doing that full sweep twice per cycle; missing stock still uses ensureItem.
-            local stocked, stockReason, changed = ensureSelectedConsumable(token)
-            if not active(token) then break end
-            if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
-            if changed then continue end
+            local stocked, stockReason, changed
+            if not authorizedSlotSwap then
+                stocked, stockReason, changed = ensureSelectedConsumable(token)
+                if not active(token) then break end
+                if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
+                if changed then continue end
+            end
 
             stocked, stockReason, changed = ensureItem(token, "Rokakaka")
             if not active(token) then break end
@@ -2494,8 +2521,10 @@ local function loop(token, mode)
                     task.wait(1)
                 end
                 if not active(token) then break end
-                if authorizedDiscard then break end
-                continue
+                if not authorizedSlotSwap then
+                    if authorizedDiscard then break end
+                    continue
+                end
             end
             if not awaitStand(token, "None", 12) then
                 if not active(token) then break end
@@ -2506,6 +2535,7 @@ local function loop(token, mode)
                 end
                 continue
             end
+            if authorizedSlotSwap then storagePendingToken=nil end
             authorizedDiscard=nil
             if player.Character == char then
                 respawnFrom, preparedCharacter = char, nil
@@ -2593,7 +2623,7 @@ local function loop(token, mode)
             config:Set("StandFarmEnabled", true)
             log("INFO","Stand Farm worker handed off to the queued rejoin; saved toggle remains ON")
         else
-            local completed = stoppedOn=="Pity limit"
+            local completed = storagePendingToken==token or stoppedOn=="Pity limit"
                 or (outcome and (outcome.kind=="target_found" or outcome.kind=="manual_storage_required"))
             if completed then
                 config:Set("StandFarmEnabled", false)
@@ -2601,7 +2631,11 @@ local function loop(token, mode)
                     pcall(function() combatFarm:ReleaseStandFarmItemPause() end)
                 end
                 if not stoppedOn then stoppedOn="Stand Farm requirement reached" end
-                log("INFO","Stand Farm completed a configured requirement; toggle OFF")
+                if storagePendingToken==token then
+                    log("WARN","Storage or removal is unconfirmed; automatic retry disabled. Check the equipped Stand and slot")
+                else
+                    log("INFO","Stand Farm completed a configured requirement; toggle OFF")
+                end
                 notifyCompletion(token, outcome)
             elseif config:Get("StandFarmEnabled")==true then
                 config:Set("StandFarmEnabled",true)
@@ -2641,6 +2675,7 @@ function StandFarm:Init(modules)
     activeConsumable = "Mysterious Arrow"
     activeTargets, activeSkins = {}, {}
     manualStorageCheckpoint, manualStorageBusy, manualStorageLastVerified = nil, false, nil
+    storagePendingToken=nil
     skinRequests={};skinRevision=skinRevision+1
     log("INFO","Build STAND-FARM-20261201-R37-PUCCI-TURNIN-FAST-RETRY; keeps ON through errors, conflicts and rejoin")
     local tierInfo=nil
@@ -2845,6 +2880,12 @@ function StandFarm:Start(resumeRecord)
         if not ok and runToken == token then
             freezeMetrics()
             running = false
+            if storagePendingToken==token then
+                stoppedOn="Storage interrupted; check the slot and equipped Stand before restarting"
+                config:Set("StandFarmEnabled",false)
+                log("ERROR",stoppedOn.." | "..tostring(err):sub(1,200))
+                return
+            end
             stoppedOn = "Stand Farm runtime failed; automatic retry pending"
             config:Set("StandFarmEnabled", true)
             log("ERROR", "Stand Farm runtime failed: " .. tostring(err):sub(1, 240) .. "; saved toggle remains ON")
@@ -2941,485 +2982,538 @@ function StandFarm:ConfirmManualStorage(slotLabel)
 end
 
 
--- Store the exact protected result through YBA's rendered Stands menu.
--- Occupied slots are swapped (the old stored Stand becomes equipped), never silently deleted.
-function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
-    if type(result)~="table" or type(result.stand)~="string" or type(result.skin)~="string" then
-        return false,"Invalid protected Stand data"
-    end
-    if not active(token) then return false,"Stand Farm stopped" end
-    if manualStorageBusy then return false,"Storage operation already running" end
-    if interactionBusy or pending or callbackInFlight>0 or skillInFlight>0
-        or restockInFlight>0 or hopInFlight>0 or awaitingTransfer then
-        return false,"Another Stand Farm action is unresolved; storage was not started"
-    end
+-- Resolve the rendered HUD by its labels. The list and the "Currently Selected"
+-- panel both say SLOT n. Only a list entry has a colon followed by contents.
+do
+local function trimLabel(value)
+    return (tostring(value or ""):gsub("%s+"," "):match("^%s*(.-)%s*$"))
+end
 
-    manualStorageBusy=true
-    local function finish(ok,message,slot,needsApproval)
-        manualStorageBusy=false
-        if not ok then log("WARN",message) end
-        return ok,message,slot,needsApproval==true
-    end
+local function labelOf(object)
+    if not (object:IsA("TextLabel") or object:IsA("TextButton")) then return "" end
+    return trimLabel(object.ContentText or object.Text)
+end
 
-    local char=getCharacter()
-    if not char or player.Character~=char or readStand()~=result.stand then
-        return finish(false,"Protected Stand changed before storage; nothing was clicked")
-    end
-    local currentSkin,skinReason=getSkin(char,token)
-    if not currentSkin or currentSkin~=result.skin then
-        return finish(false,skinReason or "Protected skin no longer matches; storage cancelled")
-    end
+local function rendered(object,hud)
+    return object:IsA("GuiObject") and visible(object,hud)
+        and object.AbsoluteSize.X>0 and object.AbsoluteSize.Y>0
+end
 
-    local playerGui=player and player:FindFirstChild("PlayerGui")
-    local hud=playerGui and playerGui:FindFirstChild("HUD")
-    local main=hud and hud:FindFirstChild("Main")
-    local frames=main and main:FindFirstChild("Frames")
-    local standsFrame=frames and frames:FindFirstChild("Stands")
-    if not hud or not main or not frames or not standsFrame then
-        return finish(false,"YBA Stands menu was not found at HUD.Main.Frames.Stands; storage was not attempted")
-    end
-
-    local function clean(value)
-        return tostring(value or ""):lower():gsub("[^%w%s]"," "):gsub("%s+"," "):match("^%s*(.-)%s*$")
-    end
-    local function textBlob(object)
-        if not object then return "" end
-        local parts={}
-        if object:IsA("TextButton") or object:IsA("TextLabel") or object:IsA("TextBox") then
-            if object.Text and object.Text~="" then parts[#parts+1]=object.Text end
-        end
-        for _,child in ipairs(object:GetDescendants()) do
-            if child:IsA("TextButton") or child:IsA("TextLabel") or child:IsA("TextBox") then
-                if child.Text and child.Text~="" then parts[#parts+1]=child.Text end
+local function liveHUD()
+    local gui=player and player:FindFirstChild("PlayerGui")
+    local hud
+    if gui then
+        for _,child in ipairs(gui:GetChildren()) do
+            if child.Name=="HUD" and child:IsA("ScreenGui") and child.Enabled then
+                if hud then return nil,gui end
+                hud=child
             end
         end
-        return table.concat(parts," ")
     end
-    local function findButton(root,phrase)
-        local target=clean(phrase)
-        local exactButtons,exactControls,partialButtons={}, {}, {}
-        local function addUnique(list,object)
-            if object and not table.find(list,object) then list[#list+1]=object end
-        end
-        local function belongsToStandPage(object)
-            return object==standsFrame or standsFrame:IsDescendantOf(object)
-        end
-        for _,object in ipairs(root:GetDescendants()) do
-            if object:IsA("GuiObject") and not belongsToStandPage(object) then
-                local name=clean(object.Name)
-                local body=clean(textBlob(object))
-                if object:IsA("GuiButton") then
-                    if name==target or body==target then
-                        addUnique(exactButtons,object)
-                    elseif body:find(target,1,true) or name:find(target,1,true) then
-                        addUnique(partialButtons,object)
-                    end
-                elseif name==target or body==target then
-                    -- Some YBA tabs are a Frame with the click target/text as a
-                    -- child, rather than a TextButton carrying its own label.
-                    addUnique(exactControls,object)
-                end
-            end
-        end
-        if #exactButtons==1 then return exactButtons[1] end
-        if #exactButtons>1 then return nil,"ambiguous button: "..phrase end
-        if #exactControls==1 then return exactControls[1] end
-        if #exactControls>1 then return nil,"ambiguous control: "..phrase end
-        if #partialButtons==1 then return partialButtons[1] end
-        if #partialButtons>1 then return nil,"ambiguous button: "..phrase end
+    return hud,gui
+end
 
-        -- Resolve a text-only tab label to its nearest clickable ancestor.
-        local textControls={}
-        for _,object in ipairs(root:GetDescendants()) do
-            if (object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox"))
-                and clean(object.Text)==target then
-                local node=object
-                while node and node~=root do
-                    if node:IsA("GuiButton") then
-                        addUnique(textControls,node)
-                        break
-                    end
-                    if node~=object and node:IsA("GuiObject") then
-                        local activeNode=false
-                        pcall(function() activeNode=node.Active or node.Selectable end)
-                        if activeNode then
-                            addUnique(textControls,node)
-                            break
-                        end
-                    end
-                    node=node.Parent
-                end
+local function dumpStorageUI(reason)
+    local hud,gui=liveHUD()
+    log("WARN","[StoreUI] "..tostring(reason).."; root="..(hud and hud:GetFullName() or "no unique active HUD"))
+    if not gui then return end
+    local seen,count={},0
+    local function describe(object)
+        if not object or object==gui or seen[object] or count>=48 then return end
+        seen[object]=true
+        count=count+1
+        local state=""
+        if object:IsA("GuiObject") then
+            local pos,size=object.AbsolutePosition,object.AbsoluteSize
+            state=(" visible=%s rendered=%s xy=%d,%d size=%dx%d text=%q"):format(
+                tostring(object.Visible),tostring(rendered(object,gui)),pos.X,pos.Y,size.X,size.Y,labelOf(object):sub(1,96))
+        elseif object:IsA("ScreenGui") then
+            state=" enabled="..tostring(object.Enabled)
+        end
+        log("WARN","[StoreUI] "..object:GetFullName().." ("..object.ClassName..")"..state)
+    end
+    if not hud then
+        for _,screen in ipairs(gui:GetChildren()) do describe(screen) end
+    end
+    local nodes=(hud or gui):GetDescendants()
+    for _,node in ipairs(nodes) do
+        local hint=(node.Name.." "..labelOf(node)):lower()
+        if hint:find("menu",1,true) or hint:find("stand",1,true) or hint:find("slot",1,true)
+            or hint:find("equipped",1,true) or hint:find("selected",1,true) then
+            describe(node)
+            describe(node.Parent)
+            for _,child in ipairs(node:GetChildren()) do
+                if child:IsA("GuiButton") then describe(child) end
+            end
+            for _,sibling in ipairs(node.Parent:GetChildren()) do
+                if sibling:IsA("GuiButton") and rendered(sibling,gui) then describe(sibling) end
             end
         end
-        if #textControls==1 then return textControls[1] end
-        if #textControls>1 then return nil,"ambiguous text control: "..phrase end
-        return nil,"button/control not found: "..phrase
+        if count>=48 then break end
     end
-    local function activateButton(button)
-        if not button or not button.Parent then return false,"button disappeared" end
-        local signalOk,signal=pcall(function() return button.MouseButton1Click end)
-        if signalOk and signal and type(getconnections)=="function" then
-            local inspectOk,connections=pcall(getconnections,signal)
-            if inspectOk and type(connections)=="table" then
-                local eligible={}
-                for _,connection in pairs(connections) do
-                    local enabled,connected,fire
-                    pcall(function() enabled=connection.Enabled;connected=connection.Connected;fire=connection.Fire end)
-                    if enabled~=false and connected~=false and type(fire)=="function" then
-                        eligible[#eligible+1]=connection
-                    end
-                end
-                if #eligible==1 then
-                    local fired=pcall(function() eligible[1]:Fire() end)
-                    if fired then task.wait(0.25);return true,"connection-fire" end
-                end
-            end
-        end
-        if visible(button,hud) and clickButton(token,button,hud) then
-            task.wait(0.25)
-            return true,"rendered-input"
-        end
-        return false,"button has no unique safe click route"
+    if not hud then return end
+    for _,node in ipairs(nodes) do
+        if count>=48 then break end
+        if node:IsA("GuiButton") and rendered(node,hud) then describe(node) end
     end
-    local function waitForVisible(object,seconds)
-        local deadline=os.clock()+(seconds or 4)
-        repeat
-            if not active(token) then return false end
-            if object and visible(object,hud) then return true end
-            task.wait(0.1)
-        until os.clock()>=deadline
-        return object and visible(object,hud) or false
-    end
+end
 
-    -- Open the native menu only when the Stands page is not already visible.
-    if not visible(standsFrame,hud) then
-        local menuButton=findButton(main,"Menu")
-        if menuButton and visible(menuButton,hud) then
-            activateButton(menuButton)
-            task.wait(0.25)
-        end
-        local standsButton,standsButtonReason=findButton(main,"Stands")
-        if not standsButton then
-            return finish(false,"Could not identify the native Stands tab ("..tostring(standsButtonReason)..")")
-        end
-        local clicked,clickReason=activateButton(standsButton)
-        if not clicked or not waitForVisible(standsFrame,5) then
-            return finish(false,"Could not open the native Stands page: "..tostring(clickReason))
-        end
-    end
+local function overlaps(a,b)
+    local p,s,q,t=a.AbsolutePosition,a.AbsoluteSize,b.AbsolutePosition,b.AbsoluteSize
+    return p.X<q.X+t.X and q.X<p.X+s.X and p.Y<q.Y+t.Y and q.Y<p.Y+s.Y
+end
 
-    local function slotButtonFor(index)
-        local number=tostring(index)
-        local wanted="slot "..number
-        local compact="slot"..number
-        local matches={}
-        local function addUnique(object)
-            if object and not table.find(matches,object) then matches[#matches+1]=object end
-        end
-        local function hasSlotLabel(value)
-            local body=clean(value)
-            return body:match("^"..wanted.."%s")~=nil
-                or body:match("^"..compact.."%s")~=nil
-                or body:find(wanted,1,true)~=nil
-                or body:find(compact,1,true)~=nil
-        end
-        local function slotCount(value)
-            local body=clean(value)
-            local count=0
-            for i=1,3 do
-                if body:find("slot "..tostring(i),1,true)
-                    or body:find("slot"..tostring(i),1,true) then count=count+1 end
-            end
-            return count
-        end
-        local function overlaps(a,b)
-            if not a or not b then return false end
-            local ap,as,bp,bs=a.AbsolutePosition,a.AbsoluteSize,b.AbsolutePosition,b.AbsoluteSize
-            return ap.X<bp.X+bs.X and ap.X+as.X>bp.X
-                and ap.Y<bp.Y+bs.Y and ap.Y+as.Y>bp.Y
-        end
-        local function resolveLabel(label)
-            local cursor=label
-            while cursor and cursor~=standsFrame do
-                if cursor:IsA("GuiButton") then return cursor end
-                cursor=cursor.Parent
-            end
-            cursor=label.Parent
-            while cursor and cursor~=standsFrame do
-                if cursor:IsA("GuiObject") then
-                    local body=clean(textBlob(cursor))
-                    if hasSlotLabel(body) and slotCount(body)<=1 then
-                        local contained={}
-                        for _,child in ipairs(cursor:GetDescendants()) do
-                            if child:IsA("GuiButton") and visible(child,hud)
-                                and child.AbsoluteSize.X>0 and child.AbsoluteSize.Y>0
-                                and overlaps(child,label) then
-                                addUnique(contained,child)
-                            end
-                        end
-                        if #contained==1 then return contained[1] end
-                        if #contained>1 then return nil end
-                        if visible(cursor,hud) and cursor.AbsoluteSize.X>0 and cursor.AbsoluteSize.Y>0 then
-                            return cursor
-                        end
-                    end
-                end
-                cursor=cursor.Parent
-            end
+-- A label may be inside a button, or next to a transparent button in its
+-- own row. Never substitute an arbitrary Frame or an entire list for a button.
+local function controlFor(label,hud,tooltip)
+    local node=label
+    while node and node~=hud do
+        if node:IsA("GuiButton") then
+            if rendered(node,hud) then return node,node end
             return nil
         end
-
-        for _,object in ipairs(standsFrame:GetDescendants()) do
-            if object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
-                local label=clean(object.Text)
-                if hasSlotLabel(label) and not label:find("purchase new slot",1,true)
-                    and not label:find("unlock",1,true) then
-                    addUnique(resolveLabel(object))
-                end
-            end
-            if object:IsA("GuiObject") then
-                local name=clean(object.Name)
-                if name==compact or name==wanted then
-                    if visible(object,hud) and object.AbsoluteSize.X>0 and object.AbsoluteSize.Y>0 then
-                        if object:IsA("GuiButton") then
-                            addUnique(object)
-                        else
-                            local buttons={}
-                            for _,child in ipairs(object:GetDescendants()) do
-                                if child:IsA("GuiButton") and visible(child,hud)
-                                    and child.AbsoluteSize.X>0 and child.AbsoluteSize.Y>0 then
-                                    addUnique(buttons,child)
-                                end
-                            end
-                            if #buttons==1 then addUnique(buttons[1])
-                            elseif #buttons==0 then addUnique(object) end
-                        end
-                    end
-                end
-            end
-        end
-        if #matches==1 then return matches[1] end
-        if #matches>1 then
-            local buttonMatches={}
-            for _,object in ipairs(matches) do
-                if object:IsA("GuiButton") then addUnique(buttonMatches,object) end
-            end
-            if #buttonMatches==1 then return buttonMatches[1] end
-        end
-        return nil
+        node=node.Parent
     end
+    node=label
+    while node and node~=hud do
+        local match,buttons=nil,0
+        for _,child in ipairs(node:GetDescendants()) do
+            if child:IsA("GuiButton") and rendered(child,hud) then
+                buttons=buttons+1
+                if tooltip or overlaps(child,label) then
+                    if match then return nil end
+                    match=child
+                end
+            end
+        end
+        if match then
+            -- A list can have sibling overlays for multiple rows. In that
+            -- case only the individual label is evidence about its contents.
+            if buttons>1 then return match end
+            return match,node
+        end
+        if tooltip and node~=label then return nil end
+        node=node.Parent
+    end
+end
 
-    local slots={}
-    for index=1,3 do
-        local button=slotButtonFor(index)
+local function menuControl(hud,tab)
+    local found,character,styles
+    for _,node in ipairs(hud:GetDescendants()) do
+        local label=labelOf(node):lower()
+        local shown=rendered(node,hud)
+        if shown and label=="character" then character=true end
+        if shown and label=="fighting styles" then styles=true end
+        -- MAIN MENU is a hover caption on the hamburger. It can be hidden,
+        -- but the actual button must be visible and unique inside its group.
+        local button
+        if tab then
+            if shown and label=="stands" then button=controlFor(node,hud) end
+        elseif label=="main menu" then
+            button=controlFor(node,hud,true)
+        elseif shown and node:IsA("GuiButton") and node.Name=="Menu" and label=="" then
+            button=node
+        end
         if button then
-            local charNow=getCharacter()
-            if not charNow or player.Character~=charNow then
-                return finish(false,"Character changed while reading storage slots")
-            end
-            local storedSkin,slotReason=getSkinAt(charNow,"Slot"..tostring(index),token)
-            if not storedSkin then
-                return finish(false,slotReason or ("Could not verify Slot "..tostring(index)))
-            end
-            local rowText=textBlob(button)
-            local parent=button.Parent
-            if parent and parent~=standsFrame and #rowText<100 then
-                rowText=rowText.." "..textBlob(parent)
-            end
-            local normalized=clean(rowText)
-            local locked=normalized:find("locked",1,true) or normalized:find("unlock",1,true)
-                or normalized:find("purchase",1,true)
-            if not locked then
-                local explicitlyEmpty=normalized:find("empty",1,true)~=nil
-                    or normalized:match("slot %d+%s*:%s*none")~=nil
-                    or normalized:match("slot %d+%s+none")~=nil
-                local contentAfterSlot=normalized:gsub("slot "..tostring(index),"",1)
-                    :gsub("^%s*:%s*",""):gsub("^%s+","")
-                local hasName=contentAfterSlot~="" and contentAfterSlot~="none"
-                    and not contentAfterSlot:find("equipped",1,true)
-                    and not contentAfterSlot:find("empty",1,true)
-                local occupied=(storedSkin~="None") or (not explicitlyEmpty and hasName)
-                -- "None" from ReturnStandSkin is not sufficient to prove an
-                -- empty slot: an unskinned Stand can also return None. Only
-                -- a visible EMPTY/NONE marker is safe to overwrite automatically.
-                local isEmpty=explicitlyEmpty
-                local stateKnown=explicitlyEmpty or occupied
-                local slotStand=nil
-                if storedSkin~="None" and catalog and type(catalog.GetStandForSkin)=="function" then
-                    local mapOk,mapped=pcall(catalog.GetStandForSkin,catalog,storedSkin)
-                    if mapOk and type(mapped)=="string" then slotStand=mapped end
-                elseif occupied then
-                    slotStand=contentAfterSlot:sub(1,100)
-                end
-                local tierInfo=nil
-                local valuable=false
-                local nonvaluable=false
-                local classification=nil
-                if occupied and storedSkin~="None" then
-                    if catalog and type(catalog.GetSkinInfo)=="function" then
-                        local infoOk,info=pcall(catalog.GetSkinInfo,catalog,storedSkin,slotStand)
-                        if infoOk and type(info)=="table" then tierInfo=info end
-                    end
-                    classification=valuableSkinClass(storedSkin,slotStand)
-                    local points=tierInfo and tonumber(tierInfo.totalPoints) or nil
-                    valuable=classification==true or (points~=nil and points>=925) or false
-                    -- Never treat missing catalog data as proof of a low tier.
-                    nonvaluable=type(slotStand)=="string" and slotStand~=""
-                        and (classification==false or (points~=nil and points<925))
-                elseif occupied and storedSkin=="None" then
-                    -- An unskinned Stand has no skin to sacrifice; only approve
-                    -- it when its name can be read and shown in the swap prompt.
-                    nonvaluable=type(slotStand)=="string" and slotStand~=""
-                end
-                if stateKnown then
-                    slots[#slots+1]={
-                        index=index,slot="Slot"..tostring(index),display="Slot "..tostring(index),
-                        button=button,skin=storedSkin,stand=slotStand,text=rowText,
-                        occupied=occupied==true,empty=isEmpty==true,valuable=valuable==true,
-                        nonvaluable=nonvaluable==true,
-                        tier=tierInfo and tierInfo.tier or (storedSkin=="None" and "No skin" or "Unranked"),
-                        points=tierInfo and tonumber(tierInfo.totalPoints) or nil,
-                    }
-                else
-                    log("WARN","[Store] ".."Slot "..tostring(index).." state is ambiguous; skipping it to avoid replacing an unknown Stand")
-                end
-            end
+            if found and found~=button then return nil,"ambiguous menu controls" end
+            found=button
         end
     end
+    if tab and not (character and styles) then return nil,"main menu not rendered" end
+    return found,found and "ready" or (tab and "Stands tab missing" or "MAIN MENU button missing")
+end
 
-    if #slots==0 then
-        local uiHints={}
-        for _,object in ipairs(standsFrame:GetDescendants()) do
-            if visible(object,hud) and object:IsA("GuiObject") then
-                local name=clean(object.Name)
-                local body=clean(textBlob(object))
-                if (name:find("slot",1,true) or body:find("slot",1,true)
-                    or body:find("equipped",1,true) or body:find("none",1,true))
-                    and #uiHints<12 then
-                    local hint=(object.ClassName..":"..tostring(object.Name).." ["..body:sub(1,90).."]")
-                    if not table.find(uiHints,hint) then uiHints[#uiHints+1]=hint end
+local function clickStorage(token,button,hud,action)
+    local current,gui=liveHUD()
+    if not active(token) or hud~=current or not button or not rendered(button,hud)
+        or not button:IsA("GuiButton") or not button.Active or not button.Interactable
+        or dialogueGui() then return false end
+    local p,s=button.AbsolutePosition,button.AbsoluteSize
+    -- Use the same point as clickButton. Reject another control over that point.
+    local hits=gui:GetGuiObjectsAtPosition(p.X+s.X/2,p.Y+s.Y/2)
+    for _,hit in ipairs(hits) do
+        if hit==button then
+            log("INFO","[StoreUI] "..action.." -> "..button:GetFullName().." ("..button.ClassName..")")
+            return clickButton(token,button,hud)
+        end
+        if hit:IsA("GuiButton") or (hit.Active and not hit:IsDescendantOf(button)) then return false end
+    end
+    return false
+end
+
+local function readSelection(anchor,hud)
+    local caption=labelOf(anchor):lower()
+    local function parse(value)
+        if value=="equipped" then return 0 end
+        return tonumber(value:match("^slot%s+([123])$"))
+    end
+    local suffix=caption:match("^currently selected%s*:%s*(.+)$")
+    if suffix then return parse(suffix) end
+    local node=anchor
+    while node and node~=hud do
+        local selected
+        for _,child in ipairs(node:GetDescendants()) do
+            if rendered(child,hud) then
+                local text=labelOf(child):lower()
+                -- A missing selection label must never fall through to the list.
+                if text:match("^slot%s+%d+%s*:") or text:match("^equipped%s*:") then return nil end
+                local value=parse(text)
+                if value then
+                    if selected and selected~=value then return nil end
+                    selected=value
                 end
             end
         end
-        log("WARN","[Store] No slot row control matched. Visible UI hints: "
-            ..(#uiHints>0 and table.concat(uiHints," | ") or "no slot/equipped/none labels found"))
-        return finish(false,"No clickable Slot 1–3 row could be resolved from the visible Stands UI")
+        if selected then return selected end
+        node=node.Parent
     end
-    table.sort(slots,function(a,b)
-        if a.empty~=b.empty then return a.empty end
-        return a.index<b.index
-    end)
-    local chosen=nil
-    if authorizedSlot then
-        for _,slot in ipairs(slots) do
-            if slot.slot==authorizedSlot.slot then chosen=slot;break end
+end
+
+local function rowContents(label,scope,hud)
+    local value=trimLabel(labelOf(label):match("^[^:]+:(.*)$"))
+    -- Some rows have a separate value or a second line for the base Stand.
+    -- Only use text in the same control, never the text of its list parent.
+    if scope then
+        local extra
+        for _,node in ipairs(scope:GetDescendants()) do
+            if node~=label and rendered(node,hud) and overlaps(node,scope) then
+                local text=labelOf(node)
+                if text~="" and text~=labelOf(label) then
+                    if extra and extra~=text then return nil end
+                    extra=text
+                end
+            end
         end
-        if not chosen or chosen.empty or not chosen.occupied or chosen.valuable or not chosen.nonvaluable
-            or chosen.skin~=authorizedSlot.skin or tostring(chosen.stand or "")~=tostring(authorizedSlot.stand or "") then
-            return finish(false,"Approved slot contents changed; no swap was performed")
+        if extra then
+            if value=="" then value=extra
+            elseif extra:match("^%b()$") then value=value.." "..extra
+            else return nil end
         end
+    end
+    if value~="" then return value end
+end
+
+local function readStoragePage(hud)
+    local rows,selection,caption,equip={},nil,nil,nil
+    for _,node in ipairs(hud:GetDescendants()) do
+        local text=labelOf(node):lower()
+        if text~="" and rendered(node,hud) then
+            local index=tonumber(text:match("^slot%s+([123])%s*:"))
+            if text:match("^equipped%s*:") then index=0 end
+            if index then
+                local button,scope=controlFor(node,hud)
+                local value=rowContents(node,scope,hud)
+                local old=rows[index]
+                if not value or (old and (old.button~=button or old.value~=value)) then
+                    return nil,"ambiguous or incomplete row "..index,true
+                end
+                rows[index]={button=button,value=value,label=node}
+            elseif text=="currently selected" or text:match("^currently selected%s*:") then
+                local value=readSelection(node,hud)
+                if not value or (selection and selection~=value) then return nil,"ambiguous selection",true end
+                selection,caption=value,node
+            elseif text=="equip stand" or text=="equip selected stand" then
+                local button=controlFor(node,hud)
+                if not button or (equip and equip~=button) then return nil,"ambiguous Equip Stand",true end
+                equip=button
+            end
+        end
+    end
+    if not rows[0] or not equip or not selection then
+        return nil,"missing EQUIPPED, Currently Selected or Equip Stand",equip or caption or rows[0]
+    end
+    if not (rows[1] or rows[2] or rows[3]) then return nil,"no numbered SLOT n: rows",true end
+    local panel=rows[0].label.Parent
+    while panel and panel~=hud and not equip:IsDescendantOf(panel) do panel=panel.Parent end
+    if not panel or panel==hud or not caption:IsDescendantOf(panel) then
+        return nil,"Stands controls are in different panels",true
+    end
+    local used={[equip]=true}
+    for _,row in pairs(rows) do
+        if not row.label:IsDescendantOf(panel) or (row.button and used[row.button]) then
+            return nil,"slot row outside Stands panel or sharing another control",true
+        end
+        if row.button then used[row.button]=true end
+    end
+    return {rows=rows,selection=selection,equip=equip,hud=hud}
+end
+
+local function openStoragePage(token)
+    local opened,entered=false,false
+    local deadline=os.clock()+6
+    local reason="HUD missing"
+    repeat
+        if not active(token) then return nil,"Stopped" end
+        local hud=liveHUD()
+        if hud then
+            local page,why,partial=readStoragePage(hud)
+            if page then return page end
+            reason=why
+            if not entered and not partial then
+                local tab,tabReason=menuControl(hud,true)
+                if tab then
+                    if not clickStorage(token,tab,hud,"Stands") then return nil,"Stands tab obstructed" end
+                    entered=true
+                elseif not opened and tabReason=="main menu not rendered" then
+                    local menu,menuReason=menuControl(hud,false)
+                    if menu then
+                        if not clickStorage(token,menu,hud,"MAIN MENU") then return nil,"MAIN MENU obstructed" end
+                        opened=true
+                    else reason=menuReason end
+                else reason=tabReason end
+            end
+        end
+        task.wait(0.12)
+    until os.clock()>=deadline
+    return nil,reason
+end
+
+-- Use the same canonical Stand spellings as the target picker. "None" from
+-- ReturnStandSkin also describes a plain Stand, e.g. SLOT 1: Cream.
+local standByLabel={}
+for _,name in ipairs({
+        "Star Platinum", "The World", "Crazy Diamond", "Killer Queen",
+        "Gold Experience", "King Crimson", "Silver Chariot", "Whitesnake",
+        "Stone Free", "The Hand", "Hierophant Green", "Magician's Red",
+        "Purple Haze", "White Album", "Aerosmith", "Six Pistols", "Cream",
+        "Mr. President", "Scary Monsters", "The World Alternate Universe",
+        "D4C", "Tusk ACT 1", "Soft & Wet", "Sticky Fingers", "Anubis",
+        "Hermit Purple", "Beach Boy", "Red Hot Chili Pepper",
+        "Gold Experience Requiem", "Chariot Requiem", "C-Moon", "Made in Heaven",
+        "Tusk ACT 2", "Tusk ACT 3", "Tusk ACT 4", "D4C: Love Train",
+        "Killer Queen: Bites the Dust", "King Crimson Requiem",
+        "Crazy Diamond Requiem", "Star Platinum: The World",
+        "The World Over Heaven", "Diver Down", "Shadow The World",
+        "Weather Report", "Soft & Wet: Go Beyond", "Chili Pepper (Alternate Universe)",
+}) do standByLabel[name:lower()]=name end
+
+local function sameLabel(a,b)
+    return trimLabel(a):lower()==trimLabel(b):lower()
+end
+
+local function emptyLabel(value)
+    return sameLabel(value,"Empty") or sameLabel(value,"None")
+end
+
+local function showsResult(value,stand,skin)
+    if skin=="None" then return sameLabel(value,stand) end
+    local suffix="("..stand..")"
+    if not sameLabel(value:sub(-#suffix),suffix) then return false end
+    local name=trimLabel(value:sub(1,-#suffix-1))
+    return sameLabel(name,skin) or (catalog and type(catalog.SkinMatches)=="function"
+        and catalog:SkinMatches(name,skin,stand)==true)
+end
+
+local function classifyRow(index,row,skin,result)
+    local slot={index=index,slot="Slot"..index,display="Slot "..index,skin=skin,text=row.value}
+    if emptyLabel(row.value) then
+        if skin~="None" then return nil,"empty marker conflicts with slot skin" end
+        slot.empty=true
+        return slot
+    end
+    slot.occupied=true
+    if skin=="None" then
+        slot.stand=standByLabel[row.value:lower()]
+        if not slot.stand then return nil,"unrecognized plain Stand or incomplete skin read" end
+        slot.tier="No skin"
+        slot.nonvaluable=true
     else
-        for _,slot in ipairs(slots) do
-            if slot.empty then chosen=slot;break end
-        end
-        if not chosen then
-            for _,slot in ipairs(slots) do
-                if slot.occupied and slot.nonvaluable and not slot.valuable then chosen=slot;break end
+        local stand=row.value:match("(%b())$")
+        if not stand then return nil,"missing base Stand on skinned row" end
+        slot.stand=stand:sub(2,-2)
+        if not showsResult(row.value,slot.stand,skin) then return nil,"row and slot skin disagree" end
+        local info=catalog and catalog:GetSkinInfo(skin,slot.stand)
+        local points=info and tonumber(info.totalPoints)
+        slot.points=points
+        slot.tier=info and info.tier
+        slot.nonvaluable=info~=nil and not info.variant and points~=nil and points<925
+            and sameLabel(info.stand,slot.stand) and valuableSkinClass(skin,slot.stand)==false
+            and config:Get("StandFarmKeepAnyShiny")~=true
+        if slot.nonvaluable then slot.stand=info.stand end
+    end
+    if containsName(activeTargets,slot.stand) or selectedSkinMatches(skin,slot.stand)
+        or (skin==result.skin and (skin~="None" or sameLabel(slot.stand,result.stand))) then
+        slot.nonvaluable=false
+    end
+    return slot
+end
+
+local function sameRows(before,after)
+    if not after or before.hud~=after.hud then return false end
+    for i=0,3 do
+        local a,b=before.rows[i],after.rows[i]
+        if (a and a.value)~=(b and b.value) then return false end
+    end
+    return true
+end
+
+local function chooseSlot(token,char,page,result,approval)
+    local empty,plain,ranked,unknown
+    for index=1,3 do
+        local row=page.rows[index]
+        if row and not sameLabel(row.value,"Locked") then
+            local skin,why=getSkinAt(char,"Slot"..index,token)
+            if not active(token) or getCharacter()~=char or readStand()~=result.stand then
+                return nil,"Character/Stand changed while checking slots"
+            end
+            local slot
+            if skin then slot,why=classifyRow(index,row,skin,result) end
+            if not slot or not row.button then
+                unknown="Slot "..index..": "..tostring(why or "no unique button")
+            elseif slot.empty then
+                empty=empty or slot
+            elseif slot.nonvaluable and (not approval or approval.slot==slot.slot) then
+                if skin=="None" then plain=plain or slot
+                elseif not ranked or slot.points<ranked.points then ranked=slot end
             end
         end
     end
-    if not chosen then
-        return finish(false,"No empty or confirmed non-valuable storage slot is available")
+    -- Never ask to sacrifice a Stand if a row might still be free.
+    if not empty and unknown then return nil,unknown end
+    local chosen=empty or plain or ranked
+    if approval and (not chosen or not chosen.occupied or not chosen.nonvaluable
+        or not approval.occupied or approval.slot~=chosen.slot or approval.skin~=chosen.skin
+        or approval.stand~=chosen.stand or approval.text~=chosen.text) then
+        return nil,"Approved slot changed or is no longer eligible"
     end
+    if not chosen then return nil,"No empty or verified non-valuable slot" end
+    return chosen
+end
 
-    if chosen.occupied and not authorizedSlot then
-        local publicInfo={
-            slot=chosen.slot,display=chosen.display,skin=chosen.skin,
-            stand=chosen.stand or "Unknown Stand",tier=chosen.tier,
-            points=chosen.points,occupied=true,
-        }
-        return finish(false,"Selected "..chosen.display.." is occupied; Discord approval is required before swapping",publicInfo,true)
+local function readyToEquip(token,char,result,page,chosen)
+    if getSkin(char,token)~=result.skin or getSkinAt(char,chosen.slot,token)~=chosen.skin
+        or not active(token) or getCharacter()~=char or readStand()~=result.stand then
+        return nil,"Protected result or slot skin changed"
     end
+    local live=liveHUD()
+    local fresh=live and readStoragePage(live)
+    if not sameRows(page,fresh) or fresh.selection~=chosen.index then
+        return nil,"Slot list or Currently Selected changed before Equip Stand"
+    end
+    return fresh
+end
 
-    local currentChar=getCharacter()
-    if not currentChar or player.Character~=currentChar or readStand()~=result.stand then
-        return finish(false,"Protected Stand changed before selecting the storage slot")
-    end
-    local verifySkin,verifyReason=getSkin(currentChar,token)
-    if verifySkin~=result.skin then
-        return finish(false,verifyReason or "Protected skin changed before storage selection")
-    end
-
-    local freshButton=slotButtonFor(chosen.index)
-    if not freshButton then return finish(false,"The selected slot button disappeared") end
-    local selected,selectReason=activateButton(freshButton)
-    if not selected then return finish(false,"Could not select "..chosen.display..": "..tostring(selectReason)) end
-
-    local equipButton,equipReason=findButton(standsFrame,"Equip Stand")
-    if not equipButton then
-        equipButton,equipReason=findButton(standsFrame,"Equip Selected Stand")
-    end
-    if not equipButton then
-        return finish(false,"The selected slot is visible but YBA's Equip Stand button was not found: "..tostring(equipReason))
-    end
-    if not visible(equipButton,hud) then
-        return finish(false,"Equip Stand is not visible for the selected slot; no action was sent")
-    end
-    if readStand()~=result.stand or getCharacter()~=currentChar then
-        return finish(false,"Stand/Character changed before Equip Stand; no action was sent")
-    end
-
-    local equipped,equipClickReason=activateButton(equipButton)
-    if not equipped then
-        return finish(false,"Could not activate Equip Stand: "..tostring(equipClickReason))
-    end
-
-    local deadline=os.clock()+12
-    local verified=false
-    local lastReadReason=nil
+-- One native click can update the labels before a loading screen replaces
+-- the Character and HUD. Observe the transition, then require two consistent
+-- readings on the same ready Character, including the displaced skin.
+local function confirmStorage(token,chosen,result)
+    local deadline=os.clock()+18
+    local started=os.clock()
+    local stableChar,stableAt,sawTransfer
+    local expected=chosen.empty and "None" or chosen.stand
     while active(token) and os.clock()<deadline do
-        local liveChar=getCharacter()
-        if liveChar and player.Character==liveChar then
-            local liveSlotSkin,readReason=getSkinAt(liveChar,chosen.slot,token)
-            if not liveSlotSkin then
-                lastReadReason=readReason
-            else
-                local liveStand=readStand()
-                local slotUiText=""
-                local liveSlotButton=slotButtonFor(chosen.index)
-                if liveSlotButton then slotUiText=clean(textBlob(liveSlotButton)) end
-                local slotContainsResult=liveSlotSkin==result.skin
-                if result.skin=="None" then
-                    slotContainsResult=slotUiText:find(clean(result.stand),1,true)~=nil
-                end
-                local equippedStateMatches=chosen.empty and liveStand=="None"
-                    or (chosen.occupied and chosen.stand and clean(liveStand)==clean(chosen.stand))
-                if slotContainsResult and equippedStateMatches then
-                    verified=true
-                    break
-                end
-            end
+        local char=getCharacter()
+        local hud=liveHUD()
+        local page,_,partial
+        if hud then page,_,partial=readStoragePage(hud) end
+        local row=page and page.rows[chosen.index]
+        local equipped=page and page.rows[0].value
+        if page then
+            sawTransfer=row and showsResult(row.value,result.stand,result.skin)
+                and ((chosen.empty and emptyLabel(equipped))
+                    or (chosen.occupied and showsResult(equipped,chosen.stand,chosen.skin)))
         end
-        task.wait(0.3)
+        local ready=char and char:FindFirstChild("HumanoidRootPart") and char:FindFirstChild("RemoteFunction")
+            and player:FindFirstChildOfClass("Backpack") and readStand()==expected
+        -- A plain Stand has no unique skin identifier. Its post-swap row
+        -- must actually be seen. A missing page alone proves nothing.
+        local evidence=not partial and (sawTransfer or (not page and result.skin~="None"))
+        if ready and evidence and getSkinAt(char,chosen.slot,token)==result.skin
+            and (chosen.empty or getSkin(char,token)==chosen.skin)
+            and active(token) and getCharacter()==char and readStand()==expected then
+            if stableChar~=char then
+                stableChar,stableAt=char,os.clock()
+            elseif os.clock()-stableAt>=0.5 and os.clock()-started>=2 then
+                return true
+            end
+            task.wait(0.5)
+        else
+            stableChar=nil
+            task.wait(ready and evidence and 0.5 or 0.15)
+        end
     end
-    if not verified then
-        return finish(false,"YBA did not confirm "..result.stand.." + "..result.skin.." in "..chosen.display
-            .."; preserving the result and not retrying automatically. "..tostring(lastReadReason or ""))
+    return false
+end
+
+local function storeResult(token,result,approval)
+    local char=getCharacter()
+    if not char or readStand()~=result.stand or getSkin(char,token)~=result.skin then
+        return false,"Protected result changed before storage"
+    end
+    local page,why=openStoragePage(token)
+    if not page then return false,why end
+    if not showsResult(page.rows[0].value,result.stand,result.skin) then
+        return false,"EQUIPPED row does not match the protected result"
+    end
+    local chosen,reason=chooseSlot(token,char,page,result,approval)
+    if not chosen then return false,reason end
+    local hud=liveHUD()
+    local fresh=hud and readStoragePage(hud)
+    if not active(token) or not sameRows(page,fresh) then return false,"Slot rows changed during inspection" end
+    log("INFO","[StoreUI] "..chosen.display.." = "..chosen.text.." | "..fresh.rows[chosen.index].label:GetFullName())
+    if chosen.occupied and not approval then
+        return false,chosen.display.." requires Discord approval",chosen,true
     end
 
-    local checkpoint=manualStorageCheckpoint or {
-        stand=result.stand,skin=result.skin,createdAt=os.time(),
-    }
+    if fresh.selection~=chosen.index then
+        if not clickStorage(token,fresh.rows[chosen.index].button,hud,chosen.display) then
+            return false,"Could not click "..chosen.display
+        end
+        local deadline=os.clock()+3
+        repeat
+            task.wait(0.1)
+            if not active(token) then return false,"Stopped" end
+            fresh=readStoragePage(hud)
+        until (fresh and fresh.selection==chosen.index) or os.clock()>=deadline
+    end
+    if not fresh or fresh.selection~=chosen.index then return false,"Currently Selected did not confirm "..chosen.display end
+    local verified,checkReason=readyToEquip(token,char,result,page,chosen)
+    if not verified then return false,checkReason end
+    storagePendingToken=token
+    skinRevision=skinRevision+1
+    if not clickStorage(token,verified.equip,hud,"Equip Stand / "..chosen.display) then
+        return false,"Equip Stand was not available"
+    end
+    if not confirmStorage(token,chosen,result) then
+        return false,"Swap unconfirmed for "..chosen.display.."; check storage manually. No retry or Rokakaka"
+    end
     manualStorageCheckpoint=nil
     manualStorageLastVerified={
-        stand=result.stand,skin=result.skin,slot=chosen.display,verifiedAt=os.time(),
-        swapped=chosen.occupied==true,
+        stand=result.stand,skin=result.skin,slot=chosen.display,verifiedAt=os.time(),swapped=chosen.occupied==true,
     }
-    local message=("Storage verified: %s + %s is now in %s%s.")
-        :format(result.stand,result.skin,chosen.display,
-            chosen.occupied and " (previous slot Stand was swapped into the equipped position)" or "")
+    if chosen.empty then
+        storagePendingToken=nil
+    elseif result.skin=="None" then
+        chosen.checkPlainRow=function()
+            local live=liveHUD()
+            local current=live and readStoragePage(live)
+            local row=current and current.rows[chosen.index]
+            return row and sameLabel(row.value,result.stand)
+        end
+    end
+    local message=("Storage verified: %s + %s in %s; equipped=%s"):format(
+        result.stand,result.skin,chosen.display,tostring(readStand()))
     log("INFO",message)
-    return finish(true,message,chosen,false)
+    return true,message,chosen,false
+end
+
+function StandFarm:StoreProtectedStand(token,result,authorizedSlot)
+    if type(result)~="table" or type(result.stand)~="string" or result.stand=="" or result.stand=="None"
+        or type(result.skin)~="string" or result.skin=="" then return false,"Invalid protected Stand data" end
+    if not active(token) then return false,"Stand Farm stopped" end
+    if manualStorageBusy or storagePendingToken==token or interactionBusy or pending or callbackInFlight>0
+        or skillInFlight>0 or restockInFlight>0 or hopInFlight>0 or awaitingTransfer or dialogueGui() then
+        return false,"Another Stand Farm action is unresolved"
+    end
+    manualStorageBusy=true
+    local ok,stored,message,slot,needsApproval=pcall(storeResult,token,result,authorizedSlot)
+    manualStorageBusy=false
+    if not ok then message="Storage interrupted: "..tostring(stored); stored=false end
+    if not stored and not needsApproval and active(token) then
+        pcall(dumpStorageUI,message)
+    end
+    return stored,message,slot,needsApproval==true
+end
 end
 
 function StandFarm:GetResumeSupport()
@@ -3579,7 +3673,7 @@ end
 
 function StandFarm:Pause(reason)
     local keepIntent=config and config:Get("StandFarmEnabled")==true
-    if not keepIntent then
+    if not keepIntent or storagePendingToken==runToken then
         return self:Stop()
     end
     runToken=runToken+1
