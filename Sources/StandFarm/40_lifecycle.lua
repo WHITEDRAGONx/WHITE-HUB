@@ -889,8 +889,10 @@ local function classifyRow(index,row,skin,result)
             and config:Get("StandFarmKeepAnyShiny")~=true
         if slot.nonvaluable then slot.stand=info.stand end
     end
-    if containsName(activeTargets,slot.stand) or selectedSkinMatches(skin,slot.stand)
-        or (skin==result.skin and (skin~="None" or sameLabel(slot.stand,result.stand))) then
+    slot.swapProtected = containsName(activeTargets,slot.stand)
+        or selectedSkinMatches(skin,slot.stand)
+        or (skin==result.skin and (skin~="None" or sameLabel(slot.stand,result.stand)))
+    if slot.swapProtected then
         slot.nonvaluable=false
     end
     return slot
@@ -923,10 +925,14 @@ local function chooseSlot(token,char,page,result,approval)
             elseif slot.empty then
                 empty=empty or slot
             elseif slot.occupied then
+                -- Never offer a configured Stand/skin target or the same result
+                -- that is being stored as a destructive swap candidate.
+                if slot.swapProtected then
+                    -- Preserve explicit user protection even after manual selection.
                 -- Only offer occupied slots whose current skin can be valued
                 -- from the catalog. Unknown/unranked entries are never exposed
                 -- as destructive swap targets.
-                if skin~="None" and (slot.points==nil or slot.tier==nil) then
+                elseif skin~="None" and (slot.points==nil or slot.tier==nil) then
                     unknown="Slot "..index..": skin value is not verified in the catalog"
                 else
                     table.insert(swapOptions,{
