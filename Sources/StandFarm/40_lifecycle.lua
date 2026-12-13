@@ -530,20 +530,29 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
                 end
                 local tierInfo=nil
                 local valuable=false
+                local nonvaluable=false
+                local classification=nil
                 if occupied and storedSkin~="None" then
                     if catalog and type(catalog.GetSkinInfo)=="function" then
                         local infoOk,info=pcall(catalog.GetSkinInfo,catalog,storedSkin,slotStand)
                         if infoOk and type(info)=="table" then tierInfo=info end
                     end
-                    valuable=valuableSkinClass(storedSkin,slotStand)==true
-                        or (tierInfo and tonumber(tierInfo.totalPoints) and tonumber(tierInfo.totalPoints)>=925) or false
+                    classification=valuableSkinClass(storedSkin,slotStand)
+                    local points=tierInfo and tonumber(tierInfo.totalPoints) or nil
+                    valuable=classification==true or (points~=nil and points>=925) or false
+                    nonvaluable=classification==false or (points~=nil and points<925)
+                elseif occupied and storedSkin=="None" then
+                    -- An unskinned Stand has no skin to sacrifice; swapping it
+                    -- only equips it while the valuable current result goes to the slot.
+                    nonvaluable=true
                 end
                 if stateKnown then
                     slots[#slots+1]={
                         index=index,slot="Slot"..tostring(index),display="Slot "..tostring(index),
                         button=button,skin=storedSkin,stand=slotStand,text=rowText,
                         occupied=occupied==true,empty=isEmpty==true,valuable=valuable==true,
-                        tier=tierInfo and tierInfo.tier or "Unranked",
+                        nonvaluable=nonvaluable==true,
+                        tier=tierInfo and tierInfo.tier or (storedSkin=="None" and "No skin" or "Unranked"),
                         points=tierInfo and tonumber(tierInfo.totalPoints) or nil,
                     }
                 else
@@ -565,7 +574,7 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
         for _,slot in ipairs(slots) do
             if slot.slot==authorizedSlot.slot then chosen=slot;break end
         end
-        if not chosen or chosen.empty or not chosen.occupied or chosen.valuable
+        if not chosen or chosen.empty or not chosen.occupied or chosen.valuable or not chosen.nonvaluable
             or chosen.skin~=authorizedSlot.skin or tostring(chosen.stand or "")~=tostring(authorizedSlot.stand or "") then
             return finish(false,"Approved slot contents changed; no swap was performed")
         end
@@ -575,7 +584,7 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
         end
         if not chosen then
             for _,slot in ipairs(slots) do
-                if slot.occupied and not slot.valuable then chosen=slot;break end
+                if slot.occupied and slot.nonvaluable and not slot.valuable then chosen=slot;break end
             end
         end
     end
@@ -643,7 +652,9 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
                 if result.skin=="None" then
                     slotContainsResult=slotUiText:find(clean(result.stand),1,true)~=nil
                 end
-                if slotContainsResult and liveStand~=result.stand then
+                local equippedStateMatches=chosen.empty and liveStand=="None"
+                    or (chosen.occupied and chosen.stand and clean(liveStand)==clean(chosen.stand))
+                if slotContainsResult and equippedStateMatches then
                     verified=true
                     break
                 end
