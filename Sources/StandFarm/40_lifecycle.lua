@@ -907,6 +907,8 @@ end
 
 local function chooseSlot(token,char,page,result,approval)
     local empty,plain,ranked,unknown
+    local swapOptions={}
+    local approvedCandidate
     for index=1,3 do
         local row=page.rows[index]
         if row and not sameLabel(row.value,"Locked") then
@@ -920,21 +922,47 @@ local function chooseSlot(token,char,page,result,approval)
                 unknown="Slot "..index..": "..tostring(why or "no unique button")
             elseif slot.empty then
                 empty=empty or slot
-            elseif slot.nonvaluable and (not approval or approval.slot==slot.slot) then
-                if skin=="None" then plain=plain or slot
-                elseif not ranked or slot.points<ranked.points then ranked=slot end
+            elseif slot.occupied then
+                -- Keep a verified snapshot of every occupied slot. These are
+                -- offered to Discord only when no empty/safe slot is available.
+                table.insert(swapOptions,{
+                    slot=slot.slot,display=slot.display,stand=slot.stand,skin=slot.skin,
+                    text=slot.text,tier=slot.tier,points=slot.points,occupied=true,
+                })
+                if approval and approval.explicit and approval.slot==slot.slot then
+                    approvedCandidate=slot
+                end
+                if slot.nonvaluable and (not approval or not approval.explicit)
+                    and (not approval or approval.slot==slot.slot) then
+                    if skin=="None" then plain=plain or slot
+                    elseif not ranked or slot.points<ranked.points then ranked=slot end
+                end
             end
         end
     end
-    -- Never ask to sacrifice a Stand if a row might still be free.
+    -- Never ask to sacrifice a Stand if a row could not be identified safely.
     if not empty and unknown then return nil,unknown end
-    local chosen=empty or plain or ranked
-    if approval and (not chosen or not chosen.occupied or not chosen.nonvaluable
-        or not approval.occupied or approval.slot~=chosen.slot or approval.skin~=chosen.skin
-        or approval.stand~=chosen.stand or approval.text~=chosen.text) then
+
+    local chosen
+    if approval and approval.explicit then
+        chosen=approvedCandidate
+    else
+        chosen=empty or plain or ranked
+    end
+
+    if approval and (not chosen or not chosen.occupied or not approval.occupied
+        or approval.slot~=chosen.slot or approval.skin~=chosen.skin
+        or approval.stand~=chosen.stand or approval.text~=chosen.text
+        or (approval.explicit~=true and not chosen.nonvaluable)) then
         return nil,"Approved slot changed or is no longer eligible"
     end
-    if not chosen then return nil,"No empty or verified non-valuable slot" end
+
+    if not chosen then
+        if #swapOptions>0 then
+            return nil,"All verified storage slots are occupied; choose which Stand to replace",swapOptions
+        end
+        return nil,"No empty or verified non-valuable slot"
+    end
     return chosen
 end
 
@@ -1022,8 +1050,13 @@ local function storeResult(ctx,result,approval)
     if not showsResult(page.rows[0].value,result.stand,result.skin) then
         return false,"EQUIPPED row does not match the protected result"
     end
-    local chosen,reason=chooseSlot(token,char,page,result,approval)
-    if not chosen then return false,reason end
+    local chosen,reason,swapOptions=chooseSlot(token,char,page,result,approval)
+    if not chosen then
+        if type(swapOptions)=="table" and #swapOptions>0 then
+            return false,reason,swapOptions,true
+        end
+        return false,reason
+    end
     local hud=page.hud
     local fresh=refreshPage(ctx,page)
     if not active(token) or not sameRows(page,fresh) then return false,"Slot rows changed during inspection" end

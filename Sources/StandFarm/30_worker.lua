@@ -361,9 +361,13 @@ local function loop(token, mode)
                     local stored,storeReason,slotInfo,needsApproval=StandFarm:StoreProtectedStand(token,storeResult,nil)
                     if not stored and needsApproval and slotInfo then
                         do
+                            local slotOptions=type(slotInfo[1])=="table"
+                            local approvalSlotInfo=slotInfo
                             local approvalAction,localWon
                             local prompt=false
-                            if ui and type(ui.ShowStandDecision)=="function" then
+                            -- The game popup still handles a single verified low-value
+                            -- slot. Multi-slot destructive choice is deliberately Discord-only.
+                            if not slotOptions and ui and type(ui.ShowStandDecision)=="function" then
                                 local ok,shown=pcall(ui.ShowStandDecision,ui,{
                                     stand=storeResult.stand,skin=storeResult.skin,swap=slotInfo,
                                 },function(action)
@@ -380,17 +384,24 @@ local function loop(token, mode)
                             if not approvalAction and guidOk and type(approvalRunToken)=="string"
                                 and webhook and type(webhook.CreateRemoteDecision)=="function"
                                 and type(webhook.PollRemoteDecision)=="function" then
+                                local reason
+                                if slotOptions then
+                                    reason="No empty slot or verified safe slot is available. Select the exact stored Stand to replace. The selected slot must be confirmed before its current Stand is equipped and removed with one Rokakaka."
+                                else
+                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped, then one Rokakaka removes it so Stand Farm can continue; this permanently removes the old Stand."
+                                end
                                 local createOk,approval=pcall(webhook.CreateRemoteDecision,webhook,{
                                     run_token=approvalRunToken,
                                     decision_type="overwrite",
-                                    target_slot=slotInfo.display,
-                                    occupied_stand=slotInfo.stand,
-                                    occupied_skin=slotInfo.skin,
+                                    target_slot=not slotOptions and slotInfo.display or nil,
+                                    occupied_stand=not slotOptions and slotInfo.stand or nil,
+                                    occupied_skin=not slotOptions and slotInfo.skin or nil,
+                                    slot_options=slotOptions and slotInfo or nil,
                                     stand_name=storeResult.stand,
                                     skin_name=storeResult.skin,
                                     tier=tier,
                                     points=points,
-                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped, then one Rokakaka removes it so Stand Farm can continue; this permanently removes the old Stand.",
+                                    reason=reason,
                                 })
                                 if createOk and type(approval)=="table"
                                     and type(approval.decision_id)=="string" and approval.decision_id~=""
@@ -400,22 +411,52 @@ local function loop(token, mode)
                             end
 
                             if approvalId or prompt then
-                                log("INFO",tostring(slotInfo.display).." is occupied; waiting for SWAP + ROKA approval (game="..tostring(prompt)..", Discord="..tostring(approvalId~=nil)..")")
+                                log("INFO",slotOptions
+                                    and "All occupied storage slots require an explicit choice; waiting for Discord slot selection and SWAP + ROKA approval"
+                                    or (tostring(slotInfo.display).." is occupied; waiting for SWAP + ROKA approval (game="..tostring(prompt)..", Discord="..tostring(approvalId~=nil)..")"))
                                 local nextApprovalPollAt=0
                                 while active(token) and approvalAction==nil do
                                     task.wait(0.1)
                                     if approvalId and not approvalAction and os.clock()>=nextApprovalPollAt then
                                         nextApprovalPollAt=os.clock()+2
-                                        local pollOk,action,remoteState=pcall(
+                                        local pollOk,action,remoteState,selectedSlot=pcall(
                                             webhook.PollRemoteDecision,
                                             webhook,
                                             approvalId,
                                             approvalRunToken
                                         )
                                         if approvalAction or not active(token) then break end
-                                        if pollOk and (action=="replace_slot" or action=="cancel_store") then
+                                        if pollOk and action=="replace_slot" then
+                                            if slotOptions then
+                                                local matched
+                                                if type(selectedSlot)=="table" then
+                                                    for _,candidate in ipairs(slotInfo) do
+                                                        if candidate.slot==selectedSlot.slot
+                                                            and candidate.display==selectedSlot.display
+                                                            and candidate.stand==selectedSlot.stand
+                                                            and candidate.skin==selectedSlot.skin
+                                                            and candidate.text==selectedSlot.text then
+                                                            matched=candidate
+                                                            break
+                                                        end
+                                                    end
+                                                end
+                                                if matched then
+                                                    matched.explicit=true
+                                                    approvalSlotInfo=matched
+                                                    approvalAction=action
+                                                else
+                                                    approvalAction="cancel_store"
+                                                    storeReason="Selected slot no longer matches the live slot snapshot; the protected Stand remains equipped"
+                                                end
+                                            else
+                                                approvalAction=action
+                                            end
+                                            if approvalAction=="replace_slot" then
+                                                log("INFO","Private Discord slot approval received: "..tostring(approvalSlotInfo.display))
+                                            end
+                                        elseif pollOk and action=="cancel_store" then
                                             approvalAction=action
-                                            log("INFO","Private Discord slot approval received: "..action:upper())
                                         elseif pollOk and (remoteState=="expired" or remoteState=="unauthorized"
                                             or remoteState=="missing" or remoteState=="unlinked"
                                             or remoteState=="already_claimed") then
@@ -435,7 +476,7 @@ local function loop(token, mode)
                                 task.spawn(function() pcall(webhook.CancelRemoteDecision,webhook,approvalId,approvalRunToken) end)
                             end
                             if approvalAction=="replace_slot" and active(token) then
-                                stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
+                                stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,approvalSlotInfo)
                             else
                                 stored=false
                                 if approvalAction=="cancel_store" then

@@ -305,6 +305,11 @@ local function run(case,expected)
         if id=="1" then return "keep_store","claimed" end
         if case=="cancel" then return "cancel_store","claimed" end
         if case=="expired" then return nil,"expired" end
+        if case=="all_valuable" and id=="2" then
+            local options=requests[2].slot_options
+            assert(type(options)=="table" and #options==3)
+            return "replace_slot","claimed",options[1]
+        end
         if case=="changed" then first.Text="SLOT 1: Beach Boy" end
         if case=="free_now" then second.Text="SLOT 2: None"; skins.Slot2="None" end
         if case=="new_skin" then skins.Stand="Magellan" end
@@ -382,8 +387,15 @@ local function run(case,expected)
     assert(not farm:GetStatus().manual_storage_busy,report)
     if #requests==2 then
         local dm=requests[2]
-        assert(dm.decision_type=="overwrite" and dm.target_slot=="Slot 1" and dm.occupied_stand=="Cream",report)
-        assert(dm.occupied_skin==(case=="low" and "Nocturne" or "None"),report)
+        assert(dm.decision_type=="overwrite",report)
+        if case=="all_valuable" then
+            assert(type(dm.slot_options)=="table" and #dm.slot_options==3,report)
+            assert(dm.slot_options[1].slot=="Slot1" and dm.slot_options[1].display=="Slot 1",report)
+            assert(dm.slot_options[1].stand=="Cream" and dm.slot_options[1].skin=="Cream Nog",report)
+        else
+            assert(dm.target_slot=="Slot 1" and dm.occupied_stand=="Cream",report)
+            assert(dm.occupied_skin==(case=="low" and "Nocturne" or "None"),report)
+        end
     end
     if case=="duplicate" or case=="unknown" or case=="missing" then
         assert(table.concat(log):find("[StoreUI]",1,true),report)

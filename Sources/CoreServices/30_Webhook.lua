@@ -785,6 +785,26 @@ function Webhook:CreateRemoteDecision(info)
     log(robloxUsername == "Unknown" and "WARN" or "INFO",
         "Discord decision Roblox account: " .. robloxUsername)
 
+    local slotOptions
+    if type(info.slot_options) == "table" then
+        slotOptions = {}
+        for index = 1, math.min(#info.slot_options, 3) do
+            local slot = info.slot_options[index]
+            if type(slot) == "table" then
+                table.insert(slotOptions, {
+                    slot = tostring(slot.slot or ""):sub(1, 8),
+                    display = tostring(slot.display or ""):sub(1, 24),
+                    stand = tostring(slot.stand or ""):sub(1, 100),
+                    skin = tostring(slot.skin or "None"):sub(1, 100),
+                    text = tostring(slot.text or ""):sub(1, 160),
+                    tier = tostring(slot.tier or ""):sub(1, 30),
+                    points = tonumber(slot.points),
+                })
+            end
+        end
+        if #slotOptions == 0 then slotOptions = nil end
+    end
+
     local statusCode, data, requestError = remoteApiRequest(
         "POST",
         "/api/decisions",
@@ -801,6 +821,7 @@ function Webhook:CreateRemoteDecision(info)
             target_slot = tostring(info.target_slot or ""):sub(1, 24),
             occupied_stand = tostring(info.occupied_stand or ""):sub(1, 100),
             occupied_skin = tostring(info.occupied_skin or ""):sub(1, 100),
+            slot_options = slotOptions,
         }
     )
 
@@ -853,7 +874,7 @@ function Webhook:PollRemoteDecision(decisionId, runToken)
     if claimStatus == 200 and type(claimData) == "table"
         and claimData.ok == true
         and acceptedActions[claimData.action] then
-        return claimData.action, "claimed"
+        return claimData.action, "claimed", claimData.slot
     end
 
     if claimStatus == 409 then return nil, "already_claimed" end
