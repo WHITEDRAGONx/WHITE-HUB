@@ -225,6 +225,15 @@ local function run(case,expected)
     end
     local services={Players={LocalPlayer=player},VirtualInputManager=input,
         HttpService={GenerateGUID=function() guid=guid+1; return "guid"..guid end}}
+    if case=="native_inset" then
+        services.GuiService={GetGuiInset=function() return {X=0,Y=36} end}
+        function input:SendMouseMoveEvent(x,y) self.x,self.y=x,y end
+        local send=input.SendMouseButtonEvent
+        function input:SendMouseButtonEvent(x,y,k,pressed)
+            assert(x==self.x and y==self.y)
+            send(self,x,y-36,k,pressed)
+        end
+    end
     local game={GetService=function(_,key) return services[key] end}
     local cfg={StandFarmKeepValuableSkin=true,StandFarmPityLimit=225,StandFarmAutoRestock=false,
         StandFarmKeepAnyShiny=case=="keep_shiny",
@@ -261,7 +270,7 @@ local function run(case,expected)
     end
     function roka:Activate()
         rokas=rokas+1
-        assert(stand.Value=="Cream" and skins.Slot1=="Crimson Mist" and #requests==2)
+        assert(stand.Value=="Cream" and skins.Slot1=="Crimson Mist" and #requests==(case=="dual_allow" and 1 or 2))
         stand.Value,skins.Stand="None","None"
         respawnAt=now+0.3
     end
@@ -317,6 +326,18 @@ local function run(case,expected)
             coroutine.yield()
         end
     end
+    local swapShown=false
+    if case:match("^dual_") then
+        globals.WhiteHubModules={UI={ShowStandDecision=function(_,info,choose)
+            if info.swap then
+                assert(info.swap.display=="Slot 1" and info.swap.stand=="Cream")
+                swapShown=true
+                if case=="dual_cancel" then choose("cancel_store") end
+                if case=="dual_allow" then choose("replace_slot") end
+            elseif case=="dual_allow" then choose("keep_store") end
+            return true
+        end}}
+    end
     local farm=makeFarm(game,task,{clock=function() return now end,time=function() return 1 end},globals)
     farm:Init({Config=cfg,Inventory=inv,Webhook=webhook,GameCatalog=Bundle.GameCatalog,
         RuntimeLog={Write=function(_,_,_,msg) table.insert(log,msg) end}})
@@ -324,6 +345,7 @@ local function run(case,expected)
     local actual=table.concat({#requests,selects,equips,rokas,rolls},",")
     local report=case.." expected "..expected.." got "..actual.."\n"..table.concat(log,"\n")
     assert(started,reason)
+    if case:match("^dual_") then assert(swapShown,report) end
     if case=="manual_open" or case=="manual_timeout" then
         assert(manualAt and batches==0 and now-manualAt>=4,report)
     elseif case=="no_opener" then
@@ -354,6 +376,10 @@ local function run(case,expected)
     print("PASS "..case)
 end
 -- Expected counts: decision requests, row clicks, Equip clicks, Rokakakas, next rolls.
+run("dual_allow","1,1,1,1,1")
+run("dual_cancel","1,0,0,0,0")
+run("dual_remote","2,1,1,1,1")
+run("native_inset","2,1,1,1,1")
 run("native","2,1,1,1,1")
 run("native_delayed","2,1,1,1,1")
 run("native_no_equip","2,1,0,0,0")

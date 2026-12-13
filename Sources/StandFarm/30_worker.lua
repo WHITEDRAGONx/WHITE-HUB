@@ -70,7 +70,7 @@ local function loop(token, mode)
                 break
             end
             replace=true
-            log("INFO","Second Discord approval authorizes one Rokakaka for swapped slot Stand "
+            log("INFO","Explicit swap approval authorizes one Rokakaka for swapped slot Stand "
                 ..tostring(stand).." + "..tostring(liveSwapSkin))
         elseif config:Get("StandFarmAutoRequiem") == true
             and (REQUIEM_EVOLUTIONS[stand] or stand == "Crazy Diamond") then
@@ -360,16 +360,26 @@ local function loop(token, mode)
                     }
                     local stored,storeReason,slotInfo,needsApproval=StandFarm:StoreProtectedStand(token,storeResult,nil)
                     if not stored and needsApproval and slotInfo then
-                        if not webhook or type(webhook.CreateRemoteDecision)~="function"
-                            or type(webhook.PollRemoteDecision)~="function" then
-                            storeReason="The chosen slot is occupied; a linked Discord DM is required to approve the swap. The current Stand remains equipped."
-                            stored=false
-                        else
+                        do
+                            local approvalAction,localWon
+                            local prompt=false
+                            if ui and type(ui.ShowStandDecision)=="function" then
+                                local ok,shown=pcall(ui.ShowStandDecision,ui,{
+                                    stand=storeResult.stand,skin=storeResult.skin,swap=slotInfo,
+                                },function(action)
+                                    if active(token) and not approvalAction and (action=="replace_slot" or action=="cancel_store") then
+                                        approvalAction,localWon=action,true
+                                    end
+                                end)
+                                prompt=ok and shown==true
+                            end
                             local guidOk,approvalRunToken=pcall(function()
                                 return game:GetService("HttpService"):GenerateGUID(false)
                             end)
                             local approvalId=nil
-                            if guidOk and type(approvalRunToken)=="string" then
+                            if not approvalAction and guidOk and type(approvalRunToken)=="string"
+                                and webhook and type(webhook.CreateRemoteDecision)=="function"
+                                and type(webhook.PollRemoteDecision)=="function" then
                                 local createOk,approval=pcall(webhook.CreateRemoteDecision,webhook,{
                                     run_token=approvalRunToken,
                                     decision_type="overwrite",
@@ -389,13 +399,12 @@ local function loop(token, mode)
                                 end
                             end
 
-                            local approvalAction=nil
-                            if approvalId and approvalRunToken then
-                                log("INFO",tostring(slotInfo.display).." is occupied; waiting for a second private Discord approval before swapping")
+                            if approvalId or prompt then
+                                log("INFO",tostring(slotInfo.display).." is occupied; waiting for SWAP + ROKA approval (game="..tostring(prompt)..", Discord="..tostring(approvalId~=nil)..")")
                                 local nextApprovalPollAt=0
                                 while active(token) and approvalAction==nil do
                                     task.wait(0.1)
-                                    if os.clock()>=nextApprovalPollAt then
+                                    if approvalId and not approvalAction and os.clock()>=nextApprovalPollAt then
                                         nextApprovalPollAt=os.clock()+2
                                         local pollOk,action,remoteState=pcall(
                                             webhook.PollRemoteDecision,
@@ -403,6 +412,7 @@ local function loop(token, mode)
                                             approvalId,
                                             approvalRunToken
                                         )
+                                        if approvalAction or not active(token) then break end
                                         if pollOk and (action=="replace_slot" or action=="cancel_store") then
                                             approvalAction=action
                                             log("INFO","Private Discord slot approval received: "..action:upper())
@@ -415,14 +425,20 @@ local function loop(token, mode)
                                     end
                                 end
                             else
-                                storeReason="Could not create the second Discord slot-approval message; the protected Stand remains equipped"
+                                storeReason="No swap confirmation available; the protected Stand remains equipped"
                             end
 
+                            if prompt and active(token) and type(ui.CloseStandDecision)=="function" then
+                                pcall(ui.CloseStandDecision,ui)
+                            end
+                            if localWon and approvalId and type(webhook.CancelRemoteDecision)=="function" then
+                                task.spawn(function() pcall(webhook.CancelRemoteDecision,webhook,approvalId,approvalRunToken) end)
+                            end
                             if approvalAction=="replace_slot" and active(token) then
                                 stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
                             else
                                 stored=false
-                                if approvalAction=="cancel_store" and approvalId then
+                                if approvalAction=="cancel_store" then
                                     storeReason="Swap cancelled or expired; the protected Stand remains equipped"
                                 end
                             end

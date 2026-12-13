@@ -503,15 +503,31 @@ local function clickStorage(token,button,hud,action)
         or not button:IsA("GuiButton") or not button.Active or not button.Interactable
         or dialogueGui() then return false end
     local p,s=button.AbsolutePosition,button.AbsoluteSize
-    -- Use the same point as clickButton. Reject another control over that point.
-    local hits=gui:GetGuiObjectsAtPosition(p.X+s.X/2,p.Y+s.Y/2)
-    for _,hit in ipairs(hits) do
+    -- PlayerGui hit testing uses GUI coordinates. Mouse input uses screen pixels.
+    local service=game:GetService("GuiService")
+    local inset=service and service:GetGuiInset()
+    local x,y=math.floor(p.X+s.X/2),math.floor(p.Y+s.Y/2)
+    local blocker="no hit"
+    for _,hit in ipairs(gui:GetGuiObjectsAtPosition(x,y)) do
         if hit==button then
             log("INFO","[StoreUI] "..action.." -> "..button:GetFullName().." ("..button.ClassName..")")
-            return clickButton(token,button,hud)
+            local sx,sy=x+(inset and inset.X or 0),y+(inset and inset.Y or 0)
+            local ok,err=pcall(function()
+                if service then
+                    VirtualInputManager:SendMouseMoveEvent(sx,sy,game)
+                end
+                VirtualInputManager:SendMouseButtonEvent(sx,sy,0,true,game,0)
+                VirtualInputManager:SendMouseButtonEvent(sx,sy,0,false,game,0)
+            end)
+            if not ok then log("WARN","[StoreUI] "..action.." input failed: "..tostring(err)) end
+            return ok
         end
-        if hit:IsA("GuiButton") or (hit.Active and not hit:IsDescendantOf(button)) then return false end
+        if hit:IsA("GuiButton") or (hit.Active and not hit:IsDescendantOf(button)) then
+            blocker=hit.Name
+            break
+        end
     end
+    log("WARN","[StoreUI] "..action.." blocked: "..blocker)
     return false
 end
 
@@ -992,12 +1008,24 @@ local function storeResult(ctx,result,approval)
     if not active(token) or not sameRows(page,fresh) then return false,"Slot rows changed during inspection" end
     log("INFO","[StoreUI] "..chosen.display.." = "..chosen.text.." | "..fresh.rows[chosen.index].label:GetFullName())
     if chosen.occupied and not approval then
-        return false,chosen.display.." requires Discord approval",chosen,true
+        return false,chosen.display.." requires swap approval",chosen,true
     end
 
     ctx.phase="selecting "..chosen.display
     if fresh.waiting then log("INFO","[StoreUI] "..fresh.waiting.."; checking selected row") end
     if fresh.selection~=chosen.index or fresh.waiting then
+        local rowButton=fresh.rows[chosen.index].button
+        local list=rowButton.Parent
+        if fresh.selection~=chosen.index and list and list:IsA("ScrollingFrame") and list.CanvasPosition then
+            local offset=rowButton.AbsolutePosition.Y-list.AbsolutePosition.Y
+            if offset<0 or offset+rowButton.AbsoluteSize.Y>list.AbsoluteSize.Y then
+                local pos=list.CanvasPosition
+                list.CanvasPosition=Vector2.new(pos.X,math.max(0,pos.Y+offset))
+                if not waitActive(token,0.15) then return false,"Stopped" end
+                fresh=refreshPage(ctx,page)
+                if not sameRows(page,fresh) then return false,"Slot changed while scrolling" end
+            end
+        end
         if fresh.selection~=chosen.index and not clickStorage(token,fresh.rows[chosen.index].button,hud,chosen.display) then
             return false,"Could not click "..chosen.display
         end

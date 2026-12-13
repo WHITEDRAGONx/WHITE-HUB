@@ -1,4 +1,4 @@
--- REVISION: dd66049442d54af97039cc7567e4339b1373ebaac361504abd631c59f832dd50
+-- REVISION: 1fad5dcc4d2e21d6b9dc112f207dfb2db3d5207fd6a26876475819f3deaedf1a
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2053,7 +2053,7 @@ local function loop(token, mode)
                 break
             end
             replace=true
-            log("INFO","Second Discord approval authorizes one Rokakaka for swapped slot Stand "
+            log("INFO","Explicit swap approval authorizes one Rokakaka for swapped slot Stand "
                 ..tostring(stand).." + "..tostring(liveSwapSkin))
         elseif config:Get("StandFarmAutoRequiem") == true
             and (REQUIEM_EVOLUTIONS[stand] or stand == "Crazy Diamond") then
@@ -2343,16 +2343,26 @@ local function loop(token, mode)
                     }
                     local stored,storeReason,slotInfo,needsApproval=StandFarm:StoreProtectedStand(token,storeResult,nil)
                     if not stored and needsApproval and slotInfo then
-                        if not webhook or type(webhook.CreateRemoteDecision)~="function"
-                            or type(webhook.PollRemoteDecision)~="function" then
-                            storeReason="The chosen slot is occupied; a linked Discord DM is required to approve the swap. The current Stand remains equipped."
-                            stored=false
-                        else
+                        do
+                            local approvalAction,localWon
+                            local prompt=false
+                            if ui and type(ui.ShowStandDecision)=="function" then
+                                local ok,shown=pcall(ui.ShowStandDecision,ui,{
+                                    stand=storeResult.stand,skin=storeResult.skin,swap=slotInfo,
+                                },function(action)
+                                    if active(token) and not approvalAction and (action=="replace_slot" or action=="cancel_store") then
+                                        approvalAction,localWon=action,true
+                                    end
+                                end)
+                                prompt=ok and shown==true
+                            end
                             local guidOk,approvalRunToken=pcall(function()
                                 return game:GetService("HttpService"):GenerateGUID(false)
                             end)
                             local approvalId=nil
-                            if guidOk and type(approvalRunToken)=="string" then
+                            if not approvalAction and guidOk and type(approvalRunToken)=="string"
+                                and webhook and type(webhook.CreateRemoteDecision)=="function"
+                                and type(webhook.PollRemoteDecision)=="function" then
                                 local createOk,approval=pcall(webhook.CreateRemoteDecision,webhook,{
                                     run_token=approvalRunToken,
                                     decision_type="overwrite",
@@ -2372,13 +2382,12 @@ local function loop(token, mode)
                                 end
                             end
 
-                            local approvalAction=nil
-                            if approvalId and approvalRunToken then
-                                log("INFO",tostring(slotInfo.display).." is occupied; waiting for a second private Discord approval before swapping")
+                            if approvalId or prompt then
+                                log("INFO",tostring(slotInfo.display).." is occupied; waiting for SWAP + ROKA approval (game="..tostring(prompt)..", Discord="..tostring(approvalId~=nil)..")")
                                 local nextApprovalPollAt=0
                                 while active(token) and approvalAction==nil do
                                     task.wait(0.1)
-                                    if os.clock()>=nextApprovalPollAt then
+                                    if approvalId and not approvalAction and os.clock()>=nextApprovalPollAt then
                                         nextApprovalPollAt=os.clock()+2
                                         local pollOk,action,remoteState=pcall(
                                             webhook.PollRemoteDecision,
@@ -2386,6 +2395,7 @@ local function loop(token, mode)
                                             approvalId,
                                             approvalRunToken
                                         )
+                                        if approvalAction or not active(token) then break end
                                         if pollOk and (action=="replace_slot" or action=="cancel_store") then
                                             approvalAction=action
                                             log("INFO","Private Discord slot approval received: "..action:upper())
@@ -2398,14 +2408,20 @@ local function loop(token, mode)
                                     end
                                 end
                             else
-                                storeReason="Could not create the second Discord slot-approval message; the protected Stand remains equipped"
+                                storeReason="No swap confirmation available; the protected Stand remains equipped"
                             end
 
+                            if prompt and active(token) and type(ui.CloseStandDecision)=="function" then
+                                pcall(ui.CloseStandDecision,ui)
+                            end
+                            if localWon and approvalId and type(webhook.CancelRemoteDecision)=="function" then
+                                task.spawn(function() pcall(webhook.CancelRemoteDecision,webhook,approvalId,approvalRunToken) end)
+                            end
                             if approvalAction=="replace_slot" and active(token) then
                                 stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
                             else
                                 stored=false
-                                if approvalAction=="cancel_store" and approvalId then
+                                if approvalAction=="cancel_store" then
                                     storeReason="Swap cancelled or expired; the protected Stand remains equipped"
                                 end
                             end
@@ -3155,15 +3171,31 @@ local function clickStorage(token,button,hud,action)
         or not button:IsA("GuiButton") or not button.Active or not button.Interactable
         or dialogueGui() then return false end
     local p,s=button.AbsolutePosition,button.AbsoluteSize
-    -- Use the same point as clickButton. Reject another control over that point.
-    local hits=gui:GetGuiObjectsAtPosition(p.X+s.X/2,p.Y+s.Y/2)
-    for _,hit in ipairs(hits) do
+    -- PlayerGui hit testing uses GUI coordinates. Mouse input uses screen pixels.
+    local service=game:GetService("GuiService")
+    local inset=service and service:GetGuiInset()
+    local x,y=math.floor(p.X+s.X/2),math.floor(p.Y+s.Y/2)
+    local blocker="no hit"
+    for _,hit in ipairs(gui:GetGuiObjectsAtPosition(x,y)) do
         if hit==button then
             log("INFO","[StoreUI] "..action.." -> "..button:GetFullName().." ("..button.ClassName..")")
-            return clickButton(token,button,hud)
+            local sx,sy=x+(inset and inset.X or 0),y+(inset and inset.Y or 0)
+            local ok,err=pcall(function()
+                if service then
+                    VirtualInputManager:SendMouseMoveEvent(sx,sy,game)
+                end
+                VirtualInputManager:SendMouseButtonEvent(sx,sy,0,true,game,0)
+                VirtualInputManager:SendMouseButtonEvent(sx,sy,0,false,game,0)
+            end)
+            if not ok then log("WARN","[StoreUI] "..action.." input failed: "..tostring(err)) end
+            return ok
         end
-        if hit:IsA("GuiButton") or (hit.Active and not hit:IsDescendantOf(button)) then return false end
+        if hit:IsA("GuiButton") or (hit.Active and not hit:IsDescendantOf(button)) then
+            blocker=hit.Name
+            break
+        end
     end
+    log("WARN","[StoreUI] "..action.." blocked: "..blocker)
     return false
 end
 
@@ -3644,12 +3676,24 @@ local function storeResult(ctx,result,approval)
     if not active(token) or not sameRows(page,fresh) then return false,"Slot rows changed during inspection" end
     log("INFO","[StoreUI] "..chosen.display.." = "..chosen.text.." | "..fresh.rows[chosen.index].label:GetFullName())
     if chosen.occupied and not approval then
-        return false,chosen.display.." requires Discord approval",chosen,true
+        return false,chosen.display.." requires swap approval",chosen,true
     end
 
     ctx.phase="selecting "..chosen.display
     if fresh.waiting then log("INFO","[StoreUI] "..fresh.waiting.."; checking selected row") end
     if fresh.selection~=chosen.index or fresh.waiting then
+        local rowButton=fresh.rows[chosen.index].button
+        local list=rowButton.Parent
+        if fresh.selection~=chosen.index and list and list:IsA("ScrollingFrame") and list.CanvasPosition then
+            local offset=rowButton.AbsolutePosition.Y-list.AbsolutePosition.Y
+            if offset<0 or offset+rowButton.AbsoluteSize.Y>list.AbsoluteSize.Y then
+                local pos=list.CanvasPosition
+                list.CanvasPosition=Vector2.new(pos.X,math.max(0,pos.Y+offset))
+                if not waitActive(token,0.15) then return false,"Stopped" end
+                fresh=refreshPage(ctx,page)
+                if not sameRows(page,fresh) then return false,"Slot changed while scrolling" end
+            end
+        end
         if fresh.selection~=chosen.index and not clickStorage(token,fresh.rows[chosen.index].button,hud,chosen.display) then
             return false,"Could not click "..chosen.display
         end

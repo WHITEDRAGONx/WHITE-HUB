@@ -1,4 +1,4 @@
--- REVISION: adadd95f88489e886532daea976dee12cef0cec681d9c6ca728bf6f7e2119af8
+-- REVISION: ea320c35cccfc21cc502e5586524373aa42ef9f7dad8225d3b28866207199e01
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1801,6 +1801,21 @@ function UI:ShowStandDecision(info, callback)
         button.MouseButton1Click:Connect(function() choose(value) end)
     end
 
+    if info.swap then
+        title.Text="CONFIRM SWAP + ROKA"
+        stand.Text="Store: "..tostring(info.stand)
+        skin.Text="Skin: "..tostring(info.skin)
+        details.Text=tostring(info.swap.display).." will lose:\n"..tostring(info.swap.stand).." / "..tostring(info.swap.skin)
+        details.TextWrapped=true
+        details.TextScaled=true
+        reason.Text="Roka permanently removes the old Stand."
+        reason.Size=UDim2.new(1,-20,0,28)
+        reason.TextWrapped=true
+        reason.TextTruncate=Enum.TextTruncate.None
+        makeChoice("CancelStore","CANCEL STORE",174,Color3.fromRGB(42,112,73),"cancel_store")
+        makeChoice("AllowSwap","ALLOW SWAP + ROKA",214,THEME.RED,"replace_slot")
+        return true
+    end
     makeChoice("Keep","KEEP",164,Color3.fromRGB(42,112,73),"keep")
     makeChoice("KeepStore","KEEP + STORE",194,THEME.GOLD_DARK,"keep_store")
     makeChoice("Discard","DISCARD",224,THEME.RED,"discard")
