@@ -1,4 +1,4 @@
--- REVISION: d429957ca6144658da1c01909258a166394a9cb4e04f7e58ed62f602c5ac999e
+-- REVISION: 6f54f3108ad2a84859b7189dc2e9ce76698ad4062c0c3017a2c7f8042473bf7e
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2162,31 +2162,57 @@ local function loop(token, mode)
         if not active(token) then break end
         if reason then
             if result and (result.kind=="target_found" or result.kind=="manual_storage_required") then
-                -- Notify Discord immediately when the protected result is found;
-                -- the player must still choose KEEP or DISCARD in the in-game popup.
+                -- A linked installation receives a private Discord decision alongside the in-game popup.
                 notifyStorageWebhook("stand_found_pending", {
                     stand=result.stand or stand,
                     skin=result.skin,
                     any_shiny=result.any_shiny == true,
                     valuable=result.valuable == true,
                     desired_skin=result.desired_skin == true,
-                    reason=result.kind=="target_found" and "Selected Stand/skin target found; waiting for in-game decision"
-                        or (result.any_shiny and "Keep Any Shiny matched; waiting for in-game decision"
-                        or "Keep Valuable Skin matched; waiting for in-game decision"),
+                    reason=result.kind=="target_found" and "Selected Stand/skin target found; waiting for KEEP/DISCARD"
+                        or (result.any_shiny and "Keep Any Shiny matched; waiting for KEEP/DISCARD"
+                        or "Keep Valuable Skin matched; waiting for KEEP/DISCARD"),
                 })
-                local decision=nil
+
                 local modules=_G.WhiteHubModules
                 local ui=modules and modules.UI
-                if ui and type(ui.ShowStandDecision)=="function" then
-                    local skinInfo=nil
-                    if catalog and type(catalog.GetSkinInfo)=="function" and result.skin and result.skin~="None" then
-                        local infoOk,info=pcall(catalog.GetSkinInfo,catalog,result.skin,result.stand)
-                        if infoOk then skinInfo=info end
+                local skinInfo=nil
+                if catalog and type(catalog.GetSkinInfo)=="function" and result.skin and result.skin~="None" then
+                    local infoOk,info=pcall(catalog.GetSkinInfo,catalog,result.skin,result.stand)
+                    if infoOk then skinInfo=info end
+                end
+                local tier=skinInfo and skinInfo.tier or "Unranked"
+                local points=skinInfo and tonumber(skinInfo.totalPoints) or nil
+                local shownSkin=result.skin or "Unknown"
+                local decision=nil
+                local decisionSource=nil
+                local remoteDecision=nil
+                local remoteRunToken=nil
+
+                if webhook and type(webhook.CreateRemoteDecision)=="function" then
+                    local guidOk,generatedRunToken=pcall(function()
+                        return game:GetService("HttpService"):GenerateGUID(false)
+                    end)
+                    if guidOk and type(generatedRunToken)=="string" then
+                        remoteRunToken=generatedRunToken
+                        local createOk,remote=pcall(webhook.CreateRemoteDecision,webhook,{
+                            run_token=remoteRunToken,
+                            stand_name=result.stand or stand,
+                            skin_name=shownSkin,
+                            tier=tier,
+                            points=points,
+                            reason=result.kind=="target_found" and "Selected target"
+                                or (result.any_shiny and "Keep Any Shiny" or "Keep Valuable Skin"),
+                        })
+                        if createOk and type(remote)=="table" and type(remote.decision_id)=="string" then
+                            remoteDecision=remote.decision_id
+                        end
                     end
-                    local tier=skinInfo and skinInfo.tier or "Unranked"
-                    local points=skinInfo and tonumber(skinInfo.totalPoints) or nil
-                    local shownSkin=result.skin or "Unknown"
-                    local promptOk=pcall(function()
+                end
+
+                local promptOk=false
+                if ui and type(ui.ShowStandDecision)=="function" then
+                    promptOk=pcall(function()
                         ui:ShowStandDecision({
                             stand=result.stand or stand,
                             skin=shownSkin,
@@ -2197,15 +2223,51 @@ local function loop(token, mode)
                         },function(choice)
                             if decision==nil and (choice=="keep" or choice=="discard") then
                                 decision=choice
+                                decisionSource="local"
                             end
                         end)
                     end)
-                    if promptOk then
-                        status="Stand Farm waiting for KEEP or DISCARD"
-                        log("INFO","Stand/skin matched a protected condition; waiting for explicit KEEP or DISCARD")
-                        while active(token) and decision==nil do task.wait(0.1) end
+                end
+
+                if promptOk or remoteDecision then
+                    status="Stand Farm waiting for KEEP or DISCARD"
+                    log("INFO",remoteDecision
+                        and "Protected Stand/skin found; waiting for in-game or private Discord KEEP/DISCARD"
+                        or "Stand/skin matched a protected condition; waiting for in-game KEEP or DISCARD")
+                    local nextRemotePollAt=0
+                    while active(token) and decision==nil do
+                        task.wait(0.1)
+                        if remoteDecision and remoteRunToken and webhook
+                            and type(webhook.PollRemoteDecision)=="function"
+                            and os.clock()>=nextRemotePollAt then
+                            nextRemotePollAt=os.clock()+2
+                            local pollOk,action,remoteState=pcall(
+                                webhook.PollRemoteDecision,
+                                webhook,
+                                remoteDecision,
+                                remoteRunToken
+                            )
+                            if pollOk and (action=="keep" or action=="discard") then
+                                decision=action
+                                decisionSource="discord"
+                                if ui and type(ui.CloseStandDecision)=="function" then
+                                    pcall(ui.CloseStandDecision,ui)
+                                end
+                                log("INFO","Private Discord decision received: "..action:upper())
+                            elseif pollOk and (remoteState=="expired" or remoteState=="unauthorized"
+                                or remoteState=="missing" or remoteState=="unlinked") then
+                                remoteDecision=nil
+                                log("WARN","Remote Discord decision is no longer available ("..tostring(remoteState).."); the in-game choice remains active")
+                            end
+                        end
                     end
                 end
+
+                if remoteDecision and decisionSource~="discord" and webhook
+                    and type(webhook.CancelRemoteDecision)=="function" then
+                    pcall(webhook.CancelRemoteDecision,webhook,remoteDecision,remoteRunToken)
+                end
+
                 if decision=="keep" then
                     outcome=result
                     stoppedOn="Stand kept by user: "..tostring(result.stand).." + "..tostring(result.skin)
@@ -2219,9 +2281,9 @@ local function loop(token, mode)
                     replace=true
                     log("WARN","User chose DISCARD for "..tostring(result.stand).." + "..tostring(result.skin).."; proceeding with Rokakaka")
                 else
-                    -- Missing UI, cancelled runtime or a failed prompt must never discard a protected result.
+                    -- Missing UI, expired/failed remote prompt or a cancelled runtime must never discard a protected result.
                     outcome=result
-                    stoppedOn="Stand decision UI unavailable or cancelled; preserving equipped result"
+                    stoppedOn="Stand decision was not received; preserving equipped result"
                     log("WARN",stoppedOn)
                     break
                 end
