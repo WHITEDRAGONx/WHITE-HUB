@@ -1,4 +1,4 @@
--- REVISION: 63b9a007acc722d22d155b847996a2bdbefd64d03a1884d43181801dbfa6106b
+-- REVISION: b211c79dd99a0569628030361c32accea6ee1de49e52891f3de628a62defa6c1
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1177,6 +1177,8 @@ end
 
 do
 -- BEGIN Webhook.lua; original module body retained.
+do
+-- BEGIN Webhook.lua; original module body retained.
 -- =====================
 -- Webhook.lua
 -- Handles all Discord webhook communication.
@@ -1615,37 +1617,150 @@ local function remoteApiRequest(method, path, accessToken, payload)
     return statusCode, decoded, nil
 end
 
+
+local remoteApplyBusy = false
+local remoteApplyErrorRevision, remoteApplyErrorText
+
+local function applyRemoteControl(modules, payload, device)
+    if type(payload) ~= "table" or type(device) ~= "table" then
+        return false, "Invalid remote-control response"
+    end
+    local revision = tonumber(payload.revision)
+    if not revision or revision < 0 or revision % 1 ~= 0 then
+        return false, "Invalid remote-control revision"
+    end
+    if revision <= (tonumber(device.remote_revision) or 0) then
+        return true, "Already applied"
+    end
+
+    local states = payload.states
+    if type(states) ~= "table" then return false, "Remote-control states are missing" end
+    local target, enabledCount = nil, 0
+    for _, key in ipairs({"item", "stand", "prestige", "quest", "npc"}) do
+        if type(states[key]) ~= "boolean" then
+            return false, "Invalid remote-control value for " .. key
+        end
+        if states[key] then
+            enabledCount = enabledCount + 1
+            target = key
+        end
+    end
+    if enabledCount > 1 then
+        return false, "Conflicting remote systems; only one farm mode may be enabled per account"
+    end
+    if remoteApplyBusy then return false, "A remote-control update is already being applied" end
+    remoteApplyBusy = true
+
+    local callOk, applied, reason = pcall(function()
+        local config = modules.Config
+        local combat = modules.CombatFarm
+        local stand = modules.StandFarm
+        local prestige = modules.AutoPrestigeRuntime
+
+        local combatRunning, combatMode = combat:IsRunning()
+        if combatRunning and combatMode == "PlayerTarget" and target ~= nil then
+            return false, "Player Target is active; remote farm switching was deferred"
+        end
+
+        local prestigeStatus = prestige:GetStatus()
+        local keepPrestige = target == "prestige" and prestigeStatus.running == true
+        local keepStand = target == "stand" and stand:IsRunning() == true
+        local keepCombat = (target == "quest" and combatRunning and combatMode == "Quest")
+            or (target == "npc" and combatRunning and combatMode == "NPC")
+
+        if target == "prestige" and not keepPrestige and prestige:IsBusy() then
+            return false, "Auto Prestige has unresolved work; remote start was deferred"
+        end
+
+        if target ~= "prestige"
+            and (config:Get("AutoPrestige") == true or prestigeStatus.running == true or prestige:IsBusy()) then
+            prestige:Stop("Stopped by Discord remote control")
+        end
+
+        if target ~= "stand"
+            and (config:Get("StandFarmEnabled") == true or stand:IsRunning() == true) then
+            stand:Stop()
+        end
+
+        combatRunning, combatMode = combat:IsRunning()
+        if combatRunning and combatMode ~= "PlayerTarget" then
+            local keepMode = (target == "quest" and combatMode == "Quest")
+                or (target == "npc" and combatMode == "NPC")
+                or (target == "stand" and combatMode == "StandFarm")
+                or (target == "prestige" and combatMode == "AutoPrestige")
+            if not keepMode then combat:Stop() end
+        end
+
+        config:SetMany({
+            FarmEnabled = target == "item",
+            StandFarmEnabled = target == "stand" and keepStand,
+            AutoPrestige = target == "prestige" and keepPrestige,
+            QuestFarmEnabled = target == "quest",
+            NPCFarmEnabled = target == "npc",
+        })
+
+        if target == "stand" and not keepStand then
+            local started, startReason = stand:Start()
+            if started ~= true then
+                return false, startReason or "Stand Farm refused the remote start"
+            end
+        elseif target == "prestige" and not keepPrestige then
+            local started, startReason = prestige:Start()
+            if started ~= true then
+                return false, startReason or "Auto Prestige refused the remote start"
+            end
+        elseif target == "quest" and not keepCombat then
+            combat:StartQuest()
+            local running, mode = combat:IsRunning()
+            if running ~= true or mode ~= "Quest" then
+                return false, "Quest Farm did not enter the running state"
+            end
+        elseif target == "npc" and not keepCombat then
+            combat:StartNPC()
+            local running, mode = combat:IsRunning()
+            if running ~= true or mode ~= "NPC" then
+                return false, "NPC Farm did not enter the running state"
+            end
+        end
+
+        return true
+    end)
+
+    remoteApplyBusy = false
+    if not callOk then return false, tostring(applied) end
+    if applied ~= true then return false, tostring(reason or "Remote setting was not accepted") end
+
+    device.remote_revision = revision
+    device.remote_error = nil
+    saveRemoteDevice(device)
+    log("INFO", "Discord remote settings applied (revision " .. tostring(revision) .. ").")
+    return true
+end
+
 startPresence = function(modules)
     generation = generation + 1
     local epoch = generation
     local runtime = tostring((_runtimeLog and _runtimeLog.RuntimeId) or HttpService:GenerateGUID(false))
     local function snapshot()
-        local result = {}
-        local function read(key, module)
-            if module then
-                local ok, value = pcall(module.IsRunning, module)
-                if ok then result[key] = value == true end
-            end
-        end
-        read("item", modules.Farm)
-        read("stand", modules.StandFarm)
-        local combat = modules.CombatFarm
-        if combat then
-            local ok, active, mode = pcall(combat.IsRunning, combat)
-            if ok then
-                result.quest = active == true and mode == "Quest"
-                result.npc = active == true and mode == "NPC"
-            end
-        end
-        local prestige = modules.AutoPrestigeRuntime
-        if prestige then
-            local ok, state = pcall(prestige.GetStatus, prestige)
-            if ok and state then result.prestige = state.running == true end
-        end
-        return result
+        local config = modules.Config
+        return {
+            item = config:Get("FarmEnabled") == true,
+            stand = config:Get("StandFarmEnabled") == true,
+            prestige = config:Get("AutoPrestige") == true,
+            quest = config:Get("QuestFarmEnabled") == true,
+            npc = config:Get("NPCFarmEnabled") == true,
+        }
     end
     task.spawn(function()
         local delay = 5
+        local readyDeadline = os.clock() + 45
+        while generation == epoch and _G.WhiteHubModules ~= modules and os.clock() < readyDeadline do
+            task.wait(0.25)
+        end
+        if generation ~= epoch or _G.WhiteHubModules ~= modules then
+            log("WARN", "Remote heartbeat did not start because module initialization was not completed.")
+            return
+        end
         while generation == epoch do
             local ok, interval = pcall(function()
                 local d = remoteDeviceFromStorage()
@@ -1653,7 +1768,8 @@ startPresence = function(modules)
                 local code, data = remoteApiRequest("POST", "/api/devices/heartbeat", d.access_token, {
                     device_id=d.device_id, roblox_id=accountId, username=Player.Name,
                     runtime=runtime, place=tostring(game.PlaceId), job=tostring(game.JobId),
-                    label=d.label, timestamp=os.time(), connected=true, states=snapshot()
+                    label=d.label, timestamp=os.time(), connected=true,
+                    states=snapshot(), applied_revision=tonumber(d.remote_revision) or 0
                 })
                 if generation ~= epoch then return 60 end
                 if code == 401 or code == 409 then
@@ -1662,6 +1778,19 @@ startPresence = function(modules)
                     return 10
                 end
                 if code == 200 and data and data.ok then
+                    if type(data.remote_control) == "table" then
+                        local appliedOk, applyReason = applyRemoteControl(modules, data.remote_control, d)
+                        if not appliedOk then
+                            local revision = tonumber(data.remote_control.revision) or -1
+                            local message = tostring(applyReason or "Remote settings were not applied"):sub(1, 180)
+                            if remoteApplyErrorRevision ~= revision or remoteApplyErrorText ~= message then
+                                remoteApplyErrorRevision, remoteApplyErrorText = revision, message
+                                log("WARN", "Discord remote update is pending: " .. message)
+                            end
+                        else
+                            remoteApplyErrorRevision, remoteApplyErrorText = nil, nil
+                        end
+                    end
                     return math.clamp(tonumber(data.interval) or 30, 15, 120)
                 end
                 return nil
