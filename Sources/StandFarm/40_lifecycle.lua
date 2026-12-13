@@ -121,10 +121,11 @@ function StandFarm:Start(resumeRecord)
             end
             if not stillCurrent() then return false,"Stand/Character changed during protection check; retry safely" end
             if stand==checkpoint.stand and skin==checkpoint.skin then
-                config:Set("StandFarmEnabled",false)
-                stoppedOn="Valuable/shiny skin still equipped; store it or remove it manually before restarting"
-                log("INFO",stoppedOn)
-                return false,stoppedOn
+                log("INFO","Protected Stand/skin is still equipped; starting the decision prompt instead of requiring manual storage")
+            else
+                manualStorageCheckpoint=nil
+                manualStorageLastVerified=nil
+                log("INFO","[StandFarm] Equipped Stand/skin changed; evaluating the new result with current protection rules")
             end
             manualStorageCheckpoint=nil
             manualStorageLastVerified=nil
@@ -162,22 +163,14 @@ function StandFarm:Start(resumeRecord)
         if not char then return false, "Character not ready" end
         local _, reason, storageResult = shouldReplace(stand, char, nil)
         if reason then
-            if storageResult and storageResult.kind == "manual_storage_required" then
-                config:Set("StandFarmEnabled", false)
-                stoppedOn = reason
-                log("WARN", reason)
-                notifyStorageWebhook("manual_storage_required", manualStorageCheckpoint, nil)
-            elseif storageResult and storageResult.kind == "target_found" then
-                config:Set("StandFarmEnabled", false)
-                stoppedOn = reason
-                log("INFO", reason)
-                notifyCompletion(runToken, {
-                    kind="target", desired_skin=true,
-                    stand=storageResult.stand or stand,
-                    skin=storageResult.skin
-                })
+            if storageResult and (storageResult.kind == "manual_storage_required"
+                or storageResult.kind == "target_found") then
+                -- Let the worker present the same explicit KEEP/DISCARD choice
+                -- for a protected Stand already equipped when the user starts the farm.
+                log("INFO","Existing protected Stand/skin detected; deferring decision to the Stand Farm popup")
+            else
+                return false, reason
             end
-            return false, reason
         end
     end
 
