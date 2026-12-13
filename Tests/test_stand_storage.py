@@ -20,3 +20,32 @@ class StandStorage(unittest.TestCase):
     @unittest.skipUnless(shutil.which("luau"), "luau not installed")
     def test_keep_store(self):
         run_luau(fixture())
+
+    @unittest.skipUnless(shutil.which("luau"), "luau not installed")
+    def test_studio_inspector(self):
+        nodes = source("Tests/stand_storage.luau")
+        nodes = nodes[nodes.index("local function node("):nodes.index("local function run(")]
+        run_luau(nodes + """
+local player=node(nil,"Player","PrivateName")
+local gui=node(player,"PlayerGui","PlayerGui")
+local hud=node(gui,"ScreenGui","HUD")
+local panel=node(hud,"Frame","Stands")
+local row=node(panel,"Frame","Row")
+node(row,"TextLabel","Caption","SLOT 1: Cream")
+node(row,"ImageButton","Clickable")
+node(panel,"TextButton","Submit","Equip Stand")
+node(panel,"TextBox","Private","SECRET")
+local run={IsStudio=function() return true end,IsClient=function() return true end}
+local services={RunService=run,Players={LocalPlayer=player}}
+local game={GetService=function(_,name) return assert(services[name]) end}
+local task={wait=function() end}
+local message
+local function print(value) message=value end
+do
+""" + source("Tools/inspect_stands_ui.luau") + """
+end
+assert(message:find("SLOT 1: Cream",1,true))
+assert(message:find("PlayerGui.HUD.Stands.Row.Clickable",1,true))
+assert(message:find("Equip Stand",1,true))
+assert(not message:find("PrivateName",1,true) and not message:find("SECRET",1,true))
+""")

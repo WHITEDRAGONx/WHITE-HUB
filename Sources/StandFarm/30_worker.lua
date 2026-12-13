@@ -311,38 +311,41 @@ local function loop(token, mode)
                     log("INFO",remoteDecision
                         and "Protected Stand/skin found; waiting for in-game or private Discord KEEP / KEEP + STORE / DISCARD"
                         or "Stand/skin matched a protected condition; waiting for in-game KEEP / KEEP + STORE / DISCARD")
-                    local nextRemotePollAt=0
+                    local nextRemotePollAt,polling=0,false
+                    local function pollDecision(sender,id,key)
+                        local ok,action,state=pcall(sender.PollRemoteDecision,sender,id,key)
+                        polling=false
+                        -- A local click may have completed the choice while the
+                        -- request was waiting. Never close or change a newer prompt.
+                        if not active(token) or decision~=nil or remoteDecision~=id or not ok then return end
+                        if action=="keep" or action=="keep_store" or action=="discard" then
+                            decision,decisionSource=action,"discord"
+                            if ui and type(ui.CloseStandDecision)=="function" then
+                                pcall(ui.CloseStandDecision,ui)
+                            end
+                            log("INFO","Private Discord decision received: "..action:upper())
+                        elseif state=="expired" or state=="unauthorized" or state=="missing" or state=="unlinked" then
+                            remoteDecision=nil
+                            log("WARN","Remote Discord decision is no longer available ("..tostring(state).."); the in-game choice remains active")
+                        end
+                    end
                     while active(token) and decision==nil do
                         task.wait(0.1)
-                        if remoteDecision and remoteRunToken and webhook
-                            and type(webhook.PollRemoteDecision)=="function"
+                        if decision==nil and active(token) and not polling and remoteDecision and remoteRunToken
+                            and webhook and type(webhook.PollRemoteDecision)=="function"
                             and os.clock()>=nextRemotePollAt then
-                            nextRemotePollAt=os.clock()+2
-                            local pollOk,action,remoteState=pcall(
-                                webhook.PollRemoteDecision,
-                                webhook,
-                                remoteDecision,
-                                remoteRunToken
-                            )
-                            if decision==nil and pollOk and (action=="keep" or action=="keep_store" or action=="discard") then
-                                decision=action
-                                decisionSource="discord"
-                                if ui and type(ui.CloseStandDecision)=="function" then
-                                    pcall(ui.CloseStandDecision,ui)
-                                end
-                                log("INFO","Private Discord decision received: "..action:upper())
-                            elseif pollOk and (remoteState=="expired" or remoteState=="unauthorized"
-                                or remoteState=="missing" or remoteState=="unlinked") then
-                                remoteDecision=nil
-                                log("WARN","Remote Discord decision is no longer available ("..tostring(remoteState).."); the in-game choice remains active")
-                            end
+                            nextRemotePollAt,polling=os.clock()+2,true
+                            task.spawn(pollDecision,webhook,remoteDecision,remoteRunToken)
                         end
                     end
                 end
 
                 if remoteDecision and decisionSource~="discord" and webhook
                     and type(webhook.CancelRemoteDecision)=="function" then
-                    pcall(webhook.CancelRemoteDecision,webhook,remoteDecision,remoteRunToken)
+                    -- The local choice has already won. Retiring the first DM
+                    -- should not block the UI on a second HTTP round trip.
+                    local sender,id,key=webhook,remoteDecision,remoteRunToken
+                    task.spawn(function() pcall(sender.CancelRemoteDecision,sender,id,key) end)
                 end
 
                 if decision=="keep" then

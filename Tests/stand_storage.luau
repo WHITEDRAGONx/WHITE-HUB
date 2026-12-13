@@ -2,7 +2,8 @@
 -- Object names are deliberately arbitrary. These are fixtures, not a HUD dump.
 local Bundle={}
 -- INSERT CATALOG
-local function makeFarm(game,task,os)
+local function makeFarm(game,task,os,globals)
+    local _G=globals or {}
     local CFrame={new=function() return {Position=0} end}
 -- INSERT STAND FARM
 end
@@ -48,6 +49,9 @@ local function run(case,expected)
     local now,guid,log,requests=0,0,{},{}
     local selects,equips,rokas,rolls,wrong,retries,navigations=0,0,0,0,0,0,0
     local selected,respawnAt,loadAt,showAt=0,nil,nil,nil
+    local batches,hiddenReads,walks=0,0,0
+    local pendingTasks,polls,cancels,localChoice={},0,0,nil
+    local localCase=case=="local_first" or case=="local_pending"
     local player=node(nil,"Player","Player")
     local gui=node(player,"PlayerGui","PlayerGui")
     local hud=node(gui,"ScreenGui","HUD")
@@ -79,7 +83,14 @@ local function run(case,expected)
     node(tab,"TextLabel","Title","Stands",200,40)
     node(tabs,"TextButton","First","Character",200,10)
     node(tabs,"TextButton","Third","Fighting Styles",200,70)
-    local page=node(hud,"Frame","Dynamic")
+    local page
+    if case=="known_panel" or case=="manual_open" or case=="manual_timeout" then
+        local main=node(hud,"Frame","Main")
+        local frames=node(main,"Frame","Frames")
+        page=node(frames,"Frame","Stands")
+    else
+        page=node(hud,"Frame","Dynamic")
+    end
     local list=node(page,"Frame","Owned")
     local equipped=node(list,"TextButton","Current","EQUIPPED: Crimson Mist\n(Purple Haze)",0,10)
     local row=node(list,"Frame","A","",0,40)
@@ -106,7 +117,20 @@ local function run(case,expected)
     tab.click=function() navigations=navigations+1; tabs.Visible=false; page.Visible=true end
     tabs.Visible=case=="open_menu"
     page.Visible=case~="video" and not tabs.Visible
-    if case=="empty" or case=="false_empty" or case=="empty_no_transfer" then
+    if case=="no_opener" then
+        page.Visible=false
+        hamburger.Visible=false
+        local hidden=node(hud,"Frame","Inventory")
+        hidden.Visible=false
+        for i=1,1500 do node(hidden,"TextLabel","Hidden","SLOT 1: Empty") end
+        function hidden:GetChildren() hiddenReads=hiddenReads+1; return self.children end
+        function hud:GetDescendants() walks=walks+1; return {} end
+    elseif case=="manual_open" or case=="manual_timeout" then
+        page.Visible=false
+        hamburger.Visible=false
+    elseif case=="many_visible" or case=="known_panel" then
+        for i=1,192 do node(hud,"TextLabel","Title","UI "..i) end
+    elseif case=="empty" or case=="false_empty" or case=="empty_no_transfer" then
         second.Text="SLOT 2: Empty"
         if case~="false_empty" then skins.Slot2="None" end
     elseif case=="unknown" then first.Text="SLOT 1: Loading..."
@@ -177,7 +201,17 @@ local function run(case,expected)
     function cfg:Get(key) return self[key] end
     function cfg:Set(key,value) self[key]=value end
     local task={spawn=function(fn,...) fn(...) end,delay=function() retries=retries+1 end}
+    if localCase then
+        function task.spawn(fn,...)
+            local co=coroutine.create(fn)
+            local ok,err=coroutine.resume(co,...)
+            assert(ok,err)
+            if coroutine.status(co)=="suspended" then table.insert(pendingTasks,co) end
+            return co
+        end
+    end
     function task.wait(seconds)
+        if not seconds then batches=batches+1 end
         now=now+(seconds or 0.1)
         assert(now<60,"timeout: "..case)
         if showAt and now>=showAt then tabs.Visible=true; showAt=nil end
@@ -212,6 +246,12 @@ local function run(case,expected)
     end
     function webhook:PollRemoteDecision(id,token)
         assert(token==requests[tonumber(id)].run_token)
+        if id=="1" and localCase then
+            polls=polls+1
+            localChoice("keep_store")
+            coroutine.yield()
+            return "discard","claimed"
+        end
         if id=="1" then return "keep_store","claimed" end
         if case=="cancel" then return "cancel_store","claimed" end
         if case=="expired" then return nil,"expired" end
@@ -220,13 +260,50 @@ local function run(case,expected)
         if case=="new_skin" then skins.Stand="Magellan" end
         return "replace_slot","claimed"
     end
-    local farm=makeFarm(game,task,{clock=function() return now end,time=function() return 1 end})
+    local globals={}
+    local manualAt
+    if case=="manual_open" or case=="manual_timeout" then
+        globals.WhiteHubModules={UI={ShowPopup=function()
+            manualAt=now
+        end}}
+        local wait=task.wait
+        function task.wait(seconds)
+            wait(seconds)
+            if manualAt and case=="manual_open" and now>=manualAt+4 then page.Visible=true end
+        end
+    end
+    if localCase then
+        globals.WhiteHubModules={UI={ShowStandDecision=function(_,info,choose)
+            localChoice=choose
+            if case=="local_first" then choose("keep_store") end
+        end}}
+        function webhook:CancelRemoteDecision(id,token)
+            assert(id=="1" and token==requests[1].run_token)
+            cancels=cancels+1
+            coroutine.yield()
+        end
+    end
+    local farm=makeFarm(game,task,{clock=function() return now end,time=function() return 1 end},globals)
     farm:Init({Config=cfg,Inventory=inv,Webhook=webhook,GameCatalog=Bundle.GameCatalog,
         RuntimeLog={Write=function(_,_,_,msg) table.insert(log,msg) end}})
     local started,reason=farm:Start()
     local actual=table.concat({#requests,selects,equips,rokas,rolls},",")
     local report=case.." expected "..expected.." got "..actual.."\n"..table.concat(log,"\n")
     assert(started,reason)
+    if case=="manual_open" or case=="manual_timeout" then
+        assert(manualAt and batches==0 and now-manualAt>=4,report)
+    elseif case=="no_opener" then
+        assert(hiddenReads==0 and walks==0 and batches==0 and #log<20,report)
+    elseif case=="many_visible" then
+        assert(batches>=3 and batches<=8,report)
+    elseif case=="known_panel" then
+        assert(batches==0,report)
+    elseif localCase then
+        assert(cancels==1 and polls==(case=="local_first" and 0 or 1),report)
+        assert(#pendingTasks==cancels+polls and rolls==1,report)
+        for _,co in ipairs(pendingTasks) do assert(coroutine.resume(co)) end
+        assert(equips==1 and rokas==1 and rolls==1,report)
+    end
     assert(actual==expected and retries==0 and wrong==0 and not cfg.StandFarmEnabled,report)
     assert(navigations==(case=="video" and 2 or case=="open_menu" and 1 or 0),report)
     assert(not farm:GetStatus().manual_storage_busy,report)
@@ -243,6 +320,10 @@ local function run(case,expected)
     print("PASS "..case)
 end
 -- Expected counts: decision requests, row clicks, Equip clicks, Rokakakas, next rolls.
+run("no_opener","1,0,0,0,0")
+run("manual_open","2,1,1,1,1")
+run("manual_timeout","1,0,0,0,0")
+for _,case in ipairs({"known_panel","many_visible","local_first","local_pending"}) do run(case,"2,1,1,1,1") end
 for _,case in ipairs({"video","open_menu","low","shadow","split","extra_slot"}) do run(case,"2,1,1,1,1") end
 run("preselected","2,0,1,1,1")
 run("combined","2,0,1,1,1")

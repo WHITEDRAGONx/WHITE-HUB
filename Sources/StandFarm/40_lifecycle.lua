@@ -364,49 +364,65 @@ local function liveHUD()
     return hud,gui
 end
 
-local function dumpStorageUI(reason)
-    local hud,gui=liveHUD()
-    log("WARN","[StoreUI] "..tostring(reason).."; root="..(hud and hud:GetFullName() or "no unique active HUD"))
-    if not gui then return end
-    local seen,count={},0
-    local function describe(object)
-        if not object or object==gui or seen[object] or count>=48 then return end
-        seen[object]=true
-        count=count+1
-        local state=""
-        if object:IsA("GuiObject") then
-            local pos,size=object.AbsolutePosition,object.AbsoluteSize
-            state=(" visible=%s rendered=%s xy=%d,%d size=%dx%d text=%q"):format(
-                tostring(object.Visible),tostring(rendered(object,gui)),pos.X,pos.Y,size.X,size.Y,labelOf(object):sub(1,96))
-        elseif object:IsA("ScreenGui") then
-            state=" enabled="..tostring(object.Enabled)
-        end
-        log("WARN","[StoreUI] "..object:GetFullName().." ("..object.ClassName..")"..state)
-    end
-    if not hud then
-        for _,screen in ipairs(gui:GetChildren()) do describe(screen) end
-    end
-    local nodes=(hud or gui):GetDescendants()
-    for _,node in ipairs(nodes) do
-        local hint=(node.Name.." "..labelOf(node)):lower()
-        if hint:find("menu",1,true) or hint:find("stand",1,true) or hint:find("slot",1,true)
-            or hint:find("equipped",1,true) or hint:find("selected",1,true) then
-            describe(node)
-            describe(node.Parent)
-            for _,child in ipairs(node:GetChildren()) do
-                if child:IsA("GuiButton") then describe(child) end
+-- Build one small view per navigation step. Never flatten the HUD/PlayerGui
+-- or descend into hidden lists. A large visible HUD yields between batches;
+-- the final, panel-only check must fit in one turn before the Equip click.
+local function storageView(ctx,hud,root)
+    local view={hud=hud,root=root,labels={},buttons={},text={}}
+    ctx.last=view
+    local broad=root==hud
+    local queue={root}
+    local cursor,visited=1,0
+    while cursor<=#queue do
+        local parent=queue[cursor]
+        cursor=cursor+1
+        for _,node in ipairs(parent:GetChildren()) do
+            visited=visited+1
+            if visited>(broad and 4096 or 384) then return nil,"UI inspection limit reached" end
+            if broad and visited%64==0 then
+                task.wait()
+                if not active(ctx.token) or liveHUD()~=hud then return nil,"HUD or task changed" end
             end
-            for _,sibling in ipairs(node.Parent:GetChildren()) do
-                if sibling:IsA("GuiButton") and rendered(sibling,gui) then describe(sibling) end
+            local gui=node:IsA("GuiObject")
+            local shown=not gui or node.Visible
+            if shown and (gui or node:IsA("Folder")) then queue[#queue+1]=node end
+            if gui then
+                local text=labelOf(node)
+                local sized=shown and node.AbsoluteSize.X>0 and node.AbsoluteSize.Y>0
+                -- The hamburger caption is only displayed on hover.
+                if text~="" and (sized or text:lower()=="main menu") then
+                    view.labels[#view.labels+1]=node
+                    view.text[node]=text
+                end
+                if sized and node:IsA("GuiButton") then view.buttons[#view.buttons+1]=node end
             end
         end
-        if count>=48 then break end
     end
-    if not hud then return end
-    for _,node in ipairs(nodes) do
-        if count>=48 then break end
-        if node:IsA("GuiButton") and rendered(node,hud) then describe(node) end
+    return view
+end
+
+-- Reuse the last inspection. Each WARN creates a traceback in RuntimeLog.
+local function dumpStorageUI(ctx,reason)
+    local view=ctx.last
+    local details={}
+    if view then
+        for _,node in ipairs(view.labels) do
+            local value=view.text[node]:lower()
+            if value=="main menu" or value=="stands" or value=="equip stand"
+                or value:match("^slot ") or value:match("^equipped") or value:match("^currently selected") then
+                details[#details+1]=("%s [%s, visible=%s] %s"):format(
+                    node:GetFullName():sub(1,128),node.ClassName,tostring(node.Visible),view.text[node]:sub(1,70))
+                if #details>=7 then break end
+            end
+        end
+        if #details==0 then
+            for i=1,math.min(4,#view.buttons) do
+                local b=view.buttons[i]
+                details[i]=b:GetFullName():sub(1,128).." ["..b.ClassName.."]"
+            end
+        end
     end
+    log("WARN",("[StoreUI] %s | %s | %s"):format(ctx.phase,tostring(reason):sub(1,200),table.concat(details," | ")))
 end
 
 local function overlaps(a,b)
@@ -416,7 +432,8 @@ end
 
 -- A label may be inside a button, or next to a transparent button in its
 -- own row. Never substitute an arbitrary Frame or an entire list for a button.
-local function controlFor(label,hud,tooltip)
+local function controlFor(label,view,tooltip)
+    local hud=view.hud
     local node=label
     while node and node~=hud do
         if node:IsA("GuiButton") then
@@ -428,8 +445,8 @@ local function controlFor(label,hud,tooltip)
     node=label
     while node and node~=hud do
         local match,buttons=nil,0
-        for _,child in ipairs(node:GetDescendants()) do
-            if child:IsA("GuiButton") and rendered(child,hud) then
+        for _,child in ipairs(view.buttons) do
+            if child:IsDescendantOf(node) then
                 buttons=buttons+1
                 if tooltip or overlaps(child,label) then
                     if match then return nil end
@@ -448,26 +465,32 @@ local function controlFor(label,hud,tooltip)
     end
 end
 
-local function menuControl(hud,tab)
+local function menuControl(view,tab)
     local found,character,styles
-    for _,node in ipairs(hud:GetDescendants()) do
-        local label=labelOf(node):lower()
-        local shown=rendered(node,hud)
+    for _,node in ipairs(view.labels) do
+        local label=view.text[node]:lower()
+        local shown=node.Visible
         if shown and label=="character" then character=true end
         if shown and label=="fighting styles" then styles=true end
         -- MAIN MENU is a hover caption on the hamburger. It can be hidden,
         -- but the actual button must be visible and unique inside its group.
         local button
         if tab then
-            if shown and label=="stands" then button=controlFor(node,hud) end
+            if shown and label=="stands" then button=controlFor(node,view) end
         elseif label=="main menu" then
-            button=controlFor(node,hud,true)
-        elseif shown and node:IsA("GuiButton") and node.Name=="Menu" and label=="" then
-            button=node
+            button=controlFor(node,view,true)
         end
         if button then
             if found and found~=button then return nil,"ambiguous menu controls" end
             found=button
+        end
+    end
+    if not tab and not found then
+        for _,node in ipairs(view.buttons) do
+            if node.Name=="Menu" and not view.text[node] then
+                if found then return nil,"ambiguous menu controls" end
+                found=node
+            end
         end
     end
     if tab and not (character and styles) then return nil,"main menu not rendered" end
@@ -492,8 +515,9 @@ local function clickStorage(token,button,hud,action)
     return false
 end
 
-local function readSelection(anchor,hud)
-    local caption=labelOf(anchor):lower()
+local function readSelection(anchor,view)
+    local hud=view.hud
+    local caption=view.text[anchor]:lower()
     local function parse(value)
         if value=="equipped" then return 0 end
         return tonumber(value:match("^slot%s+([123])$"))
@@ -503,9 +527,9 @@ local function readSelection(anchor,hud)
     local node=anchor
     while node and node~=hud do
         local selected
-        for _,child in ipairs(node:GetDescendants()) do
-            if rendered(child,hud) then
-                local text=labelOf(child):lower()
+        for _,child in ipairs(view.labels) do
+            if child.Visible and child:IsDescendantOf(node) then
+                local text=view.text[child]:lower()
                 -- A missing selection label must never fall through to the list.
                 if text:match("^slot%s+%d+%s*:") or text:match("^equipped%s*:") then return nil end
                 local value=parse(text)
@@ -520,16 +544,16 @@ local function readSelection(anchor,hud)
     end
 end
 
-local function rowContents(label,scope,hud)
-    local value=trimLabel(labelOf(label):match("^[^:]+:(.*)$"))
+local function rowContents(label,scope,view)
+    local value=trimLabel(view.text[label]:match("^[^:]+:(.*)$"))
     -- Some rows have a separate value or a second line for the base Stand.
     -- Only use text in the same control, never the text of its list parent.
     if scope then
         local extra
-        for _,node in ipairs(scope:GetDescendants()) do
-            if node~=label and rendered(node,hud) and overlaps(node,scope) then
-                local text=labelOf(node)
-                if text~="" and text~=labelOf(label) then
+        for _,node in ipairs(view.labels) do
+            if node~=label and node.Visible and node:IsDescendantOf(scope) and overlaps(node,scope) then
+                local text=view.text[node]
+                if text~=view.text[label] then
                     if extra and extra~=text then return nil end
                     extra=text
                 end
@@ -544,27 +568,28 @@ local function rowContents(label,scope,hud)
     if value~="" then return value end
 end
 
-local function readStoragePage(hud)
+local function readStoragePage(view)
+    local hud=view.hud
     local rows,selection,caption,equip={},nil,nil,nil
-    for _,node in ipairs(hud:GetDescendants()) do
-        local text=labelOf(node):lower()
-        if text~="" and rendered(node,hud) then
+    for _,node in ipairs(view.labels) do
+        local text=view.text[node]:lower()
+        if node.Visible then
             local index=tonumber(text:match("^slot%s+([123])%s*:"))
             if text:match("^equipped%s*:") then index=0 end
             if index then
-                local button,scope=controlFor(node,hud)
-                local value=rowContents(node,scope,hud)
+                local button,scope=controlFor(node,view)
+                local value=rowContents(node,scope,view)
                 local old=rows[index]
                 if not value or (old and (old.button~=button or old.value~=value)) then
                     return nil,"ambiguous or incomplete row "..index,true
                 end
                 rows[index]={button=button,value=value,label=node}
             elseif text=="currently selected" or text:match("^currently selected%s*:") then
-                local value=readSelection(node,hud)
+                local value=readSelection(node,view)
                 if not value or (selection and selection~=value) then return nil,"ambiguous selection",true end
                 selection,caption=value,node
             elseif text=="equip stand" or text=="equip selected stand" then
-                local button=controlFor(node,hud)
+                local button=controlFor(node,view)
                 if not button or (equip and equip~=button) then return nil,"ambiguous Equip Stand",true end
                 equip=button
             end
@@ -586,36 +611,97 @@ local function readStoragePage(hud)
         end
         if row.button then used[row.button]=true end
     end
-    return {rows=rows,selection=selection,equip=equip,hud=hud}
+    return {rows=rows,selection=selection,equip=equip,hud=hud,panel=panel}
 end
 
-local function openStoragePage(token)
+local function nativePage(hud)
+    local main=hud:FindFirstChild("Main")
+    local frames=main and main:FindFirstChild("Frames")
+    local stands=frames and frames:FindFirstChild("Stands")
+    return stands and stands:IsA("GuiObject") and stands or nil
+end
+
+local function refreshPage(ctx,page)
+    local hud=liveHUD()
+    if hud~=page.hud or not visible(page.panel,hud) then return nil,"Stands panel changed" end
+    local view,why=storageView(ctx,hud,page.panel)
+    if not view then return nil,why end
+    return readStoragePage(view)
+end
+
+local function waitForManualPage(ctx,hud)
+    -- A known, hidden panel can be watched by reference even if the
+    -- hamburger has no trustworthy label. Do not guess a click target.
+    local modules=_G.WhiteHubModules
+    local ui=modules and modules.UI
+    local message="Open YBA Menu > Stands within 20s. Do not press Equip Stand."
+    ctx.phase="waiting for Stands"
+    log("INFO","[StoreUI] "..message)
+    if ui and type(ui.ShowPopup)=="function" then pcall(ui.ShowPopup,ui,message,3) end
+    local deadline=os.clock()+20
+    while active(ctx.token) and os.clock()<deadline and liveHUD()==hud do
+        local panel=nativePage(hud)
+        if panel and visible(panel,hud) then
+            local page=refreshPage(ctx,{hud=hud,panel=panel})
+            if page then return page end
+            if not waitActive(ctx.token,0.4) then break end
+            return refreshPage(ctx,{hud=hud,panel=panel})
+        end
+        task.wait(0.25)
+    end
+    return nil,"Stands panel did not open"
+end
+
+local function openStoragePage(ctx)
+    local token=ctx.token
     local opened,entered=false,false
-    local deadline=os.clock()+6
-    local reason="HUD missing"
-    repeat
+    local reason="No unique active HUD"
+    local pauses={0,0.15,0.35,0.5,0.75,1,1.25}
+    for attempt,delay in ipairs(pauses) do
+        if delay>0 and not waitActive(token,delay) then return nil,"Stopped" end
         if not active(token) then return nil,"Stopped" end
         local hud=liveHUD()
         if hud then
-            local page,why,partial=readStoragePage(hud)
-            if page then return page end
-            reason=why
-            if not entered and not partial then
-                local tab,tabReason=menuControl(hud,true)
-                if tab then
-                    if not clickStorage(token,tab,hud,"Stands") then return nil,"Stands tab obstructed" end
-                    entered=true
-                elseif not opened and tabReason=="main menu not rendered" then
-                    local menu,menuReason=menuControl(hud,false)
-                    if menu then
-                        if not clickStorage(token,menu,hud,"MAIN MENU") then return nil,"MAIN MENU obstructed" end
+            local known=nativePage(hud)
+            local shown=known and visible(known,hud)
+            -- With a known panel we can wait on its visibility in O(1).
+            if not (entered and known and not shown) then
+                local view,issue=storageView(ctx,hud,shown and known or hud)
+                if not view then return nil,issue end
+                local page,why,partial=readStoragePage(view)
+                if page then return page end
+                reason=why
+                if not entered and not partial and not shown then
+                    local tab,tabReason=menuControl(view,true)
+                    if tab then
+                        ctx.phase="opening Stands"
+                        if not clickStorage(token,tab,hud,"Stands") then
+                            if known then return waitForManualPage(ctx,hud) end
+                            return nil,"Stands tab obstructed"
+                        end
+                        entered=true
+                    elseif not opened and tabReason=="main menu not rendered" then
+                        local menu,menuReason=menuControl(view,false)
+                        if not menu then
+                            if known then return waitForManualPage(ctx,hud) end
+                            return nil,menuReason..". Open Stands manually before KEEP + STORE"
+                        end
+                        ctx.phase="opening MAIN MENU"
+                        if not clickStorage(token,menu,hud,"MAIN MENU") then
+                            if known then return waitForManualPage(ctx,hud) end
+                            return nil,"MAIN MENU obstructed"
+                        end
                         opened=true
-                    else reason=menuReason end
-                else reason=tabReason end
+                    else reason=tabReason end
+                elseif not entered and attempt>=2 then
+                    return nil,reason
+                end
             end
-        end
-        task.wait(0.12)
-    until os.clock()>=deadline
+        elseif attempt>=2 then return nil,reason end
+    end
+    local hud=liveHUD()
+    local panel=hud and nativePage(hud)
+    if panel and not visible(panel,hud) then return waitForManualPage(ctx,hud) end
     return nil,reason
 end
 
@@ -731,13 +817,13 @@ local function chooseSlot(token,char,page,result,approval)
     return chosen
 end
 
-local function readyToEquip(token,char,result,page,chosen)
+local function readyToEquip(ctx,char,result,page,chosen)
+    local token=ctx.token
     if getSkin(char,token)~=result.skin or getSkinAt(char,chosen.slot,token)~=chosen.skin
         or not active(token) or getCharacter()~=char or readStand()~=result.stand then
         return nil,"Protected result or slot skin changed"
     end
-    local live=liveHUD()
-    local fresh=live and readStoragePage(live)
+    local fresh=refreshPage(ctx,page)
     if not sameRows(page,fresh) or fresh.selection~=chosen.index then
         return nil,"Slot list or Currently Selected changed before Equip Stand"
     end
@@ -747,16 +833,33 @@ end
 -- One native click can update the labels before a loading screen replaces
 -- the Character and HUD. Observe the transition, then require two consistent
 -- readings on the same ready Character, including the displaced skin.
-local function confirmStorage(token,chosen,result)
+local function confirmStorage(ctx,original,chosen,result)
+    local token=ctx.token
     local deadline=os.clock()+18
     local started=os.clock()
     local stableChar,stableAt,sawTransfer
+    local delay=0.15
     local expected=chosen.empty and "None" or chosen.stand
     while active(token) and os.clock()<deadline do
         local char=getCharacter()
-        local hud=liveHUD()
-        local page,_,partial
-        if hud then page,_,partial=readStoragePage(hud) end
+        local ready=char and char:FindFirstChild("HumanoidRootPart") and char:FindFirstChild("RemoteFunction")
+            and player:FindFirstChildOfClass("Backpack") and readStand()==expected
+        local page,partial
+        -- Do not rescan during loading or while the old Stand is still
+        -- equipped. A plain Stand requires capturing the post-click row.
+        if ready or (result.skin=="None" and not sawTransfer) then
+            local hud=liveHUD()
+            if hud==original.hud and visible(original.panel,hud) then
+                page=refreshPage(ctx,original)
+                partial=not page
+            elseif hud then
+                local panel=nativePage(hud)
+                if panel and visible(panel,hud) then
+                    page=refreshPage(ctx,{hud=hud,panel=panel})
+                    partial=not page
+                end
+            end
+        end
         local row=page and page.rows[chosen.index]
         local equipped=page and page.rows[0].value
         if page then
@@ -764,8 +867,6 @@ local function confirmStorage(token,chosen,result)
                 and ((chosen.empty and emptyLabel(equipped))
                     or (chosen.occupied and showsResult(equipped,chosen.stand,chosen.skin)))
         end
-        local ready=char and char:FindFirstChild("HumanoidRootPart") and char:FindFirstChild("RemoteFunction")
-            and player:FindFirstChildOfClass("Backpack") and readStand()==expected
         -- A plain Stand has no unique skin identifier. Its post-swap row
         -- must actually be seen. A missing page alone proves nothing.
         local evidence=not partial and (sawTransfer or (not page and result.skin~="None"))
@@ -780,52 +881,58 @@ local function confirmStorage(token,chosen,result)
             task.wait(0.5)
         else
             stableChar=nil
-            task.wait(ready and evidence and 0.5 or 0.15)
+            task.wait(delay)
+            delay=math.min(delay*1.6,1.5)
         end
     end
     return false
 end
 
-local function storeResult(token,result,approval)
+local function storeResult(ctx,result,approval)
+    local token=ctx.token
     local char=getCharacter()
     if not char or readStand()~=result.stand or getSkin(char,token)~=result.skin then
         return false,"Protected result changed before storage"
     end
-    local page,why=openStoragePage(token)
+    ctx.phase="locating menu"
+    local page,why=openStoragePage(ctx)
     if not page then return false,why end
+    ctx.phase="reading slots"
     if not showsResult(page.rows[0].value,result.stand,result.skin) then
         return false,"EQUIPPED row does not match the protected result"
     end
     local chosen,reason=chooseSlot(token,char,page,result,approval)
     if not chosen then return false,reason end
-    local hud=liveHUD()
-    local fresh=hud and readStoragePage(hud)
+    local hud=page.hud
+    local fresh=refreshPage(ctx,page)
     if not active(token) or not sameRows(page,fresh) then return false,"Slot rows changed during inspection" end
     log("INFO","[StoreUI] "..chosen.display.." = "..chosen.text.." | "..fresh.rows[chosen.index].label:GetFullName())
     if chosen.occupied and not approval then
         return false,chosen.display.." requires Discord approval",chosen,true
     end
 
+    ctx.phase="selecting "..chosen.display
     if fresh.selection~=chosen.index then
         if not clickStorage(token,fresh.rows[chosen.index].button,hud,chosen.display) then
             return false,"Could not click "..chosen.display
         end
-        local deadline=os.clock()+3
-        repeat
-            task.wait(0.1)
-            if not active(token) then return false,"Stopped" end
-            fresh=readStoragePage(hud)
-        until (fresh and fresh.selection==chosen.index) or os.clock()>=deadline
+        for _,delay in ipairs({0.1,0.2,0.4,0.8,1.5}) do
+            if not waitActive(token,delay) then return false,"Stopped" end
+            fresh=refreshPage(ctx,page)
+            if fresh and fresh.selection==chosen.index then break end
+        end
     end
     if not fresh or fresh.selection~=chosen.index then return false,"Currently Selected did not confirm "..chosen.display end
-    local verified,checkReason=readyToEquip(token,char,result,page,chosen)
+    ctx.phase="checking selection"
+    local verified,checkReason=readyToEquip(ctx,char,result,page,chosen)
     if not verified then return false,checkReason end
     storagePendingToken=token
     skinRevision=skinRevision+1
     if not clickStorage(token,verified.equip,hud,"Equip Stand / "..chosen.display) then
         return false,"Equip Stand was not available"
     end
-    if not confirmStorage(token,chosen,result) then
+    ctx.phase="confirming transfer"
+    if not confirmStorage(ctx,verified,chosen,result) then
         return false,"Swap unconfirmed for "..chosen.display.."; check storage manually. No retry or Rokakaka"
     end
     manualStorageCheckpoint=nil
@@ -836,8 +943,7 @@ local function storeResult(token,result,approval)
         storagePendingToken=nil
     elseif result.skin=="None" then
         chosen.checkPlainRow=function()
-            local live=liveHUD()
-            local current=live and readStoragePage(live)
+            local current=refreshPage(ctx,verified)
             local row=current and current.rows[chosen.index]
             return row and sameLabel(row.value,result.stand)
         end
@@ -857,11 +963,13 @@ function StandFarm:StoreProtectedStand(token,result,authorizedSlot)
         return false,"Another Stand Farm action is unresolved"
     end
     manualStorageBusy=true
-    local ok,stored,message,slot,needsApproval=pcall(storeResult,token,result,authorizedSlot)
+    local ctx={token=token,phase="checking protected result"}
+    log("INFO","[StoreUI] "..(authorizedSlot and "Rechecking approved slot" or "KEEP + STORE started"))
+    local ok,stored,message,slot,needsApproval=pcall(storeResult,ctx,result,authorizedSlot)
     manualStorageBusy=false
     if not ok then message="Storage interrupted: "..tostring(stored); stored=false end
     if not stored and not needsApproval and active(token) then
-        pcall(dumpStorageUI,message)
+        pcall(dumpStorageUI,ctx,message)
     end
     return stored,message,slot,needsApproval==true
 end
