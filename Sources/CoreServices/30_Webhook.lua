@@ -531,6 +531,10 @@ function Webhook:CreateRemoteDecision(info)
             points = tonumber(info.points),
             reason = tostring(info.reason or ""),
             roblox_username = robloxUsername,
+            decision_type = info.decision_type == "overwrite" and "overwrite" or "result",
+            target_slot = tostring(info.target_slot or ""):sub(1, 24),
+            occupied_stand = tostring(info.occupied_stand or ""):sub(1, 100),
+            occupied_skin = tostring(info.occupied_skin or ""):sub(1, 100),
         }
     )
 
@@ -542,7 +546,7 @@ function Webhook:CreateRemoteDecision(info)
         return nil, message
     end
 
-    log("INFO", "Private Discord KEEP/DISCARD request sent for the protected Stand result.")
+    log("INFO", "Private Discord Stand decision request sent for the protected result.")
     return {decision_id = data.decision_id, run_token = runToken}
 end
 
@@ -566,7 +570,11 @@ function Webhook:PollRemoteDecision(decisionId, runToken)
     end
 
     if data.status == "expired" then return nil, "expired" end
-    if data.action ~= "keep" and data.action ~= "discard" then
+    local acceptedActions={
+        keep=true,keep_store=true,discard=true,
+        replace_slot=true,cancel_store=true,
+    }
+    if not acceptedActions[data.action] then
         return nil, tostring(data.status or "pending")
     end
 
@@ -578,7 +586,7 @@ function Webhook:PollRemoteDecision(decisionId, runToken)
     )
     if claimStatus == 200 and type(claimData) == "table"
         and claimData.ok == true
-        and (claimData.action == "keep" or claimData.action == "discard") then
+        and acceptedActions[claimData.action] then
         return claimData.action, "claimed"
     end
 
