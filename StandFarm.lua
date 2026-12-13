@@ -1,4 +1,4 @@
--- REVISION: 47bb1485af2c8809311b7813cb5f735bbbf1687c7ff0e6935e96eb9466756180
+-- REVISION: 5b8e3bf3fefc13a58c08a0d9c0a0c729250e44435bb328c74595fe323cbf621d
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2020,7 +2020,26 @@ local function loop(token, mode)
 
         local replace, reason, result
         local requiemTarget
-        if config:Get("StandFarmAutoRequiem") == true
+        local authorizedSlotSwap = type(authorizedDiscard)=="table"
+            and authorizedDiscard.storageSwap==true
+        if authorizedSlotSwap then
+            if authorizedDiscard.stand~=stand then
+                stoppedOn="Approved slot swap no longer matches the equipped Stand; Rokakaka was not used"
+                log("WARN",stoppedOn)
+                break
+            end
+            local liveSwapSkin,liveSwapSkinReason=getSkin(char,token)
+            if not active(token) then break end
+            if not liveSwapSkin or liveSwapSkin~=authorizedDiscard.skin then
+                stoppedOn="Approved slot swap skin could not be re-confirmed; Rokakaka was not used: "
+                    ..tostring(liveSwapSkinReason or "skin mismatch")
+                log("WARN",stoppedOn)
+                break
+            end
+            replace=true
+            log("INFO","Second Discord approval authorizes one Rokakaka for swapped slot Stand "
+                ..tostring(stand).." + "..tostring(liveSwapSkin))
+        elseif config:Get("StandFarmAutoRequiem") == true
             and (REQUIEM_EVOLUTIONS[stand] or stand == "Crazy Diamond") then
             -- Use the same authoritative skin/target decision as the startup and reset guards.
             replace, reason, result = shouldReplace(stand, char, token)
@@ -2093,7 +2112,7 @@ local function loop(token, mode)
             continue
         end
 
-        if selectedMIHTarget() and stand == "Whitesnake" then
+        if not authorizedSlotSwap and selectedMIHTarget() and stand == "Whitesnake" then
             if os.clock()<nextMIHRetryAt then
                 task.wait(math.min(1,nextMIHRetryAt-os.clock()))
                 continue
@@ -2145,7 +2164,7 @@ local function loop(token, mode)
             continue
         end
 
-        if selectedMIHTarget() and stand == "C-Moon" then
+        if not authorizedSlotSwap and selectedMIHTarget() and stand == "C-Moon" then
             if os.clock()<nextMIHRetryAt then
                 task.wait(math.min(1,nextMIHRetryAt-os.clock()))
                 continue
@@ -2372,6 +2391,37 @@ local function loop(token, mode)
                     end
 
                     if stored then
+                        if slotInfo and slotInfo.occupied then
+                            -- The second Discord action explicitly authorizes removing only
+                            -- the low-value Stand that was just swapped out of this exact slot.
+                            local swapChar=getCharacter()
+                            local swappedStand=readStand()
+                            if not swapChar or player.Character~=swapChar or swappedStand~=slotInfo.stand then
+                                outcome=nil
+                                stoppedOn="Protected Stand was stored, but swapped slot Stand could not be confirmed; Rokakaka was not used"
+                                log("WARN",stoppedOn)
+                                break
+                            end
+                            local swappedSkin,swappedSkinReason=getSkin(swapChar,token)
+                            if not active(token) then break end
+                            if not swappedSkin or swappedSkin~=slotInfo.skin then
+                                outcome=nil
+                                stoppedOn="Protected Stand was stored, but swapped slot skin could not be confirmed; Rokakaka was not used: "
+                                    ..tostring(swappedSkinReason or "skin mismatch")
+                                log("WARN",stoppedOn)
+                                break
+                            end
+                            authorizedDiscard={
+                                stand=swappedStand,
+                                skin=swappedSkin,
+                                storageSwap=true,
+                            }
+                            log("INFO","ALLOW SWAP + ROKA verified: protected Stand is stored; one Rokakaka is authorized for "
+                                ..tostring(swappedStand).." + "..tostring(swappedSkin))
+                        else
+                            -- An empty slot needs no Rokakaka; just resume the next roll.
+                            authorizedDiscard=nil
+                        end
                         outcome=nil
                         reason=nil
                         stoppedOn=nil
