@@ -1,4 +1,4 @@
--- REVISION: a24d775d252540440cbdbaab06d404605f735e386a06f847f86c23e1072c0c8e
+-- REVISION: 6cb5d5a72abac8f109ac5058143d894eaba315a10272ec3b582b41743e2685f5
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -3079,7 +3079,11 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
                     and not contentAfterSlot:find("equipped",1,true)
                     and not contentAfterSlot:find("empty",1,true)
                 local occupied=(storedSkin~="None") or (not explicitlyEmpty and hasName)
-                local isEmpty=explicitlyEmpty or (not occupied and storedSkin=="None")
+                -- "None" from ReturnStandSkin is not sufficient to prove an
+                -- empty slot: an unskinned Stand can also return None. Only
+                -- a visible EMPTY/NONE marker is safe to overwrite automatically.
+                local isEmpty=explicitlyEmpty
+                local stateKnown=explicitlyEmpty or occupied
                 local slotStand=nil
                 if storedSkin~="None" and catalog and type(catalog.GetStandForSkin)=="function" then
                     local mapOk,mapped=pcall(catalog.GetStandForSkin,catalog,storedSkin)
@@ -3097,13 +3101,17 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
                     valuable=valuableSkinClass(storedSkin,slotStand)==true
                         or (tierInfo and tonumber(tierInfo.totalPoints) and tonumber(tierInfo.totalPoints)>=925) or false
                 end
-                slots[#slots+1]={
-                    index=index,slot="Slot"..tostring(index),display="Slot "..tostring(index),
-                    button=button,skin=storedSkin,stand=slotStand,text=rowText,
-                    occupied=occupied==true,empty=isEmpty==true,valuable=valuable==true,
-                    tier=tierInfo and tierInfo.tier or "Unranked",
-                    points=tierInfo and tonumber(tierInfo.totalPoints) or nil,
-                }
+                if stateKnown then
+                    slots[#slots+1]={
+                        index=index,slot="Slot"..tostring(index),display="Slot "..tostring(index),
+                        button=button,skin=storedSkin,stand=slotStand,text=rowText,
+                        occupied=occupied==true,empty=isEmpty==true,valuable=valuable==true,
+                        tier=tierInfo and tierInfo.tier or "Unranked",
+                        points=tierInfo and tonumber(tierInfo.totalPoints) or nil,
+                    }
+                else
+                    log("WARN","[Store] ".."Slot "..tostring(index).." state is ambiguous; skipping it to avoid replacing an unknown Stand")
+                end
             end
         end
     end
