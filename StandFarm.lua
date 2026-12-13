@@ -1,4 +1,4 @@
--- REVISION: 3cf3996bfb5111058667d87b7d9eecb2fe6df8aafbadbe1272c6c6a43ff2ec20
+-- REVISION: d429957ca6144658da1c01909258a166394a9cb4e04f7e58ed62f602c5ac999e
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
