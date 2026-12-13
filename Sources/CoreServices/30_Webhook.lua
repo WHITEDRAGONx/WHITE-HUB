@@ -199,7 +199,9 @@ end
 function Webhook:SendStandFarmResult(result)
     if type(result) ~= "table" then return false end
     local title = "Stand Farm stopped"
-    if result.kind == "target" or result.kind == "target_found" then
+    if result.kind == "stand_found_pending" then
+        title = "STAND FOUND — KEEP or DISCARD required"
+    elseif result.kind == "target" or result.kind == "target_found" then
         title = result.skin and result.skin ~= "None" and result.skin ~= "" and "Target Stand / skin found" or "Target Stand found"
     elseif result.kind == "skin" then
         title = result.desired_skin and "Target skin found — preserved" or "Skin found — preserved"
