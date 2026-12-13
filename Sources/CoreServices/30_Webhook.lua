@@ -194,8 +194,8 @@ local function resultText(value, limit)
     return tostring(value):gsub("https?://%S+", "[redacted URL]"):gsub("[%c`@]", " "):sub(1, limit or 100)
 end
 
--- Called asynchronously by StandFarm only for a confirmed terminal result or
--- automatic stop. Never infer a skin from an earlier run or send every roll.
+-- Called asynchronously for a newly found protected result or a confirmed terminal result.
+-- Never infer a skin from an earlier run or send every roll.
 function Webhook:SendStandFarmResult(result)
     if type(result) ~= "table" then return false end
     local title = "Stand Farm stopped"
