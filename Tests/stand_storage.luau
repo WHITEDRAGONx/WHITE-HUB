@@ -84,7 +84,7 @@ local function run(case,expected)
     node(tabs,"TextButton","First","Character",200,10)
     node(tabs,"TextButton","Third","Fighting Styles",200,70)
     local page
-    if case=="known_panel" or case=="manual_open" or case=="manual_timeout" then
+    if case:match("^native") or case=="known_panel" or case=="manual_open" or case=="manual_timeout" then
         local main=node(hud,"Frame","Main")
         local frames=node(main,"Frame","Frames")
         page=node(frames,"Frame","Stands")
@@ -152,6 +152,35 @@ local function run(case,expected)
     elseif case=="wrong_equipped" then equipped.Text="EQUIPPED: Autumn Vines (Hermit Purple)"
     elseif case=="other_target" then first.Text="SLOT 1: Beach Boy"
     end
+    if case:match("^native") then
+        local main=page.Parent.Parent
+        local function move(obj,parent,name)
+            table.remove(obj.Parent.children,table.find(obj.Parent.children,obj))
+            obj.Parent,obj.Name=parent,name
+            table.insert(parent.children,obj)
+        end
+        move(hamburger,main,"ToggleHUD")
+        move(tab,main,"ToggleStands")
+        tab.children[1].Visible=false
+        page.Visible=false
+        tab.Visible=false
+        hamburger.click=function() navigations=navigations+1; tab.Visible=true end
+        tab.click=function() navigations=navigations+1; tab.Visible=false; page.Visible=true end
+        list.Name="ScrollingFrame"
+        panel.Name="Currently_Selected"
+        panel.children[1].Visible=false
+        choice.Name="TextLabel"
+        equip.Name,equip.Text="Equip",""
+        node(equip,"ImageLabel","ImageLabel")
+        for i,b in ipairs({equipped,second,third}) do
+            b.Name=i==1 and "Equipped" or "Slot"..i
+            node(b,"TextLabel","TextLabel",b.Text,0,b.AbsolutePosition.Y)
+            b.Text=""
+        end
+        move(hit,list,"Slot1")
+        move(first,hit,"TextLabel")
+        if case=="native_duplicate" then node(list,"ImageButton","Slot1") end
+    end
     local blocked=node(nil,"TextButton","Overlay")
     function gui:GetGuiObjectsAtPosition(x,y)
         if case=="broken_gui" then error("injected GUI error") end
@@ -177,6 +206,7 @@ local function run(case,expected)
         target.Text="SLOT "..selected..": Crimson Mist (Purple Haze)"
         target.ContentText=nil
         if case=="split" then row.children[3].Visible=false end
+        if case:match("^native") then equipped.children[1].Text=equipped.Text end
         stand.Value=selected==2 and "None" or displaced
         skins.Stand,skins[key]=previous,"Crimson Mist"
         if case=="wrong_skin" then skins.Stand="Nocturne" end
@@ -305,7 +335,7 @@ local function run(case,expected)
         assert(equips==1 and rokas==1 and rolls==1,report)
     end
     assert(actual==expected and retries==0 and wrong==0 and not cfg.StandFarmEnabled,report)
-    assert(navigations==(case=="video" and 2 or case=="open_menu" and 1 or 0),report)
+    assert(navigations==((case=="video" or case:match("^native")) and 2 or case=="open_menu" and 1 or 0),report)
     assert(not farm:GetStatus().manual_storage_busy,report)
     if #requests==2 then
         local dm=requests[2]
@@ -320,6 +350,8 @@ local function run(case,expected)
     print("PASS "..case)
 end
 -- Expected counts: decision requests, row clicks, Equip clicks, Rokakakas, next rolls.
+run("native","2,1,1,1,1")
+run("native_duplicate","1,0,0,0,0")
 run("no_opener","1,0,0,0,0")
 run("manual_open","2,1,1,1,1")
 run("manual_timeout","1,0,0,0,0")

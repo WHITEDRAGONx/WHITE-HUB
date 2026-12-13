@@ -1,4 +1,4 @@
--- REVISION: 5e48d34482f2367683c1ee7480731ce3f301c07751617e08299e6da8a89a9c82
+-- REVISION: 1718e891a05a17fb03260646e301e684622dea6d30405a9f09c1cd0a11c906f7
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -3273,9 +3273,60 @@ local function nativePage(hud)
     return stands and stands:IsA("GuiObject") and stands or nil
 end
 
+-- Native HUD uses image buttons. Only the selected value and the owned
+-- rows carry text. Do not infer a row from the purchase or selection panel.
+local function unique(parent,name)
+    local found
+    for _,node in ipairs(parent:GetChildren()) do
+        if node.Name==name then
+            if found then return nil end
+            found=node
+        end
+    end
+    return found
+end
+
+local function readNative(ctx,hud,panel)
+    local list=unique(panel,"ScrollingFrame")
+    local selected=unique(panel,"Currently_Selected")
+    local equip=unique(panel,"Equip")
+    local value=selected and unique(selected,"TextLabel")
+    if not list or not value or not value:IsA("TextLabel") or not rendered(value,hud)
+        or not equip or not equip:IsA("GuiButton") or not rendered(equip,hud) then
+        return nil,"Native selection or Equip control unavailable"
+    end
+    local label=labelOf(value):lower()
+    local index=label=="equipped" and 0 or tonumber(label:match("^slot%s*([123])$"))
+    if not index then return nil,"Unconfirmed selection: "..label:sub(1,40) end
+    local rows={}
+    for i=0,3 do
+        local key=i==0 and "Equipped" or "Slot"..i
+        local button=unique(list,key)
+        local text=button and unique(button,"TextLabel")
+        if not button or not button:IsA("GuiButton") or not rendered(button,hud)
+            or not text or not text:IsA("TextLabel") or not rendered(text,hud) then
+            return nil,"Missing or ambiguous ScrollingFrame."..key..".TextLabel"
+        end
+        local raw=labelOf(text)
+        local prefix=i==0 and "^equipped%s*:%s*" or "^slot%s*"..i.."%s*:%s*"
+        local _,last=raw:lower():find(prefix)
+        if not last or last>=#raw then return nil,"Incomplete "..key.." label: "..raw:sub(1,70) end
+        rows[i]={button=button,label=text,value=raw:sub(last+1)}
+    end
+    return {rows=rows,selection=index,equip=equip,hud=hud,panel=panel,native=true}
+end
+
+local function nativeLayout(panel)
+    return panel:FindFirstChild("Currently_Selected") or panel:FindFirstChild("Equip")
+end
+
 local function refreshPage(ctx,page)
     local hud=liveHUD()
     if hud~=page.hud or not visible(page.panel,hud) then return nil,"Stands panel changed" end
+    if page.native or nativeLayout(page.panel) then
+        if nativePage(hud)~=page.panel then return nil,"Native panel replaced" end
+        return readNative(ctx,hud,page.panel)
+    end
     local view,why=storageView(ctx,hud,page.panel)
     if not view then return nil,why end
     return readStoragePage(view)
@@ -3316,37 +3367,56 @@ local function openStoragePage(ctx)
         if hud then
             local known=nativePage(hud)
             local shown=known and visible(known,hud)
-            -- With a known panel we can wait on its visibility in O(1).
-            if not (entered and known and not shown) then
-                local view,issue=storageView(ctx,hud,shown and known or hud)
-                if not view then return nil,issue end
-                local page,why,partial=readStoragePage(view)
-                if page then return page end
-                reason=why
-                if not entered and not partial and not shown then
-                    local tab,tabReason=menuControl(view,true)
-                    if tab then
-                        ctx.phase="opening Stands"
-                        if not clickStorage(token,tab,hud,"Stands") then
-                            if known then return waitForManualPage(ctx,hud) end
-                            return nil,"Stands tab obstructed"
-                        end
-                        entered=true
-                    elseif not opened and tabReason=="main menu not rendered" then
-                        local menu,menuReason=menuControl(view,false)
-                        if not menu then
-                            if known then return waitForManualPage(ctx,hud) end
-                            return nil,menuReason..". Open Stands manually before KEEP + STORE"
-                        end
-                        ctx.phase="opening MAIN MENU"
-                        if not clickStorage(token,menu,hud,"MAIN MENU") then
-                            if known then return waitForManualPage(ctx,hud) end
-                            return nil,"MAIN MENU obstructed"
-                        end
-                        opened=true
-                    else reason=tabReason end
-                elseif not entered and attempt>=2 then
-                    return nil,reason
+            local main=hud:FindFirstChild("Main")
+            local tab=main and unique(main,"ToggleStands")
+            local menu=main and unique(main,"ToggleHUD")
+            if known and nativeLayout(known) then
+                if shown then
+                    local page,why=readNative(ctx,hud,known)
+                    if page then return page end
+                    reason=why
+                elseif not entered and tab and rendered(tab,hud) then
+                    ctx.phase="opening ToggleStands"
+                    if not clickStorage(token,tab,hud,"ToggleStands") then return waitForManualPage(ctx,hud) end
+                    entered=true
+                elseif not entered and not opened then
+                    ctx.phase="opening ToggleHUD"
+                    if not menu or not clickStorage(token,menu,hud,"ToggleHUD") then return waitForManualPage(ctx,hud) end
+                    opened=true
+                end
+            else
+                -- With a known panel we can wait on its visibility in O(1).
+                if not (entered and known and not shown) then
+                    local view,issue=storageView(ctx,hud,shown and known or hud)
+                    if not view then return nil,issue end
+                    local page,why,partial=readStoragePage(view)
+                    if page then return page end
+                    reason=why
+                    if not entered and not partial and not shown then
+                        local tab,tabReason=menuControl(view,true)
+                        if tab then
+                            ctx.phase="opening Stands"
+                            if not clickStorage(token,tab,hud,"Stands") then
+                                if known then return waitForManualPage(ctx,hud) end
+                                return nil,"Stands tab obstructed"
+                            end
+                            entered=true
+                        elseif not opened and tabReason=="main menu not rendered" then
+                            local menu,menuReason=menuControl(view,false)
+                            if not menu then
+                                if known then return waitForManualPage(ctx,hud) end
+                                return nil,menuReason..". Open Stands manually before KEEP + STORE"
+                            end
+                            ctx.phase="opening MAIN MENU"
+                            if not clickStorage(token,menu,hud,"MAIN MENU") then
+                                if known then return waitForManualPage(ctx,hud) end
+                                return nil,"MAIN MENU obstructed"
+                            end
+                            opened=true
+                        else reason=tabReason end
+                    elseif not entered and attempt>=2 then
+                        return nil,reason
+                    end
                 end
             end
         elseif attempt>=2 then return nil,reason end
