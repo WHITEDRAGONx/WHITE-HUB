@@ -1,4 +1,4 @@
--- REVISION: 828d31470c9661f72f5f97a3b33f2e29aff17d75ea678055b2380507b018f946
+-- REVISION: 937069fa0f096dc18f84db13f4f25a84a5b142e75050f26c620d6fbc95fd44fb
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -3415,6 +3415,12 @@ end
 
 local function openStoragePage(ctx)
     local token=ctx.token
+    local modules=_G.WhiteHubModules
+    local ui=modules and modules.UI
+    if ui and type(ui.MinimizeForStorage)=="function" and ui:MinimizeForStorage() then
+        log("INFO","[StoreUI] Minimizing WHITE HUB before YBA menu")
+        if not waitActive(token,0.25) then return nil,"Stopped" end
+    end
     local opened,entered=false,false
     local reason="No unique active HUD"
     local pauses={0,0.15,0.35,0.5,0.75,1,1.25}
@@ -3437,8 +3443,9 @@ local function openStoragePage(ctx)
                     reason=why
                 elseif not entered and tab and rendered(tab,hud) then
                     ctx.phase="opening ToggleStands"
-                    if not clickStorage(token,tab,hud,"ToggleStands") then return waitForManualPage(ctx,hud) end
-                    entered=true
+                    -- A sliding panel can briefly cover the tab. Recheck on the
+                    -- next bounded pass only if no input was sent.
+                    entered=clickStorage(token,tab,hud,"ToggleStands")
                 elseif not entered and not opened then
                     ctx.phase="opening ToggleHUD"
                     if not menu or not clickStorage(token,menu,hud,"ToggleHUD") then return waitForManualPage(ctx,hud) end

@@ -1,4 +1,4 @@
--- REVISION: ea320c35cccfc21cc502e5586524373aa42ef9f7dad8225d3b28866207199e01
+-- REVISION: 3e9ef653c8c94984b16f9b6a7dd1e85dfcdc8c4e32ac274e072fcf1901aa9fc6
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -4266,6 +4266,13 @@ function UI:Create()
         end
     end
 
+    -- Use the same window state as the launcher and RightAlt.
+    UI.MinimizeForStorage=function()
+        if mainScreenGui~=ScreenGui or not ScreenGui.Parent then return false end
+        if isOpen then ToggleWindow(); return true end
+        return MainFrame.Visible
+    end
+
     ToggleBtn:SetAttribute("WhiteHubManualAudio",true)
     CloseButton:SetAttribute("WhiteHubManualAudio",true)
     ToggleBtn.MouseButton1Click:Connect(ToggleWindow)
@@ -4341,6 +4348,7 @@ function UI:Destroy()
         pcall(function() dropdownContainer:Destroy() end)
         dropdownContainer = nil
     end
+    UI.MinimizeForStorage=nil
     if mainScreenGui then
         pcall(function() mainScreenGui:Destroy() end)
         mainScreenGui = nil

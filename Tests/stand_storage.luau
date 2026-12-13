@@ -185,6 +185,9 @@ local function run(case,expected)
         move(first,hit,"TextLabel")
         if case=="native_duplicate" then node(list,"ImageButton","Slot1") end
     end
+    local coveredUntil=case=="native_hub" and math.huge or 0
+    local standPage=node(nil,"Frame","StandPage")
+    local transient=case=="native_sliding"
     local blocked=node(nil,"TextButton","Overlay")
     function gui:GetGuiObjectsAtPosition(x,y)
         if case=="broken_gui" then error("injected GUI error") end
@@ -196,6 +199,10 @@ local function run(case,expected)
                 while p and p~=hud do shown=shown and p.Visible; p=p.Parent end
                 if shown then table.insert(found,b) end
             end
+        end
+        if found[1]==tab and (now<coveredUntil or transient) then
+            table.insert(found,1,standPage)
+            transient=false
         end
         if case=="blocked" and found[1]==equip then table.insert(found,1,blocked) end
         return found
@@ -329,6 +336,13 @@ local function run(case,expected)
             coroutine.yield()
         end
     end
+    if case=="native_hub" then
+        globals.WhiteHubModules={UI={MinimizeForStorage=function()
+            if coveredUntil~=math.huge then return false end
+            coveredUntil=now+0.15
+            return true
+        end}}
+    end
     local swapShown=false
     if case:match("^dual_") then
         globals.WhiteHubModules={UI={ShowStandDecision=function(_,info,choose)
@@ -382,6 +396,8 @@ end
 run("dual_allow","1,1,1,1,1")
 run("dual_cancel","1,0,0,0,0")
 run("dual_remote","2,1,1,1,1")
+run("native_hub","2,1,1,1,1")
+run("native_sliding","2,1,1,1,1")
 run("native_pointer","2,1,1,1,1")
 run("native_locked","2,0,0,0,0")
 run("native_equip_locked","2,1,0,0,0")

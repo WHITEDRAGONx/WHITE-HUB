@@ -3236,6 +3236,13 @@ function UI:Create()
         end
     end
 
+    -- Use the same window state as the launcher and RightAlt.
+    UI.MinimizeForStorage=function()
+        if mainScreenGui~=ScreenGui or not ScreenGui.Parent then return false end
+        if isOpen then ToggleWindow(); return true end
+        return MainFrame.Visible
+    end
+
     ToggleBtn:SetAttribute("WhiteHubManualAudio",true)
     CloseButton:SetAttribute("WhiteHubManualAudio",true)
     ToggleBtn.MouseButton1Click:Connect(ToggleWindow)
@@ -3311,6 +3318,7 @@ function UI:Destroy()
         pcall(function() dropdownContainer:Destroy() end)
         dropdownContainer = nil
     end
+    UI.MinimizeForStorage=nil
     if mainScreenGui then
         pcall(function() mainScreenGui:Destroy() end)
         mainScreenGui = nil
