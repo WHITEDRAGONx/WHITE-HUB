@@ -24,6 +24,7 @@ local function loop(token, mode)
         log("WARN","[AutoMIH] "..tostring(reason).."; keeping Stand Farm ON and retrying in "..tostring(delay).."s")
     end
     local outcome
+    local authorizedDiscard=nil
     while active(token) do
         local ready, readyReason = prepareCharacter(token)
         if not active(token) then break end
@@ -323,12 +324,16 @@ local function loop(token, mode)
                     log("INFO",stoppedOn)
                     break
                 elseif decision=="discard" then
+                    -- Explicit DISCARD authorizes exactly one Rokakaka attempt
+                    -- for the same equipped Stand/skin. It does not disable
+                    -- A-tier+ protection for any future result.
+                    authorizedDiscard={stand=result.stand or stand,skin=shownSkin}
                     manualStorageCheckpoint=nil
                     manualStorageLastVerified=nil
                     outcome=nil
                     reason=nil
                     replace=true
-                    log("WARN","User chose DISCARD for "..tostring(result.stand).." + "..tostring(result.skin).."; proceeding with Rokakaka")
+                    log("WARN","User chose DISCARD for "..tostring(authorizedDiscard.stand).." + "..tostring(authorizedDiscard.skin).."; one-use Rokakaka removal authorized")
                 else
                     -- Missing UI, expired/failed remote prompt or a cancelled runtime must never discard a protected result.
                     outcome=result
@@ -360,23 +365,35 @@ local function loop(token, mode)
             if not stocked then stoppedOn = stockReason; log("WARN", stockReason); break end
             if changed then continue end
 
-            local ok, err = interact(token, "Rokakaka")
+            local ok, err = interact(token, "Rokakaka", nil, nil, authorizedDiscard)
             if not active(token) then break end
             if not ok then
                 if pending then
                     log("WARN", "Rokakaka action is still pending; waiting for authoritative result without duplicate use")
                     if not waitPendingResolution(token, err) then break end
                 else
+                    if authorizedDiscard then
+                        stoppedOn="DISCARD could not be completed safely: "..tostring(err).."; preserving the Stand and stopping to prevent repeated prompts"
+                        log("WARN",stoppedOn)
+                        break
+                    end
                     log("WARN", "Rokakaka preflight interrupted (" .. tostring(err) .. "); rechecking Stand/skin before retry")
                     task.wait(1)
                 end
                 if not active(token) then break end
+                if authorizedDiscard then break end
                 continue
             end
             if not awaitStand(token, "None", 12) then
                 if not active(token) then break end
+                if authorizedDiscard then
+                    stoppedOn="DISCARD Rokakaka result was not confirmed; preserving state and stopping without another prompt"
+                    log("WARN",stoppedOn)
+                    break
+                end
                 continue
             end
+            authorizedDiscard=nil
             if player.Character == char then
                 respawnFrom, preparedCharacter = char, nil
             else
