@@ -41,6 +41,44 @@ end
 
 
 
+function CombatFarm:GetRemoteTargetCatalog()
+    local quests = {}
+    local questOptions = {
+        "Officer Sam [Lvl. 1+]",
+        "Deputy Bertrude [Lvl. 10+]",
+        "Abbacchio's Partner [Lvl 15+]",
+        "Homeless Man Jill [Lvl. 15+]",
+        "Dracula [Lvl. 20+]",
+        "William Zeppeli [Lvl. 25+]",
+        "Doppio [Lvl. 30+]",
+        "Dio [Lvl. 35+]",
+        "Heaven Ascension DIO",
+    }
+    for _, name in ipairs(questOptions) do
+        local data = questInfo and questInfo[name]
+        if data and (data.special == nil or data.special == "DIO_HEAVEN") then
+            quests[#quests + 1] = name
+        end
+    end
+
+    -- Match the in-game NPC dropdown: only direct Living children with a Spawn marker.
+    local unique, npcs = {}, {}
+    local living = workspace:FindFirstChild("Living")
+    if living then
+        for _, object in ipairs(living:GetChildren()) do
+            local name = tostring(object.Name or "")
+            if object:FindFirstChild("Spawn") and name ~= "" and #name <= 80
+                and not name:find("[%c]") and not unique[name] then
+                unique[name] = true
+                npcs[#npcs + 1] = name
+            end
+        end
+    end
+    table.sort(npcs)
+    while #npcs > 25 do table.remove(npcs) end
+    return { quests = quests, npcs = npcs }
+end
+
 function CombatFarm:GetItemFarmIntent()
     if itemFarmPausedByCombat then
         return itemFarmWasEnabled == true
