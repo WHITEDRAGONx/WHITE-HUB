@@ -1,4 +1,4 @@
--- REVISION: f9b5fb57dbc6b4fcbf5392c576cb096f0ee0fd432d971967b114b7a62eb26deb
+-- REVISION: adadd95f88489e886532daea976dee12cef0cec681d9c6ca728bf6f7e2119af8
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1703,13 +1703,12 @@ function UI:ShowStandDecision(info, callback)
     screenGui.IgnoreGuiInset=true
     screenGui.Parent=PlayerGui
 
-    -- Compact square decision card: right edge, vertically centered.
-    -- No fullscreen backdrop, so gameplay remains visible and clickable.
+    -- Compact right-center decision card. Three stacked choices remain readable.
     local frame=Instance.new("Frame")
     frame.Name="StandDecision"
     frame.AnchorPoint=Vector2.new(1,0.5)
     frame.Position=UDim2.new(1,-12,0.5,0)
-    frame.Size=UDim2.new(0,208,0,218)
+    frame.Size=UDim2.new(0,208,0,260)
     frame.BackgroundColor3=THEME.PANEL
     frame.BorderSizePixel=0
     frame.Parent=screenGui
@@ -1786,33 +1785,25 @@ function UI:ShowStandDecision(info, callback)
         callback(value)
     end
 
-    local keep=Instance.new("TextButton")
-    keep.Name="Keep"
-    keep.Size=UDim2.new(0.5,-14,0,34)
-    keep.Position=UDim2.new(0,10,1,-44)
-    keep.BackgroundColor3=Color3.fromRGB(42,112,73)
-    keep.BorderSizePixel=0
-    keep.Text="KEEP"
-    keep.TextColor3=Color3.new(1,1,1)
-    keep.TextSize=11
-    keep.Font=Enum.Font.GothamBold
-    keep.Parent=frame
-    Instance.new("UICorner",keep).CornerRadius=UDim.new(0,7)
-    keep.MouseButton1Click:Connect(function() choose("keep") end)
+    local function makeChoice(name,label,top,color,value)
+        local button=Instance.new("TextButton")
+        button.Name=name
+        button.Size=UDim2.new(1,-20,0,26)
+        button.Position=UDim2.new(0,10,0,top)
+        button.BackgroundColor3=color
+        button.BorderSizePixel=0
+        button.Text=label
+        button.TextColor3=Color3.new(1,1,1)
+        button.TextSize=10
+        button.Font=Enum.Font.GothamBold
+        button.Parent=frame
+        Instance.new("UICorner",button).CornerRadius=UDim.new(0,7)
+        button.MouseButton1Click:Connect(function() choose(value) end)
+    end
 
-    local discard=Instance.new("TextButton")
-    discard.Name="Discard"
-    discard.Size=UDim2.new(0.5,-14,0,34)
-    discard.Position=UDim2.new(0.5,4,1,-44)
-    discard.BackgroundColor3=THEME.RED
-    discard.BorderSizePixel=0
-    discard.Text="DISCARD"
-    discard.TextColor3=Color3.new(1,1,1)
-    discard.TextSize=11
-    discard.Font=Enum.Font.GothamBold
-    discard.Parent=frame
-    Instance.new("UICorner",discard).CornerRadius=UDim.new(0,7)
-    discard.MouseButton1Click:Connect(function() choose("discard") end)
+    makeChoice("Keep","KEEP",164,Color3.fromRGB(42,112,73),"keep")
+    makeChoice("KeepStore","KEEP + STORE",194,THEME.GOLD_DARK,"keep_store")
+    makeChoice("Discard","DISCARD",224,THEME.RED,"discard")
     return true
 end
 
