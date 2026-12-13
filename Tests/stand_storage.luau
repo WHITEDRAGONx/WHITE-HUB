@@ -409,6 +409,9 @@ local function run(case,expected)
         elseif case=="keep_shiny" then
             assert(type(dm.slot_options)=="table" and #dm.slot_options==3,report)
             assert(dm.slot_options[1].slot=="Slot1" and dm.slot_options[1].skin=="Nocturne",report)
+        elseif case=="keep_shiny" then
+            assert(type(dm.slot_options)=="table" and #dm.slot_options==3,report)
+            assert(dm.slot_options[1].slot=="Slot1" and dm.slot_options[1].skin=="Nocturne",report)
         else
             assert(dm.target_slot=="Slot 1" and dm.occupied_stand=="Cream",report)
             assert(dm.occupied_skin==(case=="low" and "Nocturne" or "None"),report)
