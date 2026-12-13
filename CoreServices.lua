@@ -1,4 +1,4 @@
--- REVISION: 5e99734fc9a4ffaca955cfe1c3c98e87db3c48f5be83e8b63e60660bc04583e2
+-- REVISION: 067dfb1cabc0a14130d2005dee698213d3180d4eb4dd9daf942a0e39cfb7bed6
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1701,12 +1701,14 @@ local function applyRemoteControl(modules, payload, device)
         end
 
         local anyManagedMode = states.item or states.stand or states.prestige or states.quest or states.npc
+        local eventItemsEnabled = config:Get("EventItemsFarmEnabled") == true
+        if anyManagedMode then eventItemsEnabled = false end
         config:SetMany({
             StandFarmEnabled = states.stand,
             AutoPrestige = states.prestige and keepPrestige or false,
             QuestFarmEnabled = states.quest,
             NPCFarmEnabled = states.npc,
-            EventItemsFarmEnabled = anyManagedMode and false or (config:Get("EventItemsFarmEnabled") == true),
+            EventItemsFarmEnabled = eventItemsEnabled,
         })
 
         local itemSet, itemReason = combat:SetItemFarmIntent(states.item)
