@@ -639,13 +639,25 @@ local function readNative(ctx,hud,panel)
     local selected=unique(panel,"Currently_Selected")
     local equip=unique(panel,"Equip")
     local value=selected and unique(selected,"TextLabel")
-    if not list or not value or not value:IsA("TextLabel") or not rendered(value,hud)
-        or not equip or not equip:IsA("GuiButton") or not rendered(equip,hud) then
-        return nil,"Native selection or Equip control unavailable"
+    if not list or not visible(list,hud) then return nil,"ScrollingFrame missing, duplicated or hidden" end
+    -- Inspect the owned rows even if selection-dependent controls are still
+    -- hidden. Only the final, fresh read may authorize an Equip click.
+    local index,waiting
+    if not value or not value:IsA("TextLabel") then
+        return nil,"Currently_Selected.TextLabel missing or ambiguous"
+    elseif not rendered(value,hud) then
+        waiting="Currently_Selected.TextLabel hidden"
+    else
+        local label=labelOf(value):lower()
+        index=label=="equipped" and 0 or tonumber(label:match("^slot%s*([123])$"))
+        if not index then return nil,"Unconfirmed selection: "..label:sub(1,40) end
     end
-    local label=labelOf(value):lower()
-    local index=label=="equipped" and 0 or tonumber(label:match("^slot%s*([123])$"))
-    if not index then return nil,"Unconfirmed selection: "..label:sub(1,40) end
+    if not equip or not equip:IsA("GuiButton") then
+        return nil,"Equip button missing or ambiguous"
+    elseif not rendered(equip,hud) or not equip.Active or not equip.Interactable then
+        waiting=waiting or "Equip hidden or disabled"
+        equip=nil
+    end
     local rows={}
     for i=0,3 do
         local key=i==0 and "Equipped" or "Slot"..i
@@ -661,7 +673,7 @@ local function readNative(ctx,hud,panel)
         if not last or last>=#raw then return nil,"Incomplete "..key.." label: "..raw:sub(1,70) end
         rows[i]={button=button,label=text,value=raw:sub(last+1)}
     end
-    return {rows=rows,selection=index,equip=equip,hud=hud,panel=panel,native=true}
+    return {rows=rows,selection=index,equip=equip,hud=hud,panel=panel,native=true,waiting=waiting}
 end
 
 local function nativeLayout(panel)
@@ -715,6 +727,8 @@ local function openStoragePage(ctx)
         if hud then
             local known=nativePage(hud)
             local shown=known and visible(known,hud)
+            local owned=known and known:FindFirstChild("ScrollingFrame")
+            if owned and not visible(owned,hud) then shown=false end
             local main=hud:FindFirstChild("Main")
             local tab=main and unique(main,"ToggleStands")
             local menu=main and unique(main,"ToggleHUD")
@@ -771,7 +785,7 @@ local function openStoragePage(ctx)
     end
     local hud=liveHUD()
     local panel=hud and nativePage(hud)
-    if panel and not visible(panel,hud) then return waitForManualPage(ctx,hud) end
+    if panel and (not visible(panel,hud) or reason:find("ScrollingFrame",1,true)) then return waitForManualPage(ctx,hud) end
     return nil,reason
 end
 
@@ -894,7 +908,7 @@ local function readyToEquip(ctx,char,result,page,chosen)
         return nil,"Protected result or slot skin changed"
     end
     local fresh=refreshPage(ctx,page)
-    if not sameRows(page,fresh) or fresh.selection~=chosen.index then
+    if not sameRows(page,fresh) or fresh.waiting or not fresh.equip or fresh.selection~=chosen.index then
         return nil,"Slot list or Currently Selected changed before Equip Stand"
     end
     return fresh
@@ -982,16 +996,18 @@ local function storeResult(ctx,result,approval)
     end
 
     ctx.phase="selecting "..chosen.display
-    if fresh.selection~=chosen.index then
-        if not clickStorage(token,fresh.rows[chosen.index].button,hud,chosen.display) then
+    if fresh.waiting then log("INFO","[StoreUI] "..fresh.waiting.."; checking selected row") end
+    if fresh.selection~=chosen.index or fresh.waiting then
+        if fresh.selection~=chosen.index and not clickStorage(token,fresh.rows[chosen.index].button,hud,chosen.display) then
             return false,"Could not click "..chosen.display
         end
         for _,delay in ipairs({0.1,0.2,0.4,0.8,1.5}) do
             if not waitActive(token,delay) then return false,"Stopped" end
             fresh=refreshPage(ctx,page)
-            if fresh and fresh.selection==chosen.index then break end
+            if fresh and not fresh.waiting and fresh.selection==chosen.index then break end
         end
     end
+    if fresh and fresh.waiting then return false,fresh.waiting.." after selecting "..chosen.display end
     if not fresh or fresh.selection~=chosen.index then return false,"Currently Selected did not confirm "..chosen.display end
     ctx.phase="checking selection"
     local verified,checkReason=readyToEquip(ctx,char,result,page,chosen)

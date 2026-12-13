@@ -105,6 +105,7 @@ local function run(case,expected)
     local choice=node(panel,"TextLabel","Value","EQUIPPED",200,40)
     local equip=node(page,"TextButton","Swap","Equip Stand",200,70)
     local function selectSlot(index)
+        if case=="native_delayed" then choice.Visible=true; equip.Visible=true end
         selects=selects+1
         selected=index
         if case~="missed" then choice.Text="SLOT "..index end
@@ -288,6 +289,9 @@ local function run(case,expected)
         if case=="changed" then first.Text="SLOT 1: Beach Boy" end
         if case=="free_now" then second.Text="SLOT 2: None"; skins.Slot2="None" end
         if case=="new_skin" then skins.Stand="Magellan" end
+        if case=="native_delayed" then choice.Visible=false; equip.Visible=false end
+        if case=="native_no_equip" then equip.Visible=false end
+        if case=="native_no_selection" then choice.Visible=false end
         return "replace_slot","claimed"
     end
     local globals={}
@@ -351,6 +355,9 @@ local function run(case,expected)
 end
 -- Expected counts: decision requests, row clicks, Equip clicks, Rokakakas, next rolls.
 run("native","2,1,1,1,1")
+run("native_delayed","2,1,1,1,1")
+run("native_no_equip","2,1,0,0,0")
+run("native_no_selection","2,1,0,0,0")
 run("native_duplicate","1,0,0,0,0")
 run("no_opener","1,0,0,0,0")
 run("manual_open","2,1,1,1,1")
