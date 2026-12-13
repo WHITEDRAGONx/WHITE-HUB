@@ -1,4 +1,4 @@
--- REVISION: 13512b0915e2c3788aaf494e148af0afd28ce952376282276a351d14d0151453
+-- REVISION: a24d775d252540440cbdbaab06d404605f735e386a06f847f86c23e1072c0c8e
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2246,7 +2246,7 @@ local function loop(token, mode)
                             reason=result.kind=="target_found" and "Selected target" or
                                 (result.any_shiny and "Keep Any Shiny" or "Keep Valuable Skin")
                         },function(choice)
-                            if decision==nil and (choice=="keep" or choice=="discard") then
+                            if decision==nil and (choice=="keep" or choice=="keep_store" or choice=="discard") then
                                 decision=choice
                                 decisionSource="local"
                             end
@@ -2255,10 +2255,10 @@ local function loop(token, mode)
                 end
 
                 if promptOk or remoteDecision then
-                    status="Stand Farm waiting for KEEP or DISCARD"
+                    status="Stand Farm waiting for KEEP, KEEP + STORE or DISCARD"
                     log("INFO",remoteDecision
-                        and "Protected Stand/skin found; waiting for in-game or private Discord KEEP/DISCARD"
-                        or "Stand/skin matched a protected condition; waiting for in-game KEEP or DISCARD")
+                        and "Protected Stand/skin found; waiting for in-game or private Discord KEEP / KEEP + STORE / DISCARD"
+                        or "Stand/skin matched a protected condition; waiting for in-game KEEP / KEEP + STORE / DISCARD")
                     local nextRemotePollAt=0
                     while active(token) and decision==nil do
                         task.wait(0.1)
@@ -2272,7 +2272,7 @@ local function loop(token, mode)
                                 remoteDecision,
                                 remoteRunToken
                             )
-                            if pollOk and (action=="keep" or action=="discard") then
+                            if pollOk and (action=="keep" or action=="keep_store" or action=="discard") then
                                 decision=action
                                 decisionSource="discord"
                                 if ui and type(ui.CloseStandDecision)=="function" then
@@ -2297,6 +2297,92 @@ local function loop(token, mode)
                     outcome=result
                     stoppedOn="Stand kept by user: "..tostring(result.stand).." + "..tostring(result.skin)
                     log("INFO",stoppedOn)
+                    break
+                elseif decision=="keep_store" then
+                    local storeResult={
+                        stand=result.stand or stand,
+                        skin=shownSkin,
+                    }
+                    local stored,storeReason,slotInfo,needsApproval=StandFarm:StoreProtectedStand(token,storeResult,nil)
+                    if not stored and needsApproval and slotInfo then
+                        if not webhook or type(webhook.CreateRemoteDecision)~="function"
+                            or type(webhook.PollRemoteDecision)~="function" then
+                            storeReason="The chosen slot is occupied; a linked Discord DM is required to approve the swap. The current Stand remains equipped."
+                            stored=false
+                        else
+                            local guidOk,approvalRunToken=pcall(function()
+                                return game:GetService("HttpService"):GenerateGUID(false)
+                            end)
+                            local approvalId=nil
+                            if guidOk and type(approvalRunToken)=="string" then
+                                local createOk,approval=pcall(webhook.CreateRemoteDecision,webhook,{
+                                    run_token=approvalRunToken,
+                                    decision_type="overwrite",
+                                    target_slot=slotInfo.display,
+                                    occupied_stand=slotInfo.stand,
+                                    occupied_skin=slotInfo.skin,
+                                    stand_name=storeResult.stand,
+                                    skin_name=storeResult.skin,
+                                    tier=tier,
+                                    points=points,
+                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped; it is not deleted.",
+                                })
+                                if createOk and type(approval)=="table"
+                                    and type(approval.decision_id)=="string" then
+                                    approvalId=approval.decision_id
+                                end
+                            end
+
+                            local approvalAction=nil
+                            if approvalId and approvalRunToken then
+                                log("INFO","Slot "..tostring(slotInfo.display).." is occupied; waiting for a second private Discord approval before swapping")
+                                local nextApprovalPollAt=0
+                                while active(token) and approvalAction==nil do
+                                    task.wait(0.1)
+                                    if os.clock()>=nextApprovalPollAt then
+                                        nextApprovalPollAt=os.clock()+2
+                                        local pollOk,action,remoteState=pcall(
+                                            webhook.PollRemoteDecision,
+                                            webhook,
+                                            approvalId,
+                                            approvalRunToken
+                                        )
+                                        if pollOk and (action=="replace_slot" or action=="cancel_store") then
+                                            approvalAction=action
+                                            log("INFO","Private Discord slot approval received: "..action:upper())
+                                        elseif pollOk and (remoteState=="expired" or remoteState=="unauthorized"
+                                            or remoteState=="missing" or remoteState=="unlinked"
+                                            or remoteState=="already_claimed") then
+                                            approvalAction="cancel_store"
+                                            storeReason="Slot swap approval is no longer available ("..tostring(remoteState).."); the protected Stand remains equipped"
+                                        end
+                                    end
+                                end
+                            else
+                                storeReason="Could not create the second Discord slot-approval message; the protected Stand remains equipped"
+                            end
+
+                            if approvalAction=="replace_slot" and active(token) then
+                                stored,storeReason=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
+                            else
+                                stored=false
+                                storeReason=storeReason or "Slot swap was cancelled; the protected Stand remains equipped"
+                            end
+                        end
+                    end
+
+                    if stored then
+                        outcome=nil
+                        reason=nil
+                        stoppedOn=nil
+                        manualStorageCheckpoint=nil
+                        log("INFO","KEEP + STORE confirmed: "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." saved in "..tostring(slotInfo and slotInfo.display or "an empty slot").."; Stand Farm resumes")
+                        continue
+                    end
+
+                    outcome=result
+                    stoppedOn="KEEP + STORE was not completed; preserving equipped result: "..tostring(storeReason)
+                    log("WARN",stoppedOn)
                     break
                 elseif decision=="discard" then
                     -- Explicit DISCARD authorizes exactly one Rokakaka attempt
@@ -2800,6 +2886,344 @@ function StandFarm:ConfirmManualStorage(slotLabel)
     log("INFO", message)
     notifyStorageWebhook("manual_storage_verified", checkpoint, verifiedSlot)
     return finish(true, message)
+end
+
+
+-- Store the exact protected result through YBA's rendered Stands menu.
+-- Occupied slots are swapped (the old stored Stand becomes equipped), never silently deleted.
+function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
+    if type(result)~="table" or type(result.stand)~="string" or type(result.skin)~="string" then
+        return false,"Invalid protected Stand data"
+    end
+    if not active(token) then return false,"Stand Farm stopped" end
+    if manualStorageBusy then return false,"Storage operation already running" end
+    if interactionBusy or pending or callbackInFlight>0 or skillInFlight>0
+        or restockInFlight>0 or hopInFlight>0 or awaitingTransfer then
+        return false,"Another Stand Farm action is unresolved; storage was not started"
+    end
+
+    manualStorageBusy=true
+    local function finish(ok,message,slot,needsApproval)
+        manualStorageBusy=false
+        if not ok then log("WARN",message) end
+        return ok,message,slot,needsApproval==true
+    end
+
+    local char=getCharacter()
+    if not char or player.Character~=char or readStand()~=result.stand then
+        return finish(false,"Protected Stand changed before storage; nothing was clicked")
+    end
+    local currentSkin,skinReason=getSkin(char,token)
+    if not currentSkin or currentSkin~=result.skin then
+        return finish(false,skinReason or "Protected skin no longer matches; storage cancelled")
+    end
+
+    local playerGui=player and player:FindFirstChild("PlayerGui")
+    local hud=playerGui and playerGui:FindFirstChild("HUD")
+    local main=hud and hud:FindFirstChild("Main")
+    local frames=main and main:FindFirstChild("Frames")
+    local standsFrame=frames and frames:FindFirstChild("Stands")
+    if not hud or not main or not frames or not standsFrame then
+        return finish(false,"YBA Stands menu was not found at HUD.Main.Frames.Stands; storage was not attempted")
+    end
+
+    local function clean(value)
+        return tostring(value or ""):lower():gsub("[^%w%s]"," "):gsub("%s+"," "):match("^%s*(.-)%s*$")
+    end
+    local function textBlob(object)
+        if not object then return "" end
+        local parts={}
+        if object:IsA("TextButton") or object:IsA("TextLabel") or object:IsA("TextBox") then
+            if object.Text and object.Text~="" then parts[#parts+1]=object.Text end
+        end
+        for _,child in ipairs(object:GetDescendants()) do
+            if child:IsA("TextButton") or child:IsA("TextLabel") or child:IsA("TextBox") then
+                if child.Text and child.Text~="" then parts[#parts+1]=child.Text end
+            end
+        end
+        return table.concat(parts," ")
+    end
+    local function findButton(root,phrase)
+        local target=clean(phrase)
+        local exact,partial={},{}
+        for _,object in ipairs(root:GetDescendants()) do
+            if object:IsA("GuiButton") then
+                local name=clean(object.Name)
+                local body=clean(textBlob(object))
+                if name==target or body==target then
+                    exact[#exact+1]=object
+                elseif body:find(target,1,true) then
+                    partial[#partial+1]=object
+                end
+            end
+        end
+        if #exact==1 then return exact[1] end
+        if #exact>1 then return nil,"ambiguous button: "..phrase end
+        if #partial==1 then return partial[1] end
+        if #partial>1 then return nil,"ambiguous button: "..phrase end
+        return nil,"button not found: "..phrase
+    end
+    local function activateButton(button)
+        if not button or not button.Parent then return false,"button disappeared" end
+        local signalOk,signal=pcall(function() return button.MouseButton1Click end)
+        if signalOk and signal and type(getconnections)=="function" then
+            local inspectOk,connections=pcall(getconnections,signal)
+            if inspectOk and type(connections)=="table" then
+                local eligible={}
+                for _,connection in pairs(connections) do
+                    local enabled,connected,fire
+                    pcall(function() enabled=connection.Enabled;connected=connection.Connected;fire=connection.Fire end)
+                    if enabled~=false and connected~=false and type(fire)=="function" then
+                        eligible[#eligible+1]=connection
+                    end
+                end
+                if #eligible==1 then
+                    local fired=pcall(function() eligible[1]:Fire() end)
+                    if fired then task.wait(0.25);return true,"connection-fire" end
+                end
+            end
+        end
+        if visible(button,hud) and clickButton(token,button,hud) then
+            task.wait(0.25)
+            return true,"rendered-input"
+        end
+        return false,"button has no unique safe click route"
+    end
+    local function waitForVisible(object,seconds)
+        local deadline=os.clock()+(seconds or 4)
+        repeat
+            if not active(token) then return false end
+            if object and visible(object,hud) then return true end
+            task.wait(0.1)
+        until os.clock()>=deadline
+        return object and visible(object,hud) or false
+    end
+
+    -- Open the native menu only when the Stands page is not already visible.
+    if not visible(standsFrame,hud) then
+        local menuButton=findButton(main,"Menu")
+        if menuButton and visible(menuButton,hud) then
+            activateButton(menuButton)
+            task.wait(0.25)
+        end
+        local standsButton,standsButtonReason=findButton(main,"Stands")
+        if not standsButton then
+            return finish(false,"Could not identify the native Stands tab ("..tostring(standsButtonReason)..")")
+        end
+        local clicked,clickReason=activateButton(standsButton)
+        if not clicked or not waitForVisible(standsFrame,5) then
+            return finish(false,"Could not open the native Stands page: "..tostring(clickReason))
+        end
+    end
+
+    local function slotButtonFor(index)
+        local wanted="slot "..tostring(index)
+        local matches={}
+        for _,object in ipairs(standsFrame:GetDescendants()) do
+            if object:IsA("GuiButton") then
+                local body=clean(textBlob(object))
+                local name=clean(object.Name)
+                local hasSlot=body:find(wanted,1,true)~=nil
+                    or name==("slot"..tostring(index)) or name==wanted
+                if hasSlot and not body:find("purchase new slot",1,true)
+                    and not body:find("unlock",1,true) then
+                    matches[#matches+1]=object
+                end
+            end
+        end
+        if #matches==1 then return matches[1] end
+        if #matches>1 then
+            -- Prefer the button whose own name or label is the slot identifier,
+            -- not an ancestor action which happens to mention the slot.
+            local exact={}
+            for _,button in ipairs(matches) do
+                local name=clean(button.Name)
+                local body=clean(textBlob(button))
+                if name==("slot"..tostring(index)) or name==wanted
+                    or body:match("^"..wanted..":") or body==wanted then
+                    exact[#exact+1]=button
+                end
+            end
+            if #exact==1 then return exact[1] end
+        end
+        return nil
+    end
+
+    local slots={}
+    for index=1,3 do
+        local button=slotButtonFor(index)
+        if button then
+            local charNow=getCharacter()
+            if not charNow or player.Character~=charNow then
+                return finish(false,"Character changed while reading storage slots")
+            end
+            local storedSkin,slotReason=getSkinAt(charNow,"Slot"..tostring(index),token)
+            if not storedSkin then
+                return finish(false,slotReason or ("Could not verify Slot "..tostring(index)))
+            end
+            local rowText=textBlob(button)
+            local parent=button.Parent
+            if parent and parent~=standsFrame and #rowText<100 then
+                rowText=rowText.." "..textBlob(parent)
+            end
+            local normalized=clean(rowText)
+            local locked=normalized:find("locked",1,true) or normalized:find("unlock",1,true)
+                or normalized:find("purchase",1,true)
+            if not locked then
+                local explicitlyEmpty=normalized:find("empty",1,true)~=nil
+                    or normalized:match("slot %d+%s*:%s*none")~=nil
+                    or normalized:match("slot %d+%s+none")~=nil
+                local contentAfterSlot=normalized:gsub("slot "..tostring(index),"",1)
+                    :gsub("^%s*:%s*",""):gsub("^%s+","")
+                local hasName=contentAfterSlot~="" and contentAfterSlot~="none"
+                    and not contentAfterSlot:find("equipped",1,true)
+                    and not contentAfterSlot:find("empty",1,true)
+                local occupied=(storedSkin~="None") or (not explicitlyEmpty and hasName)
+                local isEmpty=explicitlyEmpty or (not occupied and storedSkin=="None")
+                local slotStand=nil
+                if storedSkin~="None" and catalog and type(catalog.GetStandForSkin)=="function" then
+                    local mapOk,mapped=pcall(catalog.GetStandForSkin,catalog,storedSkin)
+                    if mapOk and type(mapped)=="string" then slotStand=mapped end
+                elseif occupied then
+                    slotStand=contentAfterSlot:sub(1,100)
+                end
+                local tierInfo=nil
+                local valuable=false
+                if occupied and storedSkin~="None" then
+                    if catalog and type(catalog.GetSkinInfo)=="function" then
+                        local infoOk,info=pcall(catalog.GetSkinInfo,catalog,storedSkin,slotStand)
+                        if infoOk and type(info)=="table" then tierInfo=info end
+                    end
+                    valuable=valuableSkinClass(storedSkin,slotStand)==true
+                        or (tierInfo and tonumber(tierInfo.totalPoints) and tonumber(tierInfo.totalPoints)>=925) or false
+                end
+                slots[#slots+1]={
+                    index=index,slot="Slot"..tostring(index),display="Slot "..tostring(index),
+                    button=button,skin=storedSkin,stand=slotStand,text=rowText,
+                    occupied=occupied==true,empty=isEmpty==true,valuable=valuable==true,
+                    tier=tierInfo and tierInfo.tier or "Unranked",
+                    points=tierInfo and tonumber(tierInfo.totalPoints) or nil,
+                }
+            end
+        end
+    end
+
+    if #slots==0 then
+        return finish(false,"No unlocked Slot 1–3 could be identified in the Stands menu")
+    end
+    table.sort(slots,function(a,b)
+        if a.empty~=b.empty then return a.empty end
+        return a.index<b.index
+    end)
+    local chosen=nil
+    if authorizedSlot then
+        for _,slot in ipairs(slots) do
+            if slot.slot==authorizedSlot.slot then chosen=slot;break end
+        end
+        if not chosen or chosen.empty or not chosen.occupied or chosen.valuable
+            or chosen.skin~=authorizedSlot.skin or tostring(chosen.stand or "")~=tostring(authorizedSlot.stand or "") then
+            return finish(false,"Approved slot contents changed; no swap was performed")
+        end
+    else
+        for _,slot in ipairs(slots) do
+            if slot.empty then chosen=slot;break end
+        end
+        if not chosen then
+            for _,slot in ipairs(slots) do
+                if slot.occupied and not slot.valuable then chosen=slot;break end
+            end
+        end
+    end
+    if not chosen then
+        return finish(false,"No empty or confirmed non-valuable storage slot is available")
+    end
+
+    if chosen.occupied and not authorizedSlot then
+        local publicInfo={
+            slot=chosen.slot,display=chosen.display,skin=chosen.skin,
+            stand=chosen.stand or "Unknown Stand",tier=chosen.tier,
+            points=chosen.points,occupied=true,
+        }
+        return finish(false,"Selected "..chosen.display.." is occupied; Discord approval is required before swapping",publicInfo,true)
+    end
+
+    local currentChar=getCharacter()
+    if not currentChar or player.Character~=currentChar or readStand()~=result.stand then
+        return finish(false,"Protected Stand changed before selecting the storage slot")
+    end
+    local verifySkin,verifyReason=getSkin(currentChar,token)
+    if verifySkin~=result.skin then
+        return finish(false,verifyReason or "Protected skin changed before storage selection")
+    end
+
+    local freshButton=slotButtonFor(chosen.index)
+    if not freshButton then return finish(false,"The selected slot button disappeared") end
+    local selected,selectReason=activateButton(freshButton)
+    if not selected then return finish(false,"Could not select "..chosen.display..": "..tostring(selectReason)) end
+
+    local equipButton,equipReason=findButton(standsFrame,"Equip Stand")
+    if not equipButton then
+        equipButton,equipReason=findButton(standsFrame,"Equip Selected Stand")
+    end
+    if not equipButton then
+        return finish(false,"The selected slot is visible but YBA's Equip Stand button was not found: "..tostring(equipReason))
+    end
+    if not visible(equipButton,hud) then
+        return finish(false,"Equip Stand is not visible for the selected slot; no action was sent")
+    end
+    if readStand()~=result.stand or getCharacter()~=currentChar then
+        return finish(false,"Stand/Character changed before Equip Stand; no action was sent")
+    end
+
+    local equipped,equipClickReason=activateButton(equipButton)
+    if not equipped then
+        return finish(false,"Could not activate Equip Stand: "..tostring(equipClickReason))
+    end
+
+    local deadline=os.clock()+12
+    local verified=false
+    local lastReadReason=nil
+    while active(token) and os.clock()<deadline do
+        local liveChar=getCharacter()
+        if liveChar and player.Character==liveChar then
+            local liveSlotSkin,readReason=getSkinAt(liveChar,chosen.slot,token)
+            if not liveSlotSkin then
+                lastReadReason=readReason
+            else
+                local liveStand=readStand()
+                local slotUiText=""
+                local liveSlotButton=slotButtonFor(chosen.index)
+                if liveSlotButton then slotUiText=clean(textBlob(liveSlotButton)) end
+                local slotContainsResult=liveSlotSkin==result.skin
+                if result.skin=="None" then
+                    slotContainsResult=slotUiText:find(clean(result.stand),1,true)~=nil
+                end
+                if slotContainsResult and liveStand~=result.stand then
+                    verified=true
+                    break
+                end
+            end
+        end
+        task.wait(0.3)
+    end
+    if not verified then
+        return finish(false,"YBA did not confirm "..result.stand.." + "..result.skin.." in "..chosen.display
+            .."; preserving the result and not retrying automatically. "..tostring(lastReadReason or ""))
+    end
+
+    local checkpoint=manualStorageCheckpoint or {
+        stand=result.stand,skin=result.skin,createdAt=os.time(),
+    }
+    manualStorageCheckpoint=nil
+    manualStorageLastVerified={
+        stand=result.stand,skin=result.skin,slot=chosen.display,verifiedAt=os.time(),
+        swapped=chosen.occupied==true,
+    }
+    local message=("Storage verified: %s + %s is now in %s%s.")
+        :format(result.stand,result.skin,chosen.display,
+            chosen.occupied and " (previous slot Stand was swapped into the equipped position)" or "")
+    log("INFO",message)
+    return finish(true,message,chosen,false)
 end
 
 function StandFarm:GetResumeSupport()
