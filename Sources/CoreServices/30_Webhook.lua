@@ -10,6 +10,8 @@ local Players     = game:GetService("Players")
 local Player      = Players.LocalPlayer
 
 local Webhook = {}
+local startPresence, rejected
+local generation = 0
 local _config = nil
 local _runtimeLog = nil
 local _skinCatalog = nil
@@ -22,10 +24,12 @@ function Webhook:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
     _skinCatalog = Modules.GameCatalog
     _candyInventory = Modules.Inventory
+    startPresence(Modules)
     if startCandyWatch then pcall(startCandyWatch) end
 end
 
 function Webhook:Destroy()
+    generation = generation + 1
     if stopCandyWatch then pcall(stopCandyWatch) end
     _skinCatalog = nil
     _candyInventory = nil
@@ -325,7 +329,12 @@ end
 
 -- ===== WHITE HUB Remote Control (per-installation Discord link) =====
 local REMOTE_CONTROL_BASE = "https://white-hub-remote.romeugomesmoreira.workers.dev"
-local REMOTE_DEVICE_FILE = "WHITE_HUB_REMOTE_DEVICE.json"
+local accountId = tostring(Player.UserId)
+local REMOTE_DEVICE_FILE = "WHITE_HUB_REMOTE_DEVICE_" .. accountId .. ".json"
+local function belongs(d)
+    return type(d) == "table" and tostring(d.roblox_id) == accountId
+        and type(d.device_id) == "string" and d.device_id ~= rejected
+end
 
 local function remoteEnvironment()
     local ok, value = pcall(function()
@@ -338,8 +347,8 @@ end
 
 local function remoteDeviceFromStorage()
     local env = remoteEnvironment()
-    local cached = rawget(env, "__WhiteHubRemoteDevice")
-    if type(cached) == "table" and type(cached.access_token) == "string"
+    local cached = rawget(env, "__WhiteHubRemoteDevice_" .. accountId)
+    if belongs(cached) and type(cached.access_token) == "string"
         and #cached.access_token >= 32 then
         return cached
     end
@@ -352,11 +361,11 @@ local function remoteDeviceFromStorage()
                 local decodeOk, device = pcall(function()
                     return HttpService:JSONDecode(storedText)
                 end)
-                if decodeOk and type(device) == "table"
+                if decodeOk and belongs(device)
                     and type(device.access_token) == "string"
                     and #device.access_token >= 32 then
-                    rawset(env, "__WhiteHubRemoteDevice", device)
-                    rawset(env, "__WhiteHubRemoteDevicePersistent", true)
+                    rawset(env, "__WhiteHubRemoteDevice_" .. accountId, device)
+                    rawset(env, "__WhiteHubRemoteDevicePersistent_" .. accountId, true)
                     return device
                 end
             end
@@ -367,8 +376,8 @@ end
 
 local function saveRemoteDevice(device)
     local env = remoteEnvironment()
-    rawset(env, "__WhiteHubRemoteDevice", device)
-    rawset(env, "__WhiteHubRemoteDevicePersistent", false)
+    rawset(env, "__WhiteHubRemoteDevice_" .. accountId, device)
+    rawset(env, "__WhiteHubRemoteDevicePersistent_" .. accountId, false)
 
     if type(writefile) == "function" then
         local encodeOk, encoded = pcall(function()
@@ -377,7 +386,7 @@ local function saveRemoteDevice(device)
         if encodeOk and type(encoded) == "string" then
             local writeOk = pcall(writefile, REMOTE_DEVICE_FILE, encoded)
             if writeOk then
-                rawset(env, "__WhiteHubRemoteDevicePersistent", true)
+                rawset(env, "__WhiteHubRemoteDevicePersistent_" .. accountId, true)
                 return true
             end
         end
@@ -429,15 +438,90 @@ local function remoteApiRequest(method, path, accessToken, payload)
     return statusCode, decoded, nil
 end
 
+startPresence = function(modules)
+    generation = generation + 1
+    local epoch = generation
+    local runtime = tostring((_runtimeLog and _runtimeLog.RuntimeId) or HttpService:GenerateGUID(false))
+    local function snapshot()
+        local result = {}
+        local function read(key, module)
+            if module then
+                local ok, value = pcall(module.IsRunning, module)
+                if ok then result[key] = value == true end
+            end
+        end
+        read("item", modules.Farm)
+        read("stand", modules.StandFarm)
+        local combat = modules.CombatFarm
+        if combat then
+            local ok, active, mode = pcall(combat.IsRunning, combat)
+            if ok then
+                result.quest = active == true and mode == "Quest"
+                result.npc = active == true and mode == "NPC"
+            end
+        end
+        local prestige = modules.AutoPrestigeRuntime
+        if prestige then
+            local ok, state = pcall(prestige.GetStatus, prestige)
+            if ok and state then result.prestige = state.running == true end
+        end
+        return result
+    end
+    task.spawn(function()
+        local delay = 5
+        while generation == epoch do
+            local ok, interval = pcall(function()
+                local d = remoteDeviceFromStorage()
+                if not d then return 10 end
+                local code, data = remoteApiRequest("POST", "/api/devices/heartbeat", d.access_token, {
+                    device_id=d.device_id, roblox_id=accountId, username=Player.Name,
+                    runtime=runtime, place=tostring(game.PlaceId), job=tostring(game.JobId),
+                    label=d.label, timestamp=os.time(), connected=true, states=snapshot()
+                })
+                if generation ~= epoch then return 60 end
+                if code == 401 or code == 409 then
+                    rejected = d.device_id
+                    log("WARN","Discord installation inactive. Use /link to reconnect.")
+                    return 10
+                end
+                if code == 200 and data and data.ok then
+                    return math.clamp(tonumber(data.interval) or 30, 15, 120)
+                end
+                return nil
+            end)
+            delay = ok and interval or math.min(120, delay * 2)
+            task.wait(delay)
+        end
+    end)
+end
+
+-- Legacy credentials require explicit consent for one account and device.
+-- Never submit them to the registry or copy them to a new identity.
+local function decisionDevice()
+    local current = remoteDeviceFromStorage()
+    if current or rejected then return current end
+    local consent = rawget(remoteEnvironment(), "WhiteHubLegacyDecision")
+    if type(consent) ~= "table" or tostring(consent.userId) ~= accountId
+        or type(consent.deviceId) ~= "string" or consent.deviceId == "" then return nil end
+    local ok, old = pcall(function()
+        return HttpService:JSONDecode(readfile("WHITE_HUB_REMOTE_DEVICE.json"))
+    end)
+    if ok and type(old) == "table" and old.device_id == consent.deviceId
+        and (not old.roblox_id or tostring(old.roblox_id) == accountId)
+        and type(old.access_token) == "string" and #old.access_token >= 32 then
+        return old
+    end
+end
+
 function Webhook:GetRemoteDeviceStatus()
-    local device = remoteDeviceFromStorage()
+    local device = decisionDevice()
     if not device then return {linked = false} end
     local env = remoteEnvironment()
     return {
         linked = true,
         device_id = tostring(device.device_id or ""),
         label = tostring(device.label or "WHITE HUB device"),
-        persistent = rawget(env, "__WhiteHubRemoteDevicePersistent") == true,
+        persistent = rawget(env, "__WhiteHubRemoteDevicePersistent_" .. accountId) == true,
     }
 end
 
@@ -452,7 +536,7 @@ function Webhook:LinkRemoteDevice(code, label)
         "/api/link/claim",
         nil,
         {
-            code = code,
+            code = code, roblox_id = accountId, username = Player.Name,
             label = tostring(label or ("WHITE HUB / " .. Player.Name)):sub(1, 80),
         }
     )
@@ -467,7 +551,7 @@ function Webhook:LinkRemoteDevice(code, label)
     end
 
     local device = {
-        device_id = data.device_id,
+        device_id = data.device_id, roblox_id = accountId,
         access_token = data.access_token,
         label = tostring(label or "WHITE HUB device"):sub(1, 80),
         linked_at = os.time(),
@@ -484,7 +568,7 @@ end
 
 function Webhook:CreateRemoteDecision(info)
     if type(info) ~= "table" then return nil, "Invalid decision data" end
-    local device = remoteDeviceFromStorage()
+    local device = decisionDevice()
     if not device then return nil, "No Discord account linked to this installation" end
 
     local runToken = tostring(info.run_token or "")
@@ -551,7 +635,7 @@ function Webhook:CreateRemoteDecision(info)
 end
 
 function Webhook:PollRemoteDecision(decisionId, runToken)
-    local device = remoteDeviceFromStorage()
+    local device = decisionDevice()
     if not device then return nil, "unlinked" end
     decisionId = tostring(decisionId or "")
     runToken = tostring(runToken or "")
@@ -595,7 +679,7 @@ function Webhook:PollRemoteDecision(decisionId, runToken)
 end
 
 function Webhook:CancelRemoteDecision(decisionId, runToken)
-    local device = remoteDeviceFromStorage()
+    local device = decisionDevice()
     if not device then return false, "unlinked" end
     decisionId = tostring(decisionId or "")
     runToken = tostring(runToken or "")
@@ -616,4 +700,3 @@ end
 Bundle.Webhook = Webhook
 
 end
-
