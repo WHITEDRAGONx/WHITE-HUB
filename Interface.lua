@@ -1,4 +1,4 @@
--- REVISION: 3e9ef653c8c94984b16f9b6a7dd1e85dfcdc8c4e32ac274e072fcf1901aa9fc6
+-- REVISION: 04e73200ed6ffe3810d7e20258c07602c031fb0bc2ecb7ee49fd565a7c9015e7
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1703,7 +1703,6 @@ function UI:ShowStandDecision(info, callback)
     screenGui.IgnoreGuiInset=true
     screenGui.Parent=PlayerGui
 
-    -- Compact right-center decision card. Three stacked choices remain readable.
     local frame=Instance.new("Frame")
     frame.Name="StandDecision"
     frame.AnchorPoint=Vector2.new(1,0.5)
@@ -1756,7 +1755,7 @@ function UI:ShowStandDecision(info, callback)
     details.Position=UDim2.new(0,10,0,98)
     details.BackgroundTransparency=1
     local points=tonumber(info.points)
-    details.Text=("Tier: %s\nValue: %s"):format(tostring(info.tier or "Unranked"),
+    details.Text=("Tier: %s\\nValue: %s"):format(tostring(info.tier or "Unranked"),
         points and (tostring(points).." pts") or "Not listed")
     details.TextColor3=THEME.MUTED
     details.TextSize=10
@@ -1778,11 +1777,11 @@ function UI:ShowStandDecision(info, callback)
     reason.Parent=frame
 
     local decided=false
-    local function choose(value)
+    local function choose(value,extra)
         if decided then return end
         decided=true
         if screenGui and screenGui.Parent then screenGui:Destroy() end
-        callback(value)
+        callback(value,extra)
     end
 
     local function makeChoice(name,label,top,color,value)
@@ -1801,11 +1800,127 @@ function UI:ShowStandDecision(info, callback)
         button.MouseButton1Click:Connect(function() choose(value) end)
     end
 
+    local options=info.slot_options
+    if type(options)=="table" and #options>0 then
+        title.Text="KEEP + STORE"
+        details.Text="All three storage slots are occupied. Select the exact Stand you want to replace."
+        details.TextWrapped=true
+        details.Size=UDim2.new(1,-20,0,48)
+        reason.Text="The selected Stand will be equipped and removed with one Rokakaka."
+        reason.TextWrapped=true
+        reason.TextTruncate=Enum.TextTruncate.None
+        reason.Size=UDim2.new(1,-20,0,42)
+        reason.Position=UDim2.new(0,10,0,150)
+
+        local panel=Instance.new("Frame")
+        panel.Name="StorageSlotSelector"
+        panel.AnchorPoint=Vector2.new(1,0.5)
+        panel.Position=UDim2.new(1,-228,0.5,0)
+        panel.Size=UDim2.new(0,220,0,260)
+        panel.BackgroundColor3=THEME.PANEL
+        panel.BorderSizePixel=0
+        panel.Parent=screenGui
+        Instance.new("UICorner",panel).CornerRadius=UDim.new(0,10)
+        addStroke(panel,THEME.GOLD_BRIGHT,1.25,0.08)
+        addGradient(panel,THEME.PANEL2,THEME.BG2,90)
+
+        local panelTitle=Instance.new("TextLabel",panel)
+        panelTitle.Size=UDim2.new(1,-16,0,23)
+        panelTitle.Position=UDim2.new(0,8,0,6)
+        panelTitle.BackgroundTransparency=1
+        panelTitle.Text="SELECT STORAGE SLOT"
+        panelTitle.TextColor3=THEME.GOLD_BRIGHT
+        panelTitle.TextSize=11
+        panelTitle.Font=Enum.Font.GothamBold
+        panelTitle.TextXAlignment=Enum.TextXAlignment.Left
+
+        local selectedLabel=Instance.new("TextLabel",panel)
+        selectedLabel.Size=UDim2.new(1,-16,0,24)
+        selectedLabel.Position=UDim2.new(0,8,0,194)
+        selectedLabel.BackgroundTransparency=1
+        selectedLabel.Text="Select a slot to review it"
+        selectedLabel.TextColor3=THEME.MUTED
+        selectedLabel.TextSize=9
+        selectedLabel.Font=Enum.Font.GothamMedium
+        selectedLabel.TextWrapped=true
+        selectedLabel.TextXAlignment=Enum.TextXAlignment.Left
+
+        local selected=nil
+        local selectedButton=nil
+        for index=1,math.min(#options,3) do
+            local option=options[index]
+            if type(option)=="table" then
+                local row=Instance.new("TextButton")
+                row.Name="StorageSlot"..tostring(index)
+                row.Size=UDim2.new(1,-16,0,47)
+                row.Position=UDim2.new(0,8,0,33+(index-1)*51)
+                row.BackgroundColor3=THEME.PANEL2
+                row.BorderSizePixel=0
+                row.TextXAlignment=Enum.TextXAlignment.Left
+                row.TextYAlignment=Enum.TextYAlignment.Center
+                row.TextWrapped=true
+                row.TextSize=9
+                row.Font=Enum.Font.GothamMedium
+                row.TextColor3=THEME.WHITE
+                local valueText=option.points and (tostring(option.tier or "Unranked").." · "..tostring(option.points).." pts")
+                    or tostring(option.tier or "Value not listed")
+                row.Text=("%s  |  %s\\n%s\\n%s"):format(
+                    tostring(option.display or option.slot or ("Slot "..index)),
+                    tostring(option.stand or "Unknown Stand"),
+                    tostring(option.skin or "No skin"),
+                    valueText)
+                row.Parent=panel
+                Instance.new("UICorner",row).CornerRadius=UDim.new(0,6)
+                addStroke(row,THEME.GOLD_EDGE,1,0.45)
+                row.MouseButton1Click:Connect(function()
+                    if selectedButton and selectedButton.Parent then
+                        selectedButton.BackgroundColor3=THEME.PANEL2
+                    end
+                    selected=option
+                    selectedButton=row
+                    row.BackgroundColor3=THEME.GOLD_DARK
+                    selectedLabel.Text=("Selected: %s — %s / %s"):format(
+                        tostring(option.display or option.slot),
+                        tostring(option.stand),tostring(option.skin))
+                end)
+            end
+        end
+
+        local cancel=Instance.new("TextButton",panel)
+        cancel.Name="CancelStore"
+        cancel.Size=UDim2.new(0.43,-6,0,25)
+        cancel.Position=UDim2.new(0,8,1,-33)
+        cancel.BackgroundColor3=Color3.fromRGB(42,112,73)
+        cancel.BorderSizePixel=0
+        cancel.Text="CANCEL"
+        cancel.TextColor3=Color3.new(1,1,1)
+        cancel.TextSize=9
+        cancel.Font=Enum.Font.GothamBold
+        Instance.new("UICorner",cancel).CornerRadius=UDim.new(0,6)
+        cancel.MouseButton1Click:Connect(function() choose("cancel_store") end)
+
+        local confirm=Instance.new("TextButton",panel)
+        confirm.Name="AllowSwap"
+        confirm.Size=UDim2.new(0.57,-10,0,25)
+        confirm.Position=UDim2.new(0.43,2,1,-33)
+        confirm.BackgroundColor3=THEME.RED
+        confirm.BorderSizePixel=0
+        confirm.Text="SWAP + ROKA"
+        confirm.TextColor3=Color3.new(1,1,1)
+        confirm.TextSize=9
+        confirm.Font=Enum.Font.GothamBold
+        Instance.new("UICorner",confirm).CornerRadius=UDim.new(0,6)
+        confirm.MouseButton1Click:Connect(function()
+            if selected then choose("replace_slot",selected) end
+        end)
+        return true
+    end
+
     if info.swap then
         title.Text="CONFIRM SWAP + ROKA"
         stand.Text="Store: "..tostring(info.stand)
         skin.Text="Skin: "..tostring(info.skin)
-        details.Text=tostring(info.swap.display).." will lose:\n"..tostring(info.swap.stand).." / "..tostring(info.swap.skin)
+        details.Text=tostring(info.swap.display).." will lose:\\n"..tostring(info.swap.stand).." / "..tostring(info.swap.skin)
         details.TextWrapped=true
         details.TextScaled=true
         reason.Text="Roka permanently removes the old Stand."

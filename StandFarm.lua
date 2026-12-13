@@ -1,4 +1,4 @@
--- REVISION: 937069fa0f096dc18f84db13f4f25a84a5b142e75050f26c620d6fbc95fd44fb
+-- REVISION: f8abaeaa9f654ceda310ad340a5beb0dfca0a62259c772bd386ab0268a9baac8
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2344,13 +2344,43 @@ local function loop(token, mode)
                     local stored,storeReason,slotInfo,needsApproval=StandFarm:StoreProtectedStand(token,storeResult,nil)
                     if not stored and needsApproval and slotInfo then
                         do
+                            local slotOptions=type(slotInfo[1])=="table"
+                            local approvalSlotInfo=not slotOptions and slotInfo or nil
                             local approvalAction,localWon
                             local prompt=false
                             if ui and type(ui.ShowStandDecision)=="function" then
                                 local ok,shown=pcall(ui.ShowStandDecision,ui,{
-                                    stand=storeResult.stand,skin=storeResult.skin,swap=slotInfo,
-                                },function(action)
-                                    if active(token) and not approvalAction and (action=="replace_slot" or action=="cancel_store") then
+                                    stand=storeResult.stand,
+                                    skin=storeResult.skin,
+                                    swap=not slotOptions and slotInfo or nil,
+                                    slot_options=slotOptions and slotInfo or nil,
+                                },function(action,selectedSlot)
+                                    if not active(token) or approvalAction then return end
+                                    if action=="replace_slot" and slotOptions then
+                                        local matched
+                                        if type(selectedSlot)=="table" then
+                                            for _,candidate in ipairs(slotInfo) do
+                                                if candidate.slot==selectedSlot.slot
+                                                    and candidate.display==selectedSlot.display
+                                                    and candidate.stand==selectedSlot.stand
+                                                    and candidate.skin==selectedSlot.skin
+                                                    and candidate.text==selectedSlot.text
+                                                    and candidate.tier==selectedSlot.tier
+                                                    and candidate.points==selectedSlot.points then
+                                                    matched=candidate
+                                                    break
+                                                end
+                                            end
+                                        end
+                                        if matched then
+                                            matched.explicit=true
+                                            approvalSlotInfo=matched
+                                            approvalAction,localWon=action,true
+                                        else
+                                            approvalAction,localWon="cancel_store",true
+                                            storeReason="Selected slot did not match the verified storage snapshot; the protected Stand remains equipped"
+                                        end
+                                    elseif action=="replace_slot" or action=="cancel_store" then
                                         approvalAction,localWon=action,true
                                     end
                                 end)
@@ -2363,17 +2393,24 @@ local function loop(token, mode)
                             if not approvalAction and guidOk and type(approvalRunToken)=="string"
                                 and webhook and type(webhook.CreateRemoteDecision)=="function"
                                 and type(webhook.PollRemoteDecision)=="function" then
+                                local reason
+                                if slotOptions then
+                                    reason="No empty slot or verified safe slot is available. Select the exact stored Stand to replace. The selected slot must be confirmed before its current Stand is equipped and removed with one Rokakaka."
+                                else
+                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped, then one Rokakaka removes it so Stand Farm can continue; this permanently removes the old Stand."
+                                end
                                 local createOk,approval=pcall(webhook.CreateRemoteDecision,webhook,{
                                     run_token=approvalRunToken,
                                     decision_type="overwrite",
-                                    target_slot=slotInfo.display,
-                                    occupied_stand=slotInfo.stand,
-                                    occupied_skin=slotInfo.skin,
+                                    target_slot=not slotOptions and slotInfo.display or nil,
+                                    occupied_stand=not slotOptions and slotInfo.stand or nil,
+                                    occupied_skin=not slotOptions and slotInfo.skin or nil,
+                                    slot_options=slotOptions and slotInfo or nil,
                                     stand_name=storeResult.stand,
                                     skin_name=storeResult.skin,
                                     tier=tier,
                                     points=points,
-                                    reason="Approve swapping "..tostring(slotInfo.display).." (currently "..tostring(slotInfo.stand).." + "..tostring(slotInfo.skin)..") so "..tostring(storeResult.stand).." + "..tostring(storeResult.skin).." can be stored. The old slot Stand becomes equipped, then one Rokakaka removes it so Stand Farm can continue; this permanently removes the old Stand.",
+                                    reason=reason,
                                 })
                                 if createOk and type(approval)=="table"
                                     and type(approval.decision_id)=="string" and approval.decision_id~=""
@@ -2383,22 +2420,52 @@ local function loop(token, mode)
                             end
 
                             if approvalId or prompt then
-                                log("INFO",tostring(slotInfo.display).." is occupied; waiting for SWAP + ROKA approval (game="..tostring(prompt)..", Discord="..tostring(approvalId~=nil)..")")
+                                log("INFO",slotOptions
+                                    and "All occupied storage slots require an explicit choice; waiting for Discord slot selection and SWAP + ROKA approval"
+                                    or (tostring(slotInfo.display).." is occupied; waiting for SWAP + ROKA approval (game="..tostring(prompt)..", Discord="..tostring(approvalId~=nil)..")"))
                                 local nextApprovalPollAt=0
                                 while active(token) and approvalAction==nil do
                                     task.wait(0.1)
                                     if approvalId and not approvalAction and os.clock()>=nextApprovalPollAt then
                                         nextApprovalPollAt=os.clock()+2
-                                        local pollOk,action,remoteState=pcall(
+                                        local pollOk,action,remoteState,selectedSlot=pcall(
                                             webhook.PollRemoteDecision,
                                             webhook,
                                             approvalId,
                                             approvalRunToken
                                         )
                                         if approvalAction or not active(token) then break end
-                                        if pollOk and (action=="replace_slot" or action=="cancel_store") then
+                                        if pollOk and action=="replace_slot" then
+                                            if slotOptions then
+                                                local matched
+                                                if type(selectedSlot)=="table" then
+                                                    for _,candidate in ipairs(slotInfo) do
+                                                        if candidate.slot==selectedSlot.slot
+                                                            and candidate.display==selectedSlot.display
+                                                            and candidate.stand==selectedSlot.stand
+                                                            and candidate.skin==selectedSlot.skin
+                                                            and candidate.text==selectedSlot.text then
+                                                            matched=candidate
+                                                            break
+                                                        end
+                                                    end
+                                                end
+                                                if matched then
+                                                    matched.explicit=true
+                                                    approvalSlotInfo=matched
+                                                    approvalAction=action
+                                                else
+                                                    approvalAction="cancel_store"
+                                                    storeReason="Selected slot no longer matches the live slot snapshot; the protected Stand remains equipped"
+                                                end
+                                            else
+                                                approvalAction=action
+                                            end
+                                            if approvalAction=="replace_slot" then
+                                                log("INFO","Private Discord slot approval received: "..tostring(approvalSlotInfo.display))
+                                            end
+                                        elseif pollOk and action=="cancel_store" then
                                             approvalAction=action
-                                            log("INFO","Private Discord slot approval received: "..action:upper())
                                         elseif pollOk and (remoteState=="expired" or remoteState=="unauthorized"
                                             or remoteState=="missing" or remoteState=="unlinked"
                                             or remoteState=="already_claimed") then
@@ -2418,7 +2485,12 @@ local function loop(token, mode)
                                 task.spawn(function() pcall(webhook.CancelRemoteDecision,webhook,approvalId,approvalRunToken) end)
                             end
                             if approvalAction=="replace_slot" and active(token) then
-                                stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,slotInfo)
+                                log("INFO","[StoreUI] Revalidating explicitly approved slot "..tostring(approvalSlotInfo and approvalSlotInfo.display))
+                                stored,storeReason,slotInfo=StandFarm:StoreProtectedStand(token,storeResult,approvalSlotInfo)
+                                log("INFO",("[StoreUI] Approved storage result: stored=%s slot=%s occupied=%s stand=%s skin=%s reason=%s"):format(
+                                    tostring(stored),tostring(slotInfo and slotInfo.display),
+                                    tostring(slotInfo and slotInfo.occupied),tostring(slotInfo and slotInfo.stand),
+                                    tostring(slotInfo and slotInfo.skin),tostring(storeReason)))
                             else
                                 stored=false
                                 if approvalAction=="cancel_store" then
@@ -2435,6 +2507,7 @@ local function loop(token, mode)
                             local swapChar=getCharacter()
                             local swappedStand=readStand()
                             if not swapChar or player.Character~=swapChar or swappedStand~=slotInfo.stand then
+                                log("WARN","[StoreUI] Post-store Stand check failed: equipped="..tostring(swappedStand).." expected="..tostring(slotInfo.stand))
                                 outcome=nil
                                 stoppedOn="Protected Stand was stored, but swapped slot Stand could not be confirmed; Rokakaka was not used"
                                 log("WARN",stoppedOn)
@@ -2443,6 +2516,7 @@ local function loop(token, mode)
                             local swappedSkin,swappedSkinReason=getSkin(swapChar,token)
                             if not active(token) then break end
                             if not swappedSkin or swappedSkin~=slotInfo.skin then
+                                log("WARN","[StoreUI] Post-store skin check failed: equipped skin="..tostring(swappedSkin).." expected="..tostring(slotInfo.skin).." reason="..tostring(swappedSkinReason))
                                 outcome=nil
                                 stoppedOn="Protected Stand was stored, but swapped slot skin could not be confirmed; Rokakaka was not used: "
                                     ..tostring(swappedSkinReason or "skin mismatch")
@@ -3557,8 +3631,10 @@ local function classifyRow(index,row,skin,result)
             and config:Get("StandFarmKeepAnyShiny")~=true
         if slot.nonvaluable then slot.stand=info.stand end
     end
-    if containsName(activeTargets,slot.stand) or selectedSkinMatches(skin,slot.stand)
-        or (skin==result.skin and (skin~="None" or sameLabel(slot.stand,result.stand))) then
+    slot.swapProtected = containsName(activeTargets,slot.stand)
+        or selectedSkinMatches(skin,slot.stand)
+        or (skin==result.skin and (skin~="None" or sameLabel(slot.stand,result.stand)))
+    if slot.swapProtected then
         slot.nonvaluable=false
     end
     return slot
@@ -3575,6 +3651,8 @@ end
 
 local function chooseSlot(token,char,page,result,approval)
     local empty,plain,ranked,unknown
+    local swapOptions={}
+    local approvedCandidate
     for index=1,3 do
         local row=page.rows[index]
         if row and not sameLabel(row.value,"Locked") then
@@ -3588,21 +3666,56 @@ local function chooseSlot(token,char,page,result,approval)
                 unknown="Slot "..index..": "..tostring(why or "no unique button")
             elseif slot.empty then
                 empty=empty or slot
-            elseif slot.nonvaluable and (not approval or approval.slot==slot.slot) then
-                if skin=="None" then plain=plain or slot
-                elseif not ranked or slot.points<ranked.points then ranked=slot end
+            elseif slot.occupied then
+                -- Never offer a configured Stand/skin target or the same result
+                -- that is being stored as a destructive swap candidate.
+                if slot.swapProtected then
+                    -- Preserve explicit user protection even after manual selection.
+                -- Only offer occupied slots whose current skin can be valued
+                -- from the catalog. Unknown/unranked entries are never exposed
+                -- as destructive swap targets.
+                elseif skin~="None" and (slot.points==nil or slot.tier==nil) then
+                    unknown="Slot "..index..": skin value is not verified in the catalog"
+                else
+                    table.insert(swapOptions,{
+                        slot=slot.slot,display=slot.display,stand=slot.stand,skin=slot.skin,
+                        text=slot.text,tier=slot.tier,points=slot.points,occupied=true,
+                    })
+                    if approval and approval.explicit and approval.slot==slot.slot then
+                        approvedCandidate=slot
+                    end
+                    if slot.nonvaluable and (not approval or not approval.explicit)
+                        and (not approval or approval.slot==slot.slot) then
+                        if skin=="None" then plain=plain or slot
+                        elseif not ranked or slot.points<ranked.points then ranked=slot end
+                    end
+                end
             end
         end
     end
-    -- Never ask to sacrifice a Stand if a row might still be free.
+    -- Never ask to sacrifice a Stand if a row could not be identified safely.
     if not empty and unknown then return nil,unknown end
-    local chosen=empty or plain or ranked
-    if approval and (not chosen or not chosen.occupied or not chosen.nonvaluable
-        or not approval.occupied or approval.slot~=chosen.slot or approval.skin~=chosen.skin
-        or approval.stand~=chosen.stand or approval.text~=chosen.text) then
+
+    local chosen
+    if approval and approval.explicit then
+        chosen=approvedCandidate
+    else
+        chosen=empty or plain or ranked
+    end
+
+    if approval and (not chosen or not chosen.occupied or not approval.occupied
+        or approval.slot~=chosen.slot or approval.skin~=chosen.skin
+        or approval.stand~=chosen.stand or approval.text~=chosen.text
+        or (approval.explicit~=true and not chosen.nonvaluable)) then
         return nil,"Approved slot changed or is no longer eligible"
     end
-    if not chosen then return nil,"No empty or verified non-valuable slot" end
+
+    if not chosen then
+        if #swapOptions>0 then
+            return nil,"All verified storage slots are occupied; choose which Stand to replace",swapOptions
+        end
+        return nil,"No empty or verified non-valuable slot"
+    end
     return chosen
 end
 
@@ -3652,9 +3765,16 @@ local function confirmStorage(ctx,original,chosen,result)
         local row=page and page.rows[chosen.index]
         local equipped=page and page.rows[0].value
         if page then
+            local equippedLabel=tostring(equipped or ""):gsub("^%s*EQUIPPED:%s*","")
+            -- Some YBA HUD layouts show only the Stand name in the EQUIPPED row.
+            -- The equipped skin is independently verified through ReturnStandSkin below;
+            -- do not require the skin label to be duplicated in the visible row.
+            local equippedOccupiedMatch=chosen.occupied and (
+                showsResult(equipped,chosen.stand,chosen.skin)
+                or sameLabel(equippedLabel,chosen.stand)
+            )
             sawTransfer=row and showsResult(row.value,result.stand,result.skin)
-                and ((chosen.empty and emptyLabel(equipped))
-                    or (chosen.occupied and showsResult(equipped,chosen.stand,chosen.skin)))
+                and ((chosen.empty and emptyLabel(equipped)) or equippedOccupiedMatch)
         end
         -- A plain Stand has no unique skin identifier. Its post-swap row
         -- must actually be seen. A missing page alone proves nothing.
@@ -3690,8 +3810,13 @@ local function storeResult(ctx,result,approval)
     if not showsResult(page.rows[0].value,result.stand,result.skin) then
         return false,"EQUIPPED row does not match the protected result"
     end
-    local chosen,reason=chooseSlot(token,char,page,result,approval)
-    if not chosen then return false,reason end
+    local chosen,reason,swapOptions=chooseSlot(token,char,page,result,approval)
+    if not chosen then
+        if type(swapOptions)=="table" and #swapOptions>0 then
+            return false,reason,swapOptions,true
+        end
+        return false,reason
+    end
     local hud=page.hud
     local fresh=refreshPage(ctx,page)
     if not active(token) or not sameRows(page,fresh) then return false,"Slot rows changed during inspection" end

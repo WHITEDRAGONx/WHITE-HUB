@@ -1,4 +1,4 @@
--- REVISION: 04182c0740b928559c2a428dec4d6da9bc6289d9945694a304ad05cb6453fd85
+-- REVISION: 72793901061e44994c5862a718ad8fb0af17ce1a61a38e4c52c89ab449e9a583
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1639,6 +1639,65 @@ local function applyRemoteControl(modules, payload, device)
         end
     end
 
+    local targetSettings
+    if payload.targets ~= nil then
+        local raw = payload.targets
+        if type(raw) ~= "table"
+            or (raw.quest_mode ~= "auto" and raw.quest_mode ~= "manual")
+            or type(raw.quest_name) ~= "string"
+            or type(raw.npc_name) ~= "string"
+            or #raw.quest_name > 100 or #raw.npc_name > 80
+            or raw.quest_name:find("[%c]") or raw.npc_name:find("[%c]") then
+            return false, "Invalid Quest/NPC target settings"
+        end
+        local catalogOk, catalog = pcall(
+            modules.CombatFarm.GetRemoteTargetCatalog,
+            modules.CombatFarm
+        )
+        if not catalogOk or type(catalog) ~= "table" then
+            return false, "Quest/NPC target catalog is unavailable"
+        end
+        if raw.quest_mode == "manual" then
+            if raw.quest_name == "" or not table.find(catalog.quests or {}, raw.quest_name) then
+                return false, "The selected Quest is not in the supported Quest catalog"
+            end
+        end
+        if states.npc and (raw.npc_name == "" or not table.find(catalog.npcs or {}, raw.npc_name)) then
+            return false, "The selected NPC is not currently available in this installation's server"
+        end
+        targetSettings = {
+            quest_mode = raw.quest_mode,
+            quest_name = raw.quest_mode == "manual" and raw.quest_name or "",
+            npc_name = raw.npc_name,
+        }
+    end
+
+    if states.quest or states.npc then
+        local catalogOk, catalog = pcall(
+            modules.CombatFarm.GetRemoteTargetCatalog,
+            modules.CombatFarm
+        )
+        if not catalogOk or type(catalog) ~= "table" then
+            return false, "Quest/NPC target catalog is unavailable"
+        end
+        if states.quest then
+            local questMode = targetSettings and targetSettings.quest_mode
+                or (modules.Config:Get("AutoChooseQuest") == true and "auto" or "manual")
+            local questName = targetSettings and targetSettings.quest_name
+                or tostring(modules.Config:Get("SelectedQuest") or "")
+            if questMode ~= "auto" and (questName == "" or not table.find(catalog.quests or {}, questName)) then
+                return false, "Quest Farm has no valid target. Choose a supported Quest in Discord or in the game UI"
+            end
+        end
+        if states.npc then
+            local npcName = targetSettings and targetSettings.npc_name
+                or tostring(modules.Config:Get("SelectedNPC") or "")
+            if npcName == "" or not table.find(catalog.npcs or {}, npcName) then
+                return false, "NPC Farm has no valid target in this installation's current server. Choose an NPC in Discord or in the game UI"
+            end
+        end
+    end
+
     -- These are persisted toggle intents, not all simultaneously active workers.
     -- Stand Farm remains ON while conflicting modes run; its own supervisor pauses
     -- and resumes it. Item Farm can coexist with Quest or NPC through CombatFarm's
@@ -1662,6 +1721,21 @@ local function applyRemoteControl(modules, payload, device)
         local needsMovementMode = states.stand or states.prestige or states.quest or states.npc
         if combatRunning and combatMode == "PlayerTarget" and needsMovementMode then
             return false, "Player Target is active; remote farm switching was deferred"
+        end
+
+        local questTargetChanged = targetSettings ~= nil and (
+            (config:Get("AutoChooseQuest") == true) ~= (targetSettings.quest_mode == "auto")
+            or (targetSettings.quest_mode == "manual"
+                and tostring(config:Get("SelectedQuest") or "") ~= targetSettings.quest_name)
+        )
+        local npcTargetChanged = targetSettings ~= nil
+            and tostring(config:Get("SelectedNPC") or "") ~= targetSettings.npc_name
+        if combatRunning and states.quest and combatMode == "Quest" and questTargetChanged then
+            combat:Stop()
+            combatRunning, combatMode = combat:IsRunning()
+        elseif combatRunning and states.npc and combatMode == "NPC" and npcTargetChanged then
+            combat:Stop()
+            combatRunning, combatMode = combat:IsRunning()
         end
 
         local prestigeStatus = prestige:GetStatus()
@@ -1703,13 +1777,21 @@ local function applyRemoteControl(modules, payload, device)
         local anyManagedMode = states.item or states.stand or states.prestige or states.quest or states.npc
         local eventItemsEnabled = config:Get("EventItemsFarmEnabled") == true
         if anyManagedMode then eventItemsEnabled = false end
-        config:SetMany({
+        local configUpdates = {
             StandFarmEnabled = states.stand,
             AutoPrestige = states.prestige and keepPrestige or false,
             QuestFarmEnabled = states.quest,
             NPCFarmEnabled = states.npc,
             EventItemsFarmEnabled = eventItemsEnabled,
-        })
+        }
+        if targetSettings then
+            configUpdates.AutoChooseQuest = targetSettings.quest_mode == "auto"
+            if targetSettings.quest_mode == "manual" then
+                configUpdates.SelectedQuest = targetSettings.quest_name
+            end
+            configUpdates.SelectedNPC = targetSettings.npc_name
+        end
+        config:SetMany(configUpdates)
 
         local itemSet, itemReason = combat:SetItemFarmIntent(states.item)
         if itemSet ~= true then
@@ -1789,13 +1871,23 @@ startPresence = function(modules)
             local ok, value = pcall(modules.CombatFarm.GetItemFarmIntent, modules.CombatFarm)
             if ok then itemIntent = value == true end
         end
+        local targets = {
+            quest_mode = config:Get("AutoChooseQuest") == true and "auto" or "manual",
+            quest_name = tostring(config:Get("SelectedQuest") or ""),
+            npc_name = tostring(config:Get("SelectedNPC") or ""),
+        }
+        local catalog = {quests = {}, npcs = {}}
+        if modules.CombatFarm and type(modules.CombatFarm.GetRemoteTargetCatalog) == "function" then
+            local ok, value = pcall(modules.CombatFarm.GetRemoteTargetCatalog, modules.CombatFarm)
+            if ok and type(value) == "table" then catalog = value end
+        end
         return {
             item = itemIntent,
             stand = config:Get("StandFarmEnabled") == true,
             prestige = config:Get("AutoPrestige") == true,
             quest = config:Get("QuestFarmEnabled") == true,
             npc = config:Get("NPCFarmEnabled") == true,
-        }
+        }, targets, catalog
     end
     task.spawn(function()
         local delay = 5
@@ -1818,11 +1910,13 @@ startPresence = function(modules)
                     d.remote_revision = 0
                     d.remote_revision_runtime = runtime
                 end
+                local stateSnapshot, targetSnapshot, targetCatalog = snapshot()
                 local code, data = remoteApiRequest("POST", "/api/devices/heartbeat", d.access_token, {
                     device_id=d.device_id, roblox_id=accountId, username=Player.Name,
                     runtime=runtime, place=tostring(game.PlaceId), job=tostring(game.JobId),
                     label=d.label, timestamp=os.time(), connected=true,
-                    states=snapshot(), applied_revision=tonumber(d.remote_revision) or 0
+                    states=stateSnapshot, targets=targetSnapshot, target_catalog=targetCatalog,
+                    applied_revision=tonumber(d.remote_revision) or 0
                 })
                 if generation ~= epoch then return 60 end
                 if code == 401 or code == 409 then
@@ -1962,6 +2056,26 @@ function Webhook:CreateRemoteDecision(info)
     log(robloxUsername == "Unknown" and "WARN" or "INFO",
         "Discord decision Roblox account: " .. robloxUsername)
 
+    local slotOptions
+    if type(info.slot_options) == "table" then
+        slotOptions = {}
+        for index = 1, math.min(#info.slot_options, 3) do
+            local slot = info.slot_options[index]
+            if type(slot) == "table" then
+                table.insert(slotOptions, {
+                    slot = tostring(slot.slot or ""):sub(1, 8),
+                    display = tostring(slot.display or ""):sub(1, 24),
+                    stand = tostring(slot.stand or ""):sub(1, 100),
+                    skin = tostring(slot.skin or "None"):sub(1, 100),
+                    text = tostring(slot.text or ""):sub(1, 160),
+                    tier = tostring(slot.tier or ""):sub(1, 30),
+                    points = tonumber(slot.points),
+                })
+            end
+        end
+        if #slotOptions == 0 then slotOptions = nil end
+    end
+
     local statusCode, data, requestError = remoteApiRequest(
         "POST",
         "/api/decisions",
@@ -1978,6 +2092,7 @@ function Webhook:CreateRemoteDecision(info)
             target_slot = tostring(info.target_slot or ""):sub(1, 24),
             occupied_stand = tostring(info.occupied_stand or ""):sub(1, 100),
             occupied_skin = tostring(info.occupied_skin or ""):sub(1, 100),
+            slot_options = slotOptions,
         }
     )
 
@@ -2030,7 +2145,7 @@ function Webhook:PollRemoteDecision(decisionId, runToken)
     if claimStatus == 200 and type(claimData) == "table"
         and claimData.ok == true
         and acceptedActions[claimData.action] then
-        return claimData.action, "claimed"
+        return claimData.action, "claimed", claimData.slot
     end
 
     if claimStatus == 409 then return nil, "already_claimed" end
