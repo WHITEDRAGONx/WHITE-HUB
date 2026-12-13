@@ -923,19 +923,24 @@ local function chooseSlot(token,char,page,result,approval)
             elseif slot.empty then
                 empty=empty or slot
             elseif slot.occupied then
-                -- Keep a verified snapshot of every occupied slot. These are
-                -- offered to Discord only when no empty/safe slot is available.
-                table.insert(swapOptions,{
-                    slot=slot.slot,display=slot.display,stand=slot.stand,skin=slot.skin,
-                    text=slot.text,tier=slot.tier,points=slot.points,occupied=true,
-                })
-                if approval and approval.explicit and approval.slot==slot.slot then
-                    approvedCandidate=slot
-                end
-                if slot.nonvaluable and (not approval or not approval.explicit)
-                    and (not approval or approval.slot==slot.slot) then
-                    if skin=="None" then plain=plain or slot
-                    elseif not ranked or slot.points<ranked.points then ranked=slot end
+                -- Only offer occupied slots whose current skin can be valued
+                -- from the catalog. Unknown/unranked entries are never exposed
+                -- as destructive swap targets.
+                if skin~="None" and (slot.points==nil or slot.tier==nil) then
+                    unknown="Slot "..index..": skin value is not verified in the catalog"
+                else
+                    table.insert(swapOptions,{
+                        slot=slot.slot,display=slot.display,stand=slot.stand,skin=slot.skin,
+                        text=slot.text,tier=slot.tier,points=slot.points,occupied=true,
+                    })
+                    if approval and approval.explicit and approval.slot==slot.slot then
+                        approvedCandidate=slot
+                    end
+                    if slot.nonvaluable and (not approval or not approval.explicit)
+                        and (not approval or approval.slot==slot.slot) then
+                        if skin=="None" then plain=plain or slot
+                        elseif not ranked or slot.points<ranked.points then ranked=slot end
+                    end
                 end
             end
         end
