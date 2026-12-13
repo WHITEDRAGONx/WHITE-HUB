@@ -310,9 +310,9 @@ local function run(case,expected)
             assert(type(options)=="table" and #options==3)
             return "replace_slot","claimed",options[1]
         end
-        if (case=="other_target" or case=="keep_shiny") and id=="2" then
+        if (case=="other_target" or case=="keep_shiny" or case=="locked") and id=="2" then
             local options=requests[2].slot_options
-            if case=="other_target" then
+            if case=="other_target" or case=="locked" then
                 assert(type(options)=="table" and #options==2)
                 assert(options[1].slot=="Slot2" and options[2].slot=="Slot3")
             else
@@ -409,6 +409,9 @@ local function run(case,expected)
         elseif case=="keep_shiny" then
             assert(type(dm.slot_options)=="table" and #dm.slot_options==3,report)
             assert(dm.slot_options[1].slot=="Slot1" and dm.slot_options[1].skin=="Nocturne",report)
+        elseif case=="locked" then
+            assert(type(dm.slot_options)=="table" and #dm.slot_options==2,report)
+            assert(dm.slot_options[1].slot=="Slot2" and dm.slot_options[2].slot=="Slot3",report)
         else
             assert(dm.target_slot=="Slot 1" and dm.occupied_stand=="Cream",report)
             assert(dm.occupied_skin==(case=="low" and "Nocturne" or "None"),report)
@@ -446,9 +449,10 @@ run("combined","2,0,1,1,1")
 run("empty","1,1,1,0,1")
 run("empty_no_transfer","1,1,1,0,0")
 for _,case in ipairs({"unknown","duplicate","unranked","missing","false_empty","nobutton",
-    "no_selection","wrong_equipped","locked","other_hud","cross_panel"}) do run(case,"1,0,0,0,0") end
+    "no_selection","wrong_equipped","other_hud","cross_panel"}) do run(case,"1,0,0,0,0") end
 run("other_target","2,0,0,0,0")
 run("keep_shiny","2,0,0,0,0")
+run("locked","2,0,0,0,0")
 run("all_valuable","2,1,1,1,1")
 for _,case in ipairs({"cancel","expired","changed","same_id","new_skin","free_now","broken_gui"}) do run(case,"2,0,0,0,0") end
 for _,case in ipairs({"missed","late_change","blocked"}) do run(case,"2,1,0,0,0") end
