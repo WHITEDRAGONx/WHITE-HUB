@@ -1,4 +1,4 @@
--- REVISION: b211c79dd99a0569628030361c32accea6ee1de49e52891f3de628a62defa6c1
+-- REVISION: 369f18c265eb02510cb3f797fcaa2b25c5c79d65e09b37b6e15cecf9b03a0cf1
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1177,8 +1177,6 @@ end
 
 do
 -- BEGIN Webhook.lua; original module body retained.
-do
--- BEGIN Webhook.lua; original module body retained.
 -- =====================
 -- Webhook.lua
 -- Handles all Discord webhook communication.
@@ -2006,6 +2004,7 @@ end
 Bundle.Webhook = Webhook
 
 end
+
 do
 -- BEGIN Movement.lua; original module body retained.
 -- =====================
