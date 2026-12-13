@@ -497,11 +497,25 @@ local function menuControl(view,tab)
     return found,found and "ready" or (tab and "Stands tab missing" or "MAIN MENU button missing")
 end
 
-local function clickStorage(token,button,hud,action)
+local function clickStorage(token,button,hud,action,nativeControl)
     local current,gui=liveHUD()
-    if not active(token) or hud~=current or not button or not rendered(button,hud)
-        or not button:IsA("GuiButton") or not button.Active or not button.Interactable
-        or dialogueGui() then return false end
+    local reason
+    if not active(token) then reason="farm stopped"
+    elseif hud~=current then reason="HUD replaced"
+    elseif not button or not rendered(button,hud) then reason="not rendered"
+    elseif not button:IsA("GuiButton") then reason="not a button"
+    elseif not button.Interactable then reason="Interactable=false"
+    elseif not nativeControl and not button.Active then reason="Active=false"
+    elseif dialogueGui() then reason="dialogue open" end
+    if reason then
+        log("WARN","[StoreUI] "..action.." unavailable: "..reason)
+        return false
+    end
+    -- Native image buttons can listen for pointer input independently of Activated.
+    -- Never change their properties or click through an overlay.
+    if nativeControl then
+        log("INFO","[StoreUI] "..action.." pointer input Active="..tostring(button.Active))
+    end
     local p,s=button.AbsolutePosition,button.AbsoluteSize
     -- PlayerGui hit testing uses GUI coordinates. Mouse input uses screen pixels.
     local service=game:GetService("GuiService")
@@ -670,8 +684,8 @@ local function readNative(ctx,hud,panel)
     end
     if not equip or not equip:IsA("GuiButton") then
         return nil,"Equip button missing or ambiguous"
-    elseif not rendered(equip,hud) or not equip.Active or not equip.Interactable then
-        waiting=waiting or "Equip hidden or disabled"
+    elseif not rendered(equip,hud) or not equip.Interactable then
+        waiting=waiting or (not rendered(equip,hud) and "Equip hidden" or "Equip Interactable=false")
         equip=nil
     end
     local rows={}
@@ -1026,7 +1040,15 @@ local function storeResult(ctx,result,approval)
                 if not sameRows(page,fresh) then return false,"Slot changed while scrolling" end
             end
         end
-        if fresh.selection~=chosen.index and not clickStorage(token,fresh.rows[chosen.index].button,hud,chosen.display) then
+        if fresh.native and fresh.selection~=chosen.index then
+            for _,delay in ipairs({0.1,0.2,0.4,0.8}) do
+                if fresh.rows[chosen.index].button.Interactable then break end
+                if not waitActive(token,delay) then return false,"Stopped" end
+                fresh=refreshPage(ctx,page)
+                if not sameRows(page,fresh) then return false,"Slot changed before click" end
+            end
+        end
+        if fresh.selection~=chosen.index and not clickStorage(token,fresh.rows[chosen.index].button,hud,chosen.display,fresh.native) then
             return false,"Could not click "..chosen.display
         end
         for _,delay in ipairs({0.1,0.2,0.4,0.8,1.5}) do
@@ -1037,12 +1059,13 @@ local function storeResult(ctx,result,approval)
     end
     if fresh and fresh.waiting then return false,fresh.waiting.." after selecting "..chosen.display end
     if not fresh or fresh.selection~=chosen.index then return false,"Currently Selected did not confirm "..chosen.display end
+    log("INFO","[StoreUI] Currently Selected confirmed: "..chosen.display)
     ctx.phase="checking selection"
     local verified,checkReason=readyToEquip(ctx,char,result,page,chosen)
     if not verified then return false,checkReason end
     storagePendingToken=token
     skinRevision=skinRevision+1
-    if not clickStorage(token,verified.equip,hud,"Equip Stand / "..chosen.display) then
+    if not clickStorage(token,verified.equip,hud,"Equip Stand / "..chosen.display,verified.native) then
         return false,"Equip Stand was not available"
     end
     ctx.phase="confirming transfer"

@@ -179,6 +179,9 @@ local function run(case,expected)
             b.Text=""
         end
         move(hit,list,"Slot1")
+        if case=="native_pointer" then hit.Active=false; equip.Active=false end
+        if case=="native_locked" then hit.Interactable=false end
+        if case=="native_equip_locked" then equip.Interactable=false end
         move(first,hit,"TextLabel")
         if case=="native_duplicate" then node(list,"ImageButton","Slot1") end
     end
@@ -379,6 +382,9 @@ end
 run("dual_allow","1,1,1,1,1")
 run("dual_cancel","1,0,0,0,0")
 run("dual_remote","2,1,1,1,1")
+run("native_pointer","2,1,1,1,1")
+run("native_locked","2,0,0,0,0")
+run("native_equip_locked","2,1,0,0,0")
 run("native_inset","2,1,1,1,1")
 run("native","2,1,1,1,1")
 run("native_delayed","2,1,1,1,1")
