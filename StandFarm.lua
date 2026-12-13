@@ -1,4 +1,4 @@
--- REVISION: 96930c5c693c57f191bc33abb58bf33873781cd23ad9076529ffbd5bdb6ae4a4
+-- REVISION: 4d1cdea6a6b29618feebe01d78711f06f4db17eeaccd74a41f87999b88f32538
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2225,6 +2225,8 @@ local function loop(token, mode)
                             skin_name=shownSkin,
                             tier=tier,
                             points=points,
+                            -- Pass the local Roblox username explicitly with this decision.
+                            roblox_username=player and player.Name or "Not provided",
                             reason=result.kind=="target_found" and "Selected target"
                                 or (result.any_shiny and "Keep Any Shiny" or "Keep Valuable Skin"),
                         })
