@@ -667,7 +667,7 @@ startPresence = function(modules)
                             remoteApplyErrorRevision, remoteApplyErrorText = nil, nil
                         end
                     end
-                    return math.clamp(tonumber(data.interval) or 30, 15, 120)
+                    return math.clamp(tonumber(data.interval) or 5, 5, 120)
                 end
                 return nil
             end)
