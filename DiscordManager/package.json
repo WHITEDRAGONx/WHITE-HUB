@@ -1,0 +1,10 @@
+{
+  "name": "white-hub-discord-manager",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "WHITE HUB Discord moderation and anti-spam Gateway service",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.js", "check": "node --check index.js" },
+  "dependencies": { "discord.js": "14.28.1" }
+}
