@@ -4,6 +4,14 @@
 -- Safe re-execution + fail-fast boot diagnostics.
 -- =====================
 
+-- ============================================================
+-- TEMPORARY GLOBAL MAINTENANCE KILL SWITCH
+-- Keep the repository and all modules intact; prevent new loader boots.
+-- Remove this guard to restore the normal loader.
+-- ============================================================
+warn("[WHITE HUB] Temporarily disabled for maintenance. No modules were loaded.")
+return
+
 -- Only the main YBA place is supported. Exit before UI, runtime setup or HTTP.
 if game.PlaceId ~= 2809202155 then return end
 
