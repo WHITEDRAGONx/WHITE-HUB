@@ -540,11 +540,13 @@ function StandFarm:StoreProtectedStand(token, result, authorizedSlot)
                     classification=valuableSkinClass(storedSkin,slotStand)
                     local points=tierInfo and tonumber(tierInfo.totalPoints) or nil
                     valuable=classification==true or (points~=nil and points>=925) or false
-                    nonvaluable=classification==false or (points~=nil and points<925)
+                    -- Never treat missing catalog data as proof of a low tier.
+                    nonvaluable=type(slotStand)=="string" and slotStand~=""
+                        and (classification==false or (points~=nil and points<925))
                 elseif occupied and storedSkin=="None" then
-                    -- An unskinned Stand has no skin to sacrifice; swapping it
-                    -- only equips it while the valuable current result goes to the slot.
-                    nonvaluable=true
+                    -- An unskinned Stand has no skin to sacrifice; only approve
+                    -- it when its name can be read and shown in the swap prompt.
+                    nonvaluable=type(slotStand)=="string" and slotStand~=""
                 end
                 if stateKnown then
                     slots[#slots+1]={
