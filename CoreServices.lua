@@ -1,4 +1,4 @@
--- REVISION: d779d234e5bf2289e56cb0263b261bbbd4a122a0231374408c8aa24acc3bdf9d
+-- REVISION: 87389e78984753eed2c7a0f307f6c31ae57579015ffb42fc5e9bc6ea588a528b
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1682,6 +1682,7 @@ function Webhook:CreateRemoteDecision(info)
             tier = tostring(info.tier or ""),
             points = tonumber(info.points),
             reason = tostring(info.reason or ""),
+            roblox_username = tostring(info.roblox_username or Player.Name or "Unknown"):sub(1, 20),
         }
     )
 
