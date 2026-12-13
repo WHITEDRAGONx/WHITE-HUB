@@ -275,6 +275,11 @@ local function notifyStorageWebhook(kind, checkpoint, slotLabel)
     local counters = metricSnapshot()
     local verified = kind == "manual_storage_verified"
     local decisionPending = kind == "stand_found_pending"
+    if decisionPending then
+        -- The discovery notification already contains the full result; avoid a
+        -- second, redundant completion message after the in-game KEEP decision.
+        notifiedToken = runToken
+    end
     local result = {
         kind = kind,
         mode = "stand",
