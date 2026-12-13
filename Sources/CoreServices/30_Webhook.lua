@@ -634,6 +634,13 @@ startPresence = function(modules)
             local ok, interval = pcall(function()
                 local d = remoteDeviceFromStorage()
                 if not d then return 10 end
+                -- Reapply the account's desired remote settings once per runtime.
+                -- This lets a new executor session restore the Discord-selected
+                -- toggles, and causes the Worker to show a pending sync until ack.
+                if d.remote_revision_runtime ~= runtime then
+                    d.remote_revision = 0
+                    d.remote_revision_runtime = runtime
+                end
                 local code, data = remoteApiRequest("POST", "/api/devices/heartbeat", d.access_token, {
                     device_id=d.device_id, roblox_id=accountId, username=Player.Name,
                     runtime=runtime, place=tostring(game.PlaceId), job=tostring(game.JobId),
