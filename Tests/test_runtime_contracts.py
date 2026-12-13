@@ -198,9 +198,9 @@ assert(not known)
     def test_catalog(self):
         data = source("GameFeatures.lua").split("local SKIN_TIER_DATA = [=[", 1)[1].split("]=]", 1)[0]
         rows = [line.split(";") for line in data.strip().splitlines()]
-        self.assertEqual(len(rows), 255)
+        self.assertEqual(len(rows), 258)
         self.assertTrue(all(len(row) == 10 for row in rows))
-        self.assertEqual(len({row[0].casefold() for row in rows}), 255)
+        self.assertEqual(len({row[0].casefold() for row in rows}), 258)
 
     def test_webhook_and_config(self):
         core = source("CoreServices.lua")
