@@ -3923,6 +3923,7 @@ function StandFarm:GetResumeSupport()
 end
 
 function StandFarm:RecoverTransfer()
+    return false, "[SafetyReview] Automatic Stand Farm transfer recovery is disabled"
     if recovering or not transfer or not transfer:Read() then return false end
     local record,reason=transfer:Claim(game.PlaceId,tostring(game.JobId))
     if not record then log("INFO",reason .. "; beta remains stopped"); return false end
