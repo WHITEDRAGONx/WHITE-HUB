@@ -2,19 +2,18 @@ do
 -- BEGIN Movement.lua; original module body retained.
 -- =====================
 -- Movement.lua (WHITE HUB V3)
--- Visible Tween movement, surface resolution, collision restoration.
+-- Surface projection + native Humanoid movement only.
 -- =====================
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Player = Players.LocalPlayer
 local Movement = {}
 
 local _connections = {}
-local _activeTween = nil
 local _movementSequence = 0
+local _activeHumanoid = nil
 
 local function disconnectAll()
     for _, connection in ipairs(_connections) do
@@ -23,132 +22,142 @@ local function disconnectAll()
     table.clear(_connections)
 end
 
-local function cancelTween()
-    _movementSequence = _movementSequence + 1
-    if _activeTween then
-        pcall(function() _activeTween:Cancel() end)
-        _activeTween = nil
-    end
+local function GetCharacterParts()
+    local char = Player.Character
+    if not char then return nil, nil, nil end
+    return char,
+        char:FindFirstChild("HumanoidRootPart"),
+        char:FindFirstChildWhichIsA("Humanoid")
 end
 
-local function GetHRP()
-    local char = Player.Character
-    return char and char:FindFirstChild("HumanoidRootPart") or nil
+local function cancelMove()
+    _movementSequence = _movementSequence + 1
+    local humanoid = _activeHumanoid
+    local _, root = GetCharacterParts()
+    if humanoid and humanoid.Parent and root then
+        pcall(function() humanoid:MoveTo(root.Position) end)
+    end
+    _activeHumanoid = nil
 end
 
 function Movement:Init()
     disconnectAll()
     table.insert(_connections, Player.CharacterAdded:Connect(function()
-        cancelTween()
+        cancelMove()
         task.wait(1)
         Movement:FixCamera()
     end))
 end
 
--- Noclip was used by the old underground movement paths. It is deliberately
--- rejected now; character collision remains owned by the game.
+-- Noclip is intentionally rejected. Collision remains controlled by YBA.
 function Movement:SetNoclip(value)
     if value == true then
-        return false, "Noclip is disabled in visible-movement mode"
+        return false, "Noclip is disabled; use normal character movement"
     end
     return true
 end
 
--- Resolve an X/Z destination to the first solid, walkable surface below it.
--- This keeps legacy safe-spot coordinates from sending the character below the map.
+-- Resolve legacy coordinates to a solid walkable surface. No underground targets.
 function Movement:GetSurfaceCFrame(cf, clearance)
     if typeof(cf) ~= "CFrame" then
-        return nil, "Invalid CFrame destination"
+        return nil, "Invalid destination"
     end
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances = {Player.Character}
     params.IgnoreWater = false
-
     local origin = Vector3.new(cf.Position.X, math.max(cf.Position.Y + 256, 256), cf.Position.Z)
     local result = Workspace:Raycast(origin, Vector3.new(0, -2048, 0), params)
     if not result or result.Normal.Y < 0.55 or result.Material == Enum.Material.Water then
-        return nil, "No safe surface found below destination"
+        return nil, "No safe walkable surface found below destination"
     end
-
-    local height = math.max(2.5, tonumber(clearance) or 3.25)
-    local position = result.Position + Vector3.new(0, height, 0)
+    local position = result.Position + Vector3.new(0, math.max(2.5, tonumber(clearance) or 3.25), 0)
     return CFrame.new(position) * (cf - cf.Position)
 end
 
--- Straight-line, visible CFrame tween. Default speed is bounded and linear.
-function Movement:TweenTo(cf, duration)
-    if typeof(cf) ~= "CFrame" then
-        return false, "Invalid Tween destination"
-    end
-    local char = Player.Character
-    local hrp = GetHRP()
-    if not char or not hrp or not hrp.Parent then
-        return false, "Character root is unavailable"
-    end
-
-    local distance = (hrp.Position - cf.Position).Magnitude
-    local seconds = tonumber(duration)
-    if not seconds then
-        seconds = math.clamp(distance / 120, 0.15, 4)
-    else
-        seconds = math.clamp(seconds, 0.1, 6)
+-- Native Humanoid:MoveTo; the game controls acceleration, collisions and replication.
+-- This replaces client-side TweenService/CFrame displacement. duration is ignored
+-- for compatibility because WalkSpeed is owned by the game.
+function Movement:MoveTo(cf)
+    if typeof(cf) ~= "CFrame" then return false, "Invalid MoveTo destination" end
+    local char, root, humanoid = GetCharacterParts()
+    if not char or not root or not humanoid or humanoid.Health <= 0 then
+        return false, "Live Character/Humanoid is unavailable"
     end
 
-    cancelTween()
+    cancelMove()
     local sequence = _movementSequence
-    local tween = TweenService:Create(
-        hrp,
-        TweenInfo.new(seconds, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
-        {CFrame = cf}
-    )
-    _activeTween = tween
-    tween:Play()
+    local destination = cf.Position
+    local distance = (root.Position - destination).Magnitude
+    if distance <= 3 then return true end
 
-    local playbackState = tween.Completed:Wait()
-    if _activeTween == tween then _activeTween = nil end
-    if sequence ~= _movementSequence or Player.Character ~= char or not hrp.Parent then
-        return false, "Movement was cancelled or Character changed"
+    local walkSpeed = math.max(4, tonumber(humanoid.WalkSpeed) or 16)
+    local timeout = math.clamp(distance / walkSpeed * 2.5 + 3, 4, 60)
+    local deadline = os.clock() + timeout
+    _activeHumanoid = humanoid
+    local called, moveError = pcall(function() humanoid:MoveTo(destination) end)
+    if not called then
+        _activeHumanoid = nil
+        return false, tostring(moveError)
     end
-    if playbackState ~= Enum.PlaybackState.Completed then
-        return false, "Tween did not complete"
+
+    while sequence == _movementSequence and Player.Character == char
+        and root.Parent == char and humanoid.Health > 0 and os.clock() < deadline do
+        if (root.Position - destination).Magnitude <= 3 then
+            _activeHumanoid = nil
+            return true
+        end
+        task.wait(0.1)
     end
-    return true
+
+    if sequence == _movementSequence then
+        pcall(function() humanoid:MoveTo(root.Position) end)
+        _activeHumanoid = nil
+    end
+    if Player.Character ~= char or not root.Parent then
+        return false, "Character changed during MoveTo"
+    end
+    if sequence ~= _movementSequence then
+        return false, "MoveTo was cancelled"
+    end
+    return false, "Native Humanoid movement did not reach the destination"
 end
 
-function Movement:TweenToSurface(cf, duration, clearance)
+-- Compatibility aliases used by older modules; all now use native walking.
+function Movement:TweenTo(cf)
+    return self:MoveTo(cf)
+end
+
+function Movement:MoveToSurface(cf, clearance)
     local surface, reason = self:GetSurfaceCFrame(cf, clearance)
     if not surface then return false, reason end
-    return self:TweenTo(surface, duration)
+    return self:MoveTo(surface)
 end
 
--- Compatibility: old Teleport callers now receive a surface-projected Tween.
--- Call TweenTo only when an exact, already-safe CFrame must be restored.
-function Movement:Teleport(cf, duration)
-    return self:TweenToSurface(cf, duration, 3.25)
+function Movement:TweenToSurface(cf, _duration, clearance)
+    return self:MoveToSurface(cf, clearance or 3.25)
 end
 
+-- Legacy Teleport alias no longer teleports or changes CFrame.
+function Movement:Teleport(cf)
+    return self:MoveToSurface(cf, 3.25)
+end
+
+-- Physics forces are not used to immobilize the character.
 function Movement:Freeze()
-    local hrp = GetHRP()
-    if not hrp then return nil end
-    local bv = Instance.new("BodyVelocity")
-    bv.Name = "WhiteHubFreeze"
-    bv.Velocity = Vector3.new(0, 0, 0)
-    bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-    bv.Parent = hrp
-    return bv
+    return nil
 end
 
 function Movement:FreezeAtPosition(cf)
     if typeof(cf) == "CFrame" then
-        local moved = self:TweenToSurface(cf)
-        if not moved then return nil end
+        local moved, reason = self:MoveToSurface(cf, 3.25)
+        if not moved then return nil, reason end
     end
-    return self:Freeze()
+    return nil
 end
 
-function Movement:Unfreeze(bv)
-    if bv and bv.Parent then bv:Destroy() end
+function Movement:Unfreeze(_bodyVelocity)
+    return true
 end
 
 function Movement:FixCamera()
@@ -156,14 +165,9 @@ function Movement:FixCamera()
         local camera = Workspace.CurrentCamera
         if not camera then return end
         camera.CameraType = Enum.CameraType.Custom
-        local char = Player.Character
-        if not char then return end
-        local hrp = char:FindFirstChild("HumanoidRootPart")
-        local hum = char:FindFirstChildWhichIsA("Humanoid")
-        if hum then camera.CameraSubject = hum end
-        if hrp then
-            camera.CFrame = CFrame.new(hrp.Position + Vector3.new(0, 5, 10), hrp.Position)
-        end
+        local char, root, humanoid = GetCharacterParts()
+        if humanoid then camera.CameraSubject = humanoid end
+        if root then camera.CFrame = CFrame.new(root.Position + Vector3.new(0, 5, 10), root.Position) end
     end)
 end
 
@@ -194,7 +198,7 @@ function Movement:ClearFocus()
 end
 
 function Movement:Destroy()
-    cancelTween()
+    cancelMove()
     self:ClearFocus()
     disconnectAll()
 end
