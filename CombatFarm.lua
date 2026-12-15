@@ -421,24 +421,27 @@ local function goToSafeSpot(reason, preserveCamera, forceTeleport)
     if not _movement then return false end
     local hrp = _movement:GetCharacter("HumanoidRootPart")
     if not hrp then return false end
-    local distance = (hrp.Position - SAFE_SPOT.Position).Magnitude
+    local surfaceSpot, surfaceReason = _movement:GetSurfaceCFrame(SAFE_SPOT, 3.25)
+    if not surfaceSpot then
+        moduleLog("WARN", "[CombatFarm][Tween] Safe surface unavailable: " .. tostring(surfaceReason))
+        return false
+    end
+    local distance = (hrp.Position - surfaceSpot.Position).Magnitude
     if distance <= 6 then return true end
     if not forceTeleport and tick() - lastSafeTeleportAt < 0.75 then return true end
     lastSafeTeleportAt = tick()
-    _movement:SetNoclip(true)
-    if not preserveCamera then
-        _movement:ClearFocus()
+    if not preserveCamera then _movement:ClearFocus() end
+    local moved, moveReason = _movement:TweenTo(surfaceSpot)
+    if not moved then
+        moduleLog("WARN", "[CombatFarm][Tween] Safe-spot move failed: " .. tostring(moveReason))
+        return false
     end
-    pcall(function() _movement:Teleport(SAFE_SPOT) end)
     pcall(function()
         hrp.AssemblyLinearVelocity = Vector3.zero
         hrp.AssemblyAngularVelocity = Vector3.zero
     end)
-    _movement:SetNoclip(false)
-    if not preserveCamera then
-        _movement:FixCamera()
-    end
-    moduleLog("INFO", "[CombatFarm][SafeSpot] " .. tostring(reason or "No active target") .. ".")
+    if not preserveCamera then _movement:FixCamera() end
+    moduleLog("INFO", "[CombatFarm][Tween] Reached visible surface safe spot: " .. tostring(reason or "No active target") .. ".")
     return true
 end
 
