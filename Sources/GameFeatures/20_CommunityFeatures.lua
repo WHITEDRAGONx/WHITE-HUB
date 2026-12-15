@@ -833,6 +833,7 @@ function Community:StartPilot()
 end
 
 function Community:SetAntiAFK(on)
+    if config then config:Set("CommunityAntiAFK", false) end; disconnect(afkConnection); afkConnection=nil; return false, "Synthetic AFK input is disabled; use normal player activity"
     if config then config:Set("CommunityAntiAFK", on==true) end
     disconnect(afkConnection);afkConnection=nil
     if on then
