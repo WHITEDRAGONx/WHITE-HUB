@@ -1633,10 +1633,17 @@ local function applyRemoteControl(modules, payload, device)
 
     local states = payload.states
     if type(states) ~= "table" then return false, "Remote-control states are missing" end
+    local anyRemoteStart = false
     for _, key in ipairs({"item", "stand", "prestige", "quest", "npc"}) do
         if type(states[key]) ~= "boolean" then
             return false, "Invalid remote-control value for " .. key
         end
+        if states[key] then anyRemoteStart = true end
+    end
+    -- Safety maintenance: remote control may stop existing modes, but it may
+    -- not start or restore any farm/automation while the release is under audit.
+    if anyRemoteStart then
+        return false, "Remote starts are disabled during safety maintenance; turn every farm mode OFF"
     end
 
     local targetSettings
