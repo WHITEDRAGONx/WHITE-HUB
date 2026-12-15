@@ -891,63 +891,13 @@ local function readTransfer()
 end
 
 local AP_RUNTIME_BUILD='AP-STORY-20261208-R27-REQUIEM-WORTHINESS'
-local function buildQueuedTransferLoader(record)
-    local q=string.format
-    local lines={
-        'local FILE='..q('%q',AP_TRANSFER_FILE),
-        'local MARKER='..q('%q',AP_TRANSFER_MARKER),
-        'local EXPECTED_ID='..q('%q',record.id),
-        'local BASE='..q('%q',AP_TRANSFER_BASE),
-        'local ok,raw=pcall(readfile,FILE); if not ok or type(raw)~="string" then return end',
-        'local decoded,r=pcall(function() return game:GetService("HttpService"):JSONDecode(raw) end)',
-        'if not decoded or type(r)~="table" or r.schema~="WHITE_HUB_AUTOPRESTIGE_TRANSFER_V1" or r.id~=EXPECTED_ID or r.destination~=game.JobId or r.place~=game.PlaceId or r.origin==game.JobId or (r.kind~="restock" and r.kind~="manual") then return end',
-        'local service=game:GetService("TeleportService")',
-        'local markerOk,marker=pcall(function() return service:GetTeleportSetting(MARKER) end); if not markerOk or marker~=EXPECTED_ID then return end',
-        'local mainOk,main=pcall(function() return game:HttpGet(BASE.."Main.lua") end); if not mainOk or type(main)~="string" then return end',
-        'local runtimeOk,runtime=pcall(function() return game:HttpGet(BASE.."AutoPrestigeRuntime.lua") end); if not runtimeOk or type(runtime)~="string" or not runtime:find('..q('%q',AP_RUNTIME_BUILD)..',1,true) then return end',
-        'local farmOk,farm=pcall(function() return game:HttpGet(BASE.."Farm.lua") end); if not farmOk or not farm:find("WHITEHUB_AUTOPRESTIGE_NO_SPAWN_HOP_AFTER",1,true) then return end',
-        'local oldBase='..q('%q','local BASE_URL = "https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/"'),
-        'local newBase='..q('%q','local BASE_URL = "'..AP_TRANSFER_BASE..'"'),
-        'local at=main:find(oldBase,1,true); if not at then return end',
-        'main=main:sub(1,at-1)..newBase..main:sub(at+#oldBase)',
-        'local compiler=loadstring or load; if type(compiler)~="function" then return end',
-        'local chunk,err=compiler(main,"@WHITE_HUB_AUTOPRESTIGE_AUTOHOP"); if not chunk then warn(err); return end',
-        'chunk()'
-    }
-    return table.concat(lines,'\n')
+local function buildQueuedTransferLoader(_record)
+    -- Queued executor code is intentionally unavailable in maintenance mode.
+    return nil
 end
 
-
-local function issueTransfer(record)
-    if type(writefile)~='function' or type(readfile)~='function'
-        or type(transferQueueFunction())~='function'
-        or type(TeleportService.SetTeleportSetting)~='function'
-        or type(TeleportService.GetTeleportSetting)~='function'
-        or not validTransferRecord(record) then
-        return false,'AutoPrestige transfer persistence/queue API unavailable'
-    end
-    local encodedOk,raw=pcall(HttpService.JSONEncode,HttpService,record)
-    if not encodedOk or type(raw)~='string' or #raw>5000 then
-        return false,'AutoPrestige transfer record could not be encoded'
-    end
-    local writeOk=pcall(writefile,AP_TRANSFER_FILE,raw)
-    local readOk,readBack=pcall(readfile,AP_TRANSFER_FILE)
-    if not writeOk or not readOk or readBack~=raw then
-        invalidateTransfer(record.id)
-        return false,'AutoPrestige transfer record could not be persisted'
-    end
-    local markerOk=pcall(TeleportService.SetTeleportSetting,TeleportService,AP_TRANSFER_MARKER,record.id)
-    local markerReadOk,marker=pcall(TeleportService.GetTeleportSetting,TeleportService,AP_TRANSFER_MARKER)
-    if not markerOk or not markerReadOk or marker~=record.id then
-        invalidateTransfer(record.id)
-        return false,'AutoPrestige one-use teleport marker unavailable'
-    end
-    local queued,result=pcall(transferQueueFunction(),buildQueuedTransferLoader(record))
-    if not queued or result==false then
-        invalidateTransfer(record.id)
-        return false,'AutoPrestige destination loader could not be queued'
-    end
-    return true
+local function issueTransfer(_record)
+    return false, "Auto Prestige queued code execution is disabled during safety maintenance"
 end
 
 local function claimArrivalTransfer()
