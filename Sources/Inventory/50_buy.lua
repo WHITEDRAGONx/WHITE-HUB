@@ -1,6 +1,7 @@
 -- BUY LUCKY ARROWS
 -- =====================
 function Inventory:BuyLucky()
+    return false, "Script-driven Lucky Arrow buying is disabled; use the in-game Merchant manually"
     if not _config:Get("FarmEnabled") then return end
     if not _config:Get("BuyLucky")     then return end
     if self:Count("Lucky Arrow") >= LUCKY_STOP then return end
