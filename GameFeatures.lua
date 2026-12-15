@@ -3596,6 +3596,7 @@ function Trade:BuySelectedReward(source)
     end)
 end
 function Trade:BuyLuckyArrow(source)
+    return false, "Script-driven Lucky Arrow purchases are disabled; use Jack dialogue in-game"
     return action(source,function()
         return buyReward(self,"Normal Items","Lucky Arrow",true)
     end)
