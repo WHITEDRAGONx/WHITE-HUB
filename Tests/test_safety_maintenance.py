@@ -1,0 +1,115 @@
+import hashlib
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def body_between(source: str, start: str, end: str) -> str:
+    a = source.index(start)
+    b = source.index(end, a)
+    return source[a:b]
+
+
+class SafetyMaintenanceTests(unittest.TestCase):
+    def test_public_loader_stops_before_network_or_compile(self):
+        source = read("Main.lua")
+        warning = source.index('[WHITE HUB] Temporarily disabled for maintenance')
+        stop = source.index("return", warning)
+        first_http = source.index("game:HttpGet")
+        first_compile = source.index("loadstring")
+        self.assertLess(warning, stop)
+        self.assertLess(stop, first_http)
+        self.assertLess(stop, first_compile)
+
+    def test_movement_uses_native_humanoid_walk_not_root_tween(self):
+        source = read("Sources/CoreServices/40_Movement.lua")
+        bundle = read("CoreServices.lua")
+        marker = "-- =====================\n-- Movement.lua (WHITE HUB V3)"
+        end = "Bundle.Movement = Movement"
+        self.assertEqual(body_between(source, marker, end), body_between(bundle, marker, end))
+        self.assertIn("humanoid:MoveTo(destination)", source)
+        self.assertNotIn("TweenService", source)
+        self.assertNotRegex(source, r"\b(?:hrp|root)\.CFrame\s*=")
+        self.assertIn('return false, "Noclip is disabled', source)
+        self.assertIn("function Movement:Freeze()\n    return nil", source)
+
+    def test_stand_transfer_cannot_queue_or_compile_code(self):
+        source = read("Sources/CoreServices/60_StandTransfer.lua")
+        bundle = read("CoreServices.lua")
+        for content in (source, bundle):
+            issue = body_between(content, "function Transfer:Issue", "function Transfer:Claim")
+            self.assertIn("return false", issue)
+            self.assertNotIn("queue_on_teleport", issue)
+            self.assertNotIn("loadstring", issue)
+
+    def test_auto_prestige_transfer_and_start_are_held(self):
+        source = read("AutoPrestigeRuntime.lua")
+        start = body_between(source, "function Runtime:Start()", "function Runtime:Stop")
+        transfer = body_between(source, "function Runtime:HopAndResume", "function Runtime:CancelTransfer")
+        builder = body_between(source, "local function buildQueuedTransferLoader", "local function claimArrivalTransfer")
+        self.assertIn("return false", start)
+        self.assertIn("return false", transfer)
+        self.assertNotIn("loadstring", builder)
+        self.assertNotIn("game:HttpGet", builder)
+
+    def test_farm_and_stand_farm_entry_points_are_held(self):
+        farm = read("Farm.lua")
+        stand = read("StandFarm.lua")
+        self.assertIn("[SafetyReview] Automated Item/Event Farm is held", body_between(farm, "function Farm:Start()", "function Farm:Stop"))
+        self.assertIn("[SafetyReview] Script-driven item restock is disabled", body_between(farm, "function Farm:Restock", "-- Jack exchange toggles"))
+        self.assertIn("[SafetyReview] Automated Stand Farm is held", body_between(stand, "function StandFarm:Start", "local function"))
+        self.assertIn("[SafetyReview] Automatic Stand Farm resume is disabled", body_between(stand, "function StandFarm:ResumeSavedSession", "function StandFarm:IsRunning"))
+
+    def test_combat_public_entry_points_are_held(self):
+        source = read("Sources/CombatFarm/40_public_api.lua")
+        bundle = read("CombatFarm.lua")
+        for content in (source, bundle):
+            self.assertIn("[SafetyReview] Automated combat/quest workers are disabled", body_between(content, "local function startMode", "function CombatFarm:GetRemoteTargetCatalog"))
+            self.assertIn("[SafetyReview] Script-driven player targeting is disabled", body_between(content, "function CombatFarm:StartPlayerTarget", "function CombatFarm:"))
+    
+    def test_synthetic_afk_pilot_and_low_gfx_callback_dispatch_are_disabled(self):
+        community = read("Sources/GameFeatures/20_CommunityFeatures.lua")
+        settings = read("Sources/Interface/20_Settings.lua")
+        self.assertIn("Stand Pilot changes character collision/physics and is disabled", body_between(community, "function Community:StartPilot()", "function Community:IsPiloting"))
+        self.assertIn("Synthetic AFK input is disabled", body_between(community, "function Community:SetAntiAFK(on)", "local function button"))
+        low_gfx = body_between(settings, "local function nativeInput", "local function fpsValue")
+        self.assertNotIn("getconnections", low_gfx)
+        self.assertNotIn("firesignal", low_gfx)
+
+    def test_inventory_and_halloween_transactions_are_manual_only(self):
+        inventory = read("Inventory.lua")
+        trade = read("Sources/GameFeatures/30_HalloweenExchange.lua")
+        self.assertIn("Script-driven selling is disabled", body_between(inventory, "function Inventory:SellAll", "function Inventory:BuyLucky"))
+        self.assertIn("Script-driven Lucky Arrow buying is disabled", body_between(inventory, "function Inventory:BuyLucky", "function Inventory:"))
+        self.assertIn("Script-driven Jack turn-ins are disabled", body_between(trade, "function Trade:TurnInCandy", "function Trade:BuySelectedReward"))
+        self.assertIn("Script-driven Jack purchases are disabled", body_between(trade, "function Trade:BuySelectedReward", "function Trade:BuyLuckyArrow"))
+        self.assertIn("Script-driven Lucky Arrow purchases are disabled", body_between(trade, "function Trade:BuyLuckyArrow", "function Trade:IsBusy"))
+
+    def test_serverhop_and_discord_remote_start_are_held(self):
+        server_hop = read("Sources/CoreServices/50_ServerHop.lua")
+        webhook = read("Sources/CoreServices/30_Webhook.lua")
+        for name in ("Init", "Prepare", "CleanHop", "Hop", "Rejoin"):
+            self.assertIn("disabled", body_between(server_hop, f"function ServerHop:{name}", "function ServerHop:"))
+        remote = body_between(webhook, "local function applyRemoteControl", "startPresence =")
+        self.assertIn("Remote starts are disabled during safety maintenance", remote)
+
+    def test_release_hashes_match_generated_module_bodies(self):
+        manifest = json.loads(read("latest.json"))
+        for filename in ("AutoPrestigeRuntime.lua", "CombatFarm.lua", "CoreServices.lua", "Farm.lua", "GameFeatures.lua", "Interface.lua", "Inventory.lua", "StandFarm.lua"):
+            content = read(filename)
+            match = re.match(r"-- REVISION: ([0-9a-f]+)\n", content)
+            self.assertIsNotNone(match, filename)
+            actual = hashlib.sha256(content[match.end():].encode("utf-8")).hexdigest()
+            self.assertEqual(match.group(1), actual, filename)
+            self.assertEqual(manifest["modules"][filename], actual, filename)
+
+
+if __name__ == "__main__":
+    unittest.main()
