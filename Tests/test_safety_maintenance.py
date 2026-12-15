@@ -100,6 +100,21 @@ class SafetyMaintenanceTests(unittest.TestCase):
         remote = body_between(webhook, "local function applyRemoteControl", "startPresence =")
         self.assertIn("Remote starts are disabled during safety maintenance", remote)
 
+    def test_catalog_refresh_uses_only_cache_and_local_fallbacks(self):
+        source = read("Sources/GameFeatures/10_GameCatalog.lua")
+        refresh = body_between(source, "function Refresh:Refresh()", "function Refresh:Init")
+        init = body_between(source, "function Refresh:Init", "return Refresh")
+        self.assertIn("return false", refresh)
+        self.assertNotIn("game:HttpGet", refresh)
+        self.assertNotIn("self:Refresh()", init)
+        self.assertNotIn("task.delay(TTL", init)
+
+    def test_webhook_init_does_not_start_background_http_polling(self):
+        source = read("Sources/CoreServices/30_Webhook.lua")
+        init = body_between(source, "function Webhook:Init", "function Webhook:Destroy")
+        self.assertNotIn("startPresence(", init)
+        self.assertNotIn("startCandyWatch(", init)
+
     def test_release_hashes_match_generated_module_bodies(self):
         manifest = json.loads(read("latest.json"))
         for filename in ("AutoPrestigeRuntime.lua", "CombatFarm.lua", "CoreServices.lua", "Farm.lua", "GameFeatures.lua", "Interface.lua", "Inventory.lua", "StandFarm.lua"):
