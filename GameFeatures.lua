@@ -1,4 +1,4 @@
--- REVISION: 4639f8af8cb8f7fb2e4e15f50dd9f1a669db7621830957e2d6c976ead20706bc
+-- REVISION: 8e9ab6a872390f6ea55365945f6d804935b8efaa7c1620e26d7c56884c220b00
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -710,6 +710,10 @@ local skinNames={
     "Roasted Turkey",
     "Electric Turkey",
     "Scarecrow",
+    -- 2026 Christmas event fallback names (Trello may sync these separately).
+    "Regal Aurora",
+    "Red-Nosed Monster",
+    "Pine Experience",
 }
 local questNames={
  "Abbacchio's Partner",
@@ -756,6 +760,8 @@ end
 -- The sheet's colored score bands establish these floors: S+ 1762.5, S 1337.5,
 -- A 925, B 650, C 450, D 237.5, F below 237.5. Keep Valuable Skin uses A and above.
 local SKIN_TIER_DATA = [=[
+-- Christmas 2026 estimates use the existing v1.81 component weights; these are provisional until the official Trello tier sheet is updated.
+Regal Aurora;The World Over Heaven;40;1200;Legendary;600;150;700;450;3100
 Crazy Overseer Requiem;Crazy Diamond Requiem;41;1100;Legendary;600;150;700;450;3000
 Wendigo;Tusk Act 4;35;900;Legendary;600;150;700;450;2800
 Made in Christmas Future;Made in Heaven;31;800;Legendary;600;150;700;450;2700
@@ -791,6 +797,7 @@ Diamondhead;Crazy Diamond Requiem;41;1100;Epic;400;0;0;300;1800
 Grim Reaper;King Crimson Requiem;43;500;Legendary;300;75;700;225;1800
 Haunted Jack-O-Platinum;Star Platinum: The World;9;500;Legendary;450;112.5;700;0;1762.5
 Nether Report;Weather Report;28;600;Uncommon;200;50;700;150;1700
+Red-Nosed Monster;Scary Monsters;32;150;Epic;400;100;700;300;1650
 Korra;Weather Report;28;600;Legendary;600;0;0;450;1650
 Zeus (GOW);Weather Report;28;600;Legendary;600;0;0;450;1650
 Bondrewd;Diver Down;29;600;Legendary;600;0;0;450;1650
@@ -826,6 +833,7 @@ Tyrant Crimson;King Crimson;23;250;Epic;400;0;700;0;1350
 Jester Crimson;King Crimson;23;250;Uncommon;200;50;700;150;1350
 Pumpkin Patch;Stone Free;26;250;Uncommon;200;50;700;150;1350
 Festive Free;Stone Free;26;250;Uncommon;200;50;700;150;1350
+Pine Experience;Gold Experience;15;250;Uncommon;200;50;700;150;1350
 King Krampus;King Crimson Requiem;43;500;Uncommon;150;0;700;0;1350
 Moon of Christmas Present;C-Moon;30;600;Common;37.5;0;700;0;1337.5
 Spirit Bomb Sword;Anubis;6;100;Epic;400;100;700;0;1300
@@ -1039,7 +1047,7 @@ end
 local skinTierEntries,skinTierByName={},{}
 -- EXPECTED_TIER_ROWS is the size of the official v1.81 PDF table. It is checked
 -- against rows actually parsed and indexed, never against the raw text alone.
-local EXPECTED_TIER_ROWS=255
+local EXPECTED_TIER_ROWS=258
 local tierRows={rawLines=0,parsed=0,malformed=0,duplicate=0,emptyKey=0}
 local tierProblems={}
 local function noteTierProblem(kind,lineNo,detail)
@@ -1366,7 +1374,7 @@ function Catalog:GetSkinDisplayName(skinName)
  return "["..info.tier.." | "..tostring(info.totalPoints).." pts] "..info.name.." | "..info.stand
 end
 function Catalog:GetTierCatalogInfo()
- return {version="v1.81",count=#skinTierEntries,valuableFloor=925}
+ return {version="v1.81",count=#skinTierEntries,valuableFloor=925,provisionalCount=3}
 end
 local skinListCache=nil
 function Catalog:GetSkins(saved)
