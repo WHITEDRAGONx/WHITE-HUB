@@ -676,6 +676,7 @@ function ServerHop:CleanHop(canContinue, onDestination)
 end
 
 function ServerHop:Hop(canContinue, onDestination)
+    return false, "Script-driven server hopping is disabled; use Roblox server selection manually"
     -- Mandatory CleanHop: no classic/dirty server-transfer path remains.
     return self:CleanHop(canContinue,onDestination)
 end
