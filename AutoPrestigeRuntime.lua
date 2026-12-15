@@ -901,6 +901,8 @@ local function issueTransfer(_record)
 end
 
 local function claimArrivalTransfer()
+    -- A prior queued transfer must never restore automation while maintenance is active.
+    return nil
     local record=readTransfer()
     if not record or record.destination~=tostring(game.JobId) then return nil end
     local markerOk,marker=pcall(TeleportService.GetTeleportSetting,TeleportService,AP_TRANSFER_MARKER)
