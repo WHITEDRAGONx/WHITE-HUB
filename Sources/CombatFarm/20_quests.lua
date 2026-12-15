@@ -461,7 +461,7 @@ local function collectItem(itemName, requiredAmount, token)
                     if prompt then fireproximityprompt(prompt) end
                     task.wait(0.6)
                     movement:Unfreeze(bv)
-                    movement:TweenTo(oldCF)
+                    movement:TweenToSurface(oldCF, nil, 3.25)
                 end
             end
         end
