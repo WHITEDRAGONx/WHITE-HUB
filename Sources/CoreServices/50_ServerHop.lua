@@ -527,6 +527,7 @@ local function cleanHopShutdown(epoch)
 end
 
 function ServerHop:CleanHop(canContinue, onDestination)
+    return false, "Queued clean-hop runtime transfer is disabled; use Roblox server selection manually"
     if canContinue~=nil and type(canContinue)~="function" then
         return false,"Invalid ServerHop continuation guard"
     end
