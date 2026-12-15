@@ -2053,6 +2053,7 @@ function Runtime:Init(all)
 end
 function Runtime:Register(callback) registered=callback end
 function Runtime:Start()
+    return false, "Auto Prestige automation is held during safety maintenance; use normal in-game progression"
     if modules and modules.AutoPrestigeUnavailable then return false,tostring(modules.AutoPrestigeUnavailable) end
     if not registered then return false,'Auto Prestige not registered yet' end
     if self:IsBusy() then return false,'Previous Auto Prestige work/result unresolved' end
