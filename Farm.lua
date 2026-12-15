@@ -1244,6 +1244,7 @@ local STAND_MONEY_SAFE_ITEMS = {
     ["Clackers"]=true, ["Steel Ball"]=true, ["Zeppeli's Hat"]=true,
 }
 function Farm:FarmMoney(ownerActive, targetMoney)
+    return false, "[SafetyReview] Script-driven money collection is disabled during safety maintenance"
     if type(ownerActive)~="function" then return false,"Invalid money-farm owner guard" end
     targetMoney=math.floor(tonumber(targetMoney) or 0)
     if targetMoney<=0 then return true,"Money target already satisfied" end
