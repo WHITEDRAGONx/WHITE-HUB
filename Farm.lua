@@ -574,6 +574,7 @@ end
 -- Synchronous handoff from StandFarm. It never enables the normal phases,
 -- sells/buys, changes persistent item filters, or hops with a result in flight.
 function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode, batchNames)
+    return false, "[SafetyReview] Script-driven item restock is disabled; collect items manually in-game"
     local allowedNames = { ["Rokakaka"]=true, ["Mysterious Arrow"]=true,
         ["Rib Cage of The Saint's Corpse"]=true }
     if ownerKind=="stand" then allowedNames["Lucky Arrow"]=true end
