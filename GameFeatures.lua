@@ -1874,6 +1874,7 @@ function Community:IsPiloting()
 end
 
 function Community:StartPilot()
+    return false, "Stand Pilot changes character collision/physics and is disabled during safety maintenance"
     if pilot or self._pilotStarting then
         return false,"Stand Pilot is already starting or active"
     end
