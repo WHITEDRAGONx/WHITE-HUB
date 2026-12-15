@@ -842,6 +842,7 @@ local function buyReward(self,catName,label,repeatable)
     return false,"Purchase result unresolved. Check inventory/points manually; no retry this runtime"
 end
 function Trade:BuySelectedReward(source)
+    return false, "Script-driven Jack purchases are disabled; use Jack dialogue in-game"
     return action(source,function()
         local catName=config:Get("HalloweenRewardCategory")
         local itemSelection=tostring(config:Get("HalloweenRewardTarget") or "")
