@@ -1253,6 +1253,7 @@ end
 -- Only Start() is allowed to consume items; its normal skin/stand/ownership
 -- checks are NOT bypassed. This method is called once by the loader.
 function StandFarm:ResumeSavedSession()
+    return false, "[SafetyReview] Automatic Stand Farm resume is disabled; saved settings are preserved"
     if not config or config:Get("StandFarmEnabled") ~= true
         or running or recovering or awaitingTransfer then return false end
     local token=runToken
