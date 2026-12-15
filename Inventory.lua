@@ -1750,6 +1750,7 @@ end
 -- Manual invocation uses the exact same Merchant routes, but does not require
 -- the continuous Farm and Auto Sell toggles. All SellItems filters still apply.
 function Inventory:SellAll(manualRequest, onlyNames)
+    return false, "Script-driven selling is disabled; use the in-game Merchant manually"
     local isManual = manualRequest == true
     if not isManual and not _config:Get("FarmEnabled") then
         return false, 0, 0, "Farm disabled"
