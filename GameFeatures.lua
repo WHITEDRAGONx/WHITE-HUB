@@ -1,4 +1,4 @@
--- REVISION: 8e9ab6a872390f6ea55365945f6d804935b8efaa7c1620e26d7c56884c220b00
+-- REVISION: 377fdc8b13b3dadcd2761d5d63783a31d81276624b89ce46b44b3ec2d127a1c4
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -99,124 +99,33 @@ function Refresh:Destroy()
 end
 
 function Refresh:Refresh()
-    if busy or not modules then return false end
-    busy=true
-    state='refreshing'
-    local token=epoch
-    local deadline=os.clock()+10
-    local owner=modules
-
-    local function alive()
-        return token==epoch and modules==owner and os.clock()<deadline
-    end
-
-    local function read(path)
-        if not alive() then error('cancelled') end
-        local body=game:HttpGet(BASE..path)
-        if not alive() or type(body)~='string' or #body>250000 then
-            error('unavailable')
-        end
-        return game:GetService('HttpService'):JSONDecode(body)
-    end
-
-    task.delay(10,function()
-        if token==epoch and busy then
-            state='timeout'
-            log('Skin catalog refresh timed out; local/fixed names retained')
-        end
-    end)
-
-    task.spawn(function()
-        local ok,result,standMap=pcall(function()
-            local lists=read('lists?fields=name')
-            local standByListId={}
-            if type(lists)~='table' or #lists>128 then error('invalid lists') end
-
-            local prefix='Stand Skins:'
-            for _,list in ipairs(lists) do
-                if type(list)=='table' and type(list.name)=='string'
-                    and list.name:sub(1,#prefix)==prefix and type(list.id)=='string' then
-                    local standName=string.match(list.name:sub(#prefix+1),'^%s*(.-)%s*$') or ''
-                    if standName~='' and #standName<=100 then
-                        standByListId[list.id]=standName
-                    end
-                end
-            end
-            if next(standByListId)==nil then error('no skin lists') end
-
-            local cards=read('cards?fields=name,idList&limit=1000')
-            local titles,map={},{}
-            if type(cards)~='table' or #cards>1000 then error('invalid cards') end
-            for _,card in ipairs(cards) do
-                local standName=type(card)=='table' and standByListId[card.idList]
-                if standName and type(card.name)=='string' and card.name~='' then
-                    titles[#titles+1]=card.name
-                    map[card.name]=standName
-                end
-            end
-
-            local clean=checked(titles)
-            local cleanMap=checkedStandMap(map)
-            if not clean or #clean==0 or not cleanMap or next(cleanMap)==nil then
-                error('invalid skin/Stand mapping')
-            end
-            return clean,cleanMap
-        end)
-
-        busy=false
-        if token~=epoch or modules~=owner then return end
-        if ok and alive() then
-            names=result
-            skinStandByName=standMap
-            state='trello'
-            if owner.Config then
-                pcall(owner.Config.Set,owner.Config,'SkinCatalogCache',{
-                    schema=2,
-                    board='ROfFdASc',
-                    time=os.time(),
-                    names=names,
-                    standMap=skinStandByName
-                })
-            end
-            log('Skin catalog updated automatically: '..tostring(#names)..' Trello names with explicit Stand ownership')
-        else
-            state='offline'
-            log('Skin catalog online refresh unavailable; local/fixed names retained; skin-to-Stand mapping unavailable')
-        end
-    end)
-    return true
+    return false, "Online Trello catalog refresh is disabled during safety maintenance; cached/local names remain available"
 end
 
 function Refresh:Init(all)
-    if all.TaskManager and type(all.TaskManager.Scope)=="function" then taskScope=all.TaskManager:Scope("GameFeatures") end
+    if all.TaskManager and type(all.TaskManager.Scope)=="function" then
+        taskScope=all.TaskManager:Scope("GameFeatures")
+    end
     epoch=epoch+1
     modules=all
     names={}
     skinStandByName={}
-    state='fallback'
+    state="fallback"
 
-    local cache=all.Config and all.Config:Get('SkinCatalogCache')
-    local clean=type(cache)=='table' and (cache.schema==1 or cache.schema==2)
-        and cache.board=='ROfFdASc' and checked(cache.names)
-    local cachedMap=type(cache)=='table' and cache.schema==2 and checkedStandMap(cache.standMap)
-    local fresh=type(cache)=='table' and cache.schema==2 and clean and cachedMap
-        and type(cache.time)=='number' and cache.time<=os.time()+60
-        and os.time()-cache.time<TTL
-
+    local cache=all.Config and all.Config:Get("SkinCatalogCache")
+    local clean=type(cache)=="table" and (cache.schema==1 or cache.schema==2)
+        and cache.board=="ROfFdASc" and checked(cache.names)
+    local cachedMap=type(cache)=="table" and cache.schema==2 and checkedStandMap(cache.standMap)
     if clean then
         names=clean
-        state='cache'
+        state="cache"
     end
     if cachedMap then skinStandByName=cachedMap end
-    if not fresh then self:Refresh() end
-
-    local token=epoch
-    local function scheduled()
-        if token~=epoch or not modules then return end
-        self:Refresh()
-        task.delay(TTL,scheduled)
+    if not clean then
+        state="fallback"
     end
-    task.delay(TTL,scheduled)
+    -- No executor HTTP requests are issued automatically or on demand.
+    log("Online catalog refresh disabled; cached/local names retained")
 end
 
 return Refresh
