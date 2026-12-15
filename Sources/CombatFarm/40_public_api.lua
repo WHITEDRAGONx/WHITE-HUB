@@ -1,6 +1,7 @@
 -- PUBLIC API
 -- =============================================
 local function startMode(mode)
+    return false, "[SafetyReview] Automated combat/quest workers are disabled; play through the normal game controls"
     local m=_G.WhiteHubModules
     if m and m.AutoPrestigeRuntime and m.AutoPrestigeRuntime:IsBusy() then return false,"Auto Prestige pending" end
     if isRunning and activeMode == mode then return end
