@@ -1,4 +1,4 @@
--- REVISION: 0b666401281fc534c437ea5c3edb4c7d912900716cf3305509b829c8a0524d18
+-- REVISION: 063b68d8734f14614fee8754bccfc167a32667f7946930bc8874d0dc9e2f3406
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -218,75 +218,8 @@ local function hasConfigChanged()
     return false
 end
 
--- Hooks & bypasses
-local function ApplyHooks()
-    local env = getgenv and getgenv() or _G
-    local currentJob=tostring(game.JobId)
-    local priorJob=tostring(env.__WhiteHubFarmDiagJobId or "none")
-    local hookFlag=env.__WhiteHubFarmHooksApplied==true
-    moduleLog("INFO",("[Farm][HopDiag] job=%s priorJob=%s hookFlagAtBoot=%s fastPickup=%s runtime=%s"):format(
-        currentJob,priorJob,tostring(hookFlag),
-        tostring(_config and _config:Get("FastPickupEnabled")==true),
-        tostring(env.__WhiteHubRuntimeId or "unknown")))
-    if priorJob~="none" and priorJob~=currentJob and hookFlag then
-        moduleLog("WARN","[Farm][HopDiag] Hook marker survived a server change; hook validity is UNVERIFIED in this game instance")
-    end
-    env.__WhiteHubFarmDiagJobId=currentJob
-    if env.__WhiteHubFarmHooksApplied then return end
-    env.__WhiteHubFarmHooksApplied = true
-
-    pcall(function()
-        local oldMag
-        oldMag = hookmetamethod(Vector3.new(), "__index", newcclosure(function(self, index)
-            local src = tostring(getcallingscript())
-            if not checkcaller() and index == "magnitude" and src == "ItemSpawn" then return 0 end
-            return oldMag(self, index)
-        end))
-    end)
-    pcall(function()
-        local oldNc
-        oldNc = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            local args = {...}
-            if not checkcaller() and rawequal(self.Name, "Returner") and rawequal(args[1], "idklolbrah2de") then
-                return "  ___XP DE KEY"
-            end
-            return oldNc(self, ...)
-        end))
-    end)
-end
-
-local function ApplyCrashBypass()
-    -- A/B diagnostic only. Set BEFORE the dev loader in a fresh client session.
-    local env = getgenv and getgenv() or _G
-    if env.WhiteHubDevSkipCrashBypass == true then
-        moduleLog("WARN", "[Farm][ClientFXTest] FunctionLibrary.pcall hook skipped by DEV flag (fresh-session A/B test).")
-        return
-    end
-    task.delay(3, function()
-        pcall(function()
-            local Modules = ReplicatedStorage:WaitForChild("Modules", 10)
-            if not Modules then return end
-            local FuncLib = require(Modules:WaitForChild("FunctionLibrary", 10))
-            if not FuncLib or type(FuncLib) ~= "table" then return end
-            local OldPcall = FuncLib.pcall
-            if type(OldPcall) ~= "function" then return end
-            FuncLib.pcall = function(...)
-                local f = ...
-                if type(f) == "function" and #getupvalues(f) == 11 then return end
-                return OldPcall(...)
-            end
-        end)
-    end)
-end
-
-local function ApplyAntiAfk()
-    pcall(function()
-        local connection = Player.Idled:Connect(function()
-            game:GetService("VirtualUser"):ClickButton2(Vector2.new())
-        end)
-        table.insert(runtimeConnections, connection)
-    end)
-end
+-- Runtime safety: keep the game's client functions and input behavior unmodified.
+-- No executor hooks, FunctionLibrary patches, or synthetic anti-AFK input are installed.
 
 local function SkipLoadingScreen()
     task.wait(1)
@@ -586,6 +519,10 @@ local function startupFarmActive()
 end
 
 local function Startup()
+    if not startupFarmActive() then
+        moduleLog("INFO", "[Farm] Startup interaction skipped; all collection modes are OFF.")
+        return
+    end
     SkipLoadingScreen()
 
     local waitTime = 0
@@ -1234,9 +1171,6 @@ function Farm:Start()
 
     if not runtimeSetup then
         runtimeSetup = true
-        ApplyHooks()
-        ApplyCrashBypass()
-        ApplyAntiAfk()
         InitItemDetection()
         SetupWebhookListener()
         startupBusy = true
