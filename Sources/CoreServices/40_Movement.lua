@@ -2,20 +2,19 @@ do
 -- BEGIN Movement.lua; original module body retained.
 -- =====================
 -- Movement.lua (WHITE HUB V3)
--- Collision-safe noclip, freeze helpers, camera lifecycle.
+-- Visible Tween movement, surface resolution, collision restoration.
 -- =====================
 
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Player = Players.LocalPlayer
 local Movement = {}
 
-local _noclipActive = false
-local _collisionState = {}
 local _connections = {}
-local _lastNoclipPass = 0
+local _activeTween = nil
+local _movementSequence = 0
 
 local function disconnectAll()
     for _, connection in ipairs(_connections) do
@@ -24,68 +23,11 @@ local function disconnectAll()
     table.clear(_connections)
 end
 
-local function shouldIgnorePart(char, part)
-    local standMorph = char and char:FindFirstChild("StandMorph")
-    return standMorph and part:IsDescendantOf(standMorph)
-end
-
-local function applyNoclipPass()
-    if not _noclipActive then return end
-    local char = Player.Character
-    if not char then return end
-
-    for _, part in ipairs(char:GetDescendants()) do
-        if part:IsA("BasePart") and not shouldIgnorePart(char, part) then
-            if _collisionState[part] == nil then
-                _collisionState[part] = part.CanCollide
-            end
-            if part.CanCollide then
-                part.CanCollide = false
-            end
-        end
-    end
-end
-
-local function restoreCollisions()
-    for part, previous in pairs(_collisionState) do
-        if part and part.Parent then
-            pcall(function() part.CanCollide = previous end)
-        end
-    end
-    table.clear(_collisionState)
-end
-
-function Movement:Init()
-    disconnectAll()
-
-    table.insert(_connections, RunService.Stepped:Connect(function()
-        if not _noclipActive then return end
-        local now = os.clock()
-        if now - _lastNoclipPass < 0.10 then return end
-        _lastNoclipPass = now
-        applyNoclipPass()
-    end))
-
-    table.insert(_connections, Player.CharacterAdded:Connect(function()
-        table.clear(_collisionState)
-        task.wait(1)
-        if _noclipActive then applyNoclipPass() end
-        Movement:FixCamera()
-    end))
-end
-
-function Movement:SetNoclip(value)
-    value = value == true
-    if value == _noclipActive then
-        if value then applyNoclipPass() end
-        return
-    end
-
-    _noclipActive = value
-    if value then
-        applyNoclipPass()
-    else
-        restoreCollisions()
+local function cancelTween()
+    _movementSequence = _movementSequence + 1
+    if _activeTween then
+        pcall(function() _activeTween:Cancel() end)
+        _activeTween = nil
     end
 end
 
@@ -94,13 +36,96 @@ local function GetHRP()
     return char and char:FindFirstChild("HumanoidRootPart") or nil
 end
 
-function Movement:Teleport(cf)
-    local hrp = GetHRP()
-    if hrp and typeof(cf) == "CFrame" then
-        hrp.CFrame = cf
-        return true
+function Movement:Init()
+    disconnectAll()
+    table.insert(_connections, Player.CharacterAdded:Connect(function()
+        cancelTween()
+        task.wait(1)
+        Movement:FixCamera()
+    end))
+end
+
+-- Noclip was used by the old underground movement paths. It is deliberately
+-- rejected now; character collision remains owned by the game.
+function Movement:SetNoclip(value)
+    if value == true then
+        return false, "Noclip is disabled in visible-movement mode"
     end
-    return false
+    return true
+end
+
+-- Resolve an X/Z destination to the first solid, walkable surface below it.
+-- This keeps legacy safe-spot coordinates from sending the character below the map.
+function Movement:GetSurfaceCFrame(cf, clearance)
+    if typeof(cf) ~= "CFrame" then
+        return nil, "Invalid CFrame destination"
+    end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {Player.Character}
+    params.IgnoreWater = false
+
+    local origin = Vector3.new(cf.Position.X, math.max(cf.Position.Y + 256, 256), cf.Position.Z)
+    local result = Workspace:Raycast(origin, Vector3.new(0, -2048, 0), params)
+    if not result or result.Normal.Y < 0.55 or result.Material == Enum.Material.Water then
+        return nil, "No safe surface found below destination"
+    end
+
+    local height = math.max(2.5, tonumber(clearance) or 3.25)
+    local position = result.Position + Vector3.new(0, height, 0)
+    return CFrame.new(position) * (cf - cf.Position)
+end
+
+-- Straight-line, visible CFrame tween. Default speed is bounded and linear.
+function Movement:TweenTo(cf, duration)
+    if typeof(cf) ~= "CFrame" then
+        return false, "Invalid Tween destination"
+    end
+    local char = Player.Character
+    local hrp = GetHRP()
+    if not char or not hrp or not hrp.Parent then
+        return false, "Character root is unavailable"
+    end
+
+    local distance = (hrp.Position - cf.Position).Magnitude
+    local seconds = tonumber(duration)
+    if not seconds then
+        seconds = math.clamp(distance / 120, 0.15, 4)
+    else
+        seconds = math.clamp(seconds, 0.1, 6)
+    end
+
+    cancelTween()
+    local sequence = _movementSequence
+    local tween = TweenService:Create(
+        hrp,
+        TweenInfo.new(seconds, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+        {CFrame = cf}
+    )
+    _activeTween = tween
+    tween:Play()
+
+    local playbackState = tween.Completed:Wait()
+    if _activeTween == tween then _activeTween = nil end
+    if sequence ~= _movementSequence or Player.Character ~= char or not hrp.Parent then
+        return false, "Movement was cancelled or Character changed"
+    end
+    if playbackState ~= Enum.PlaybackState.Completed then
+        return false, "Tween did not complete"
+    end
+    return true
+end
+
+function Movement:TweenToSurface(cf, duration, clearance)
+    local surface, reason = self:GetSurfaceCFrame(cf, clearance)
+    if not surface then return false, reason end
+    return self:TweenTo(surface, duration)
+end
+
+-- Compatibility: old Teleport callers now receive a surface-projected Tween.
+-- Call TweenTo only when an exact, already-safe CFrame must be restored.
+function Movement:Teleport(cf, duration)
+    return self:TweenToSurface(cf, duration, 3.25)
 end
 
 function Movement:Freeze()
@@ -114,18 +139,16 @@ function Movement:Freeze()
     return bv
 end
 
--- Compatibility helper for legacy QuestFarm/NPCFarm modules.
 function Movement:FreezeAtPosition(cf)
     if typeof(cf) == "CFrame" then
-        self:Teleport(cf)
+        local moved = self:TweenToSurface(cf)
+        if not moved then return nil end
     end
     return self:Freeze()
 end
 
 function Movement:Unfreeze(bv)
-    if bv and bv.Parent then
-        bv:Destroy()
-    end
+    if bv and bv.Parent then bv:Destroy() end
 end
 
 function Movement:FixCamera()
@@ -171,8 +194,7 @@ function Movement:ClearFocus()
 end
 
 function Movement:Destroy()
-    _noclipActive = false
-    restoreCollisions()
+    cancelTween()
     self:ClearFocus()
     disconnectAll()
 end
