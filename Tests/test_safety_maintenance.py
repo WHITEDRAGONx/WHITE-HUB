@@ -87,7 +87,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
         inventory = read("Inventory.lua")
         trade = read("Sources/GameFeatures/30_HalloweenExchange.lua")
         self.assertIn("Script-driven selling is disabled", body_between(inventory, "function Inventory:SellAll", "function Inventory:BuyLucky"))
-        self.assertIn("Script-driven Lucky Arrow buying is disabled", body_between(inventory, "function Inventory:BuyLucky", "function Inventory:"))
+        self.assertIn("Script-driven Lucky Arrow buying is disabled", body_between(inventory, "function Inventory:BuyLucky", "Bundle.Inventory = Inventory"))
         self.assertIn("Script-driven Jack turn-ins are disabled", body_between(trade, "function Trade:TurnInCandy", "function Trade:BuySelectedReward"))
         self.assertIn("Script-driven Jack purchases are disabled", body_between(trade, "function Trade:BuySelectedReward", "function Trade:BuyLuckyArrow"))
         self.assertIn("Script-driven Lucky Arrow purchases are disabled", body_between(trade, "function Trade:BuyLuckyArrow", "function Trade:IsBusy"))
@@ -130,8 +130,17 @@ class SafetyMaintenanceTests(unittest.TestCase):
 
     def test_core_remote_audit_has_no_active_hook_registration(self):
         source = read("Sources/CoreServices/20_RemoteAudit.lua")
-        active_calls = re.findall(r"(?m)^\s*(?:local\s+\w+\s*=\s*)?(?:hookmetamethod|hookfunction|getrawmetatable|setreadonly|newcclosure)\s*\(", source)
-        self.assertEqual(active_calls, [])
+        code = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("--"))
+        active_hook_refs = re.findall(r"\b(?:hookmetamethod|hookfunction|getrawmetatable|setreadonly|newcclosure)\b", code)
+        self.assertEqual(active_hook_refs, [])
+
+
+    def test_generated_source_bundles_match_compiled_modules(self):
+        layout = json.loads(read("Sources/bundles.json"))
+        for module, fragments in layout.items():
+            compiled = re.sub(r"^-- REVISION: [^\n]*\n", "", read(module), count=1)
+            source = "".join(read(fragment) for fragment in fragments)
+            self.assertEqual(compiled, source, module)
 
 
 if __name__ == "__main__":
