@@ -1449,6 +1449,7 @@ end
 -- Manual sale from the Items tab. Never hops, buys, or permanently changes
 -- FarmEnabled/AutoSell. Preserve item filter selection and use the same Merchant.
 function Farm:SellNow()
+    return false, "[SafetyReview] Script-driven selling is disabled; use the in-game Merchant"
     if not (_config and _inventory) then return false, "Farm modules not initialized" end
     if eventModeEnabled() then return false, "Disable Events Items Farm before using SELL NOW" end
     if halloweenTradeBusy then return false,"Jack transaction in progress; wait before SELL NOW" end
