@@ -663,6 +663,7 @@ end
 
 
 function CombatFarm:RunPucciGreenBabyQuest()
+    return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually"
     if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
         return false,"Auto MIH is disabled"
     end
