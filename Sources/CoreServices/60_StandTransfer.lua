@@ -121,41 +121,10 @@ function Transfer:Read()
     local decoded,value=pcall(HttpService.JSONDecode,HttpService,raw)
     return decoded and self:Validate(value) and value or nil
 end
-function Transfer:Issue(record)
-    if not self:Available() then
-        return false,"readfile/writefile/queue_on_teleport/TeleportSetting API unavailable"
-    end
-    local valid,why=check(record)
-    if not valid then return false,"record rejected: "..tostring(why) end
-    local ok,raw=pcall(HttpService.JSONEncode,HttpService,record)
-    if not ok or #raw>10000 then return false,"record could not be encoded or exceeds 10000 bytes" end
-    if not pcall(writefile,FILE,raw) then return false,"writefile failed for the transfer record" end
-    local persisted=self:Read()
-    if not persisted or persisted.id~=record.id then
-        self:Invalidate(); return false,"transfer record could not be read back after writefile"
-    end
-    local markerOk,value=marker(record.id)
-    if not markerOk or value~=record.id then
-        self:Invalidate(); return false,"TeleportService setting marker could not be set/read"
-    end
-    -- Only our public loader is queued. User strings/skin names are never code.
-    local script=([[
-local ok,s=pcall(readfile,%q); if not ok then return end
-local d,r=pcall(function() return game:GetService('HttpService'):JSONDecode(s) end)
-if not d or type(r)~='table' or r.id~=%q or r.destination~=game.JobId or r.place~=game.PlaceId or type(r.expires)~='number' or r.expires<=os.time() then return end
-local markerOK,mark=pcall(function() return game:GetService('TeleportService'):GetTeleportSetting('WHITE_HUB_STAND_TRANSFER_V1') end); if not markerOK or mark~=r.id then return end
-local source=game:HttpGet('https://raw.githubusercontent.com/WHITEDRAGONx/WHITE-HUB/main/Main.lua')
-local freshOk,freshText=pcall(readfile,%q); if not freshOk then return end
-local decoded,fresh=pcall(function() return game:GetService('HttpService'):JSONDecode(freshText) end)
-if not decoded or type(fresh)~='table' or fresh.id~=%q or fresh.destination~=game.JobId or fresh.place~=game.PlaceId or type(fresh.expires)~='number' or fresh.expires<=os.time() then return end
-local stillOK,stillMark=pcall(function() return game:GetService('TeleportService'):GetTeleportSetting('WHITE_HUB_STAND_TRANSFER_V1') end); if not stillOK or stillMark~=fresh.id then return end
-loadstring(source)()
-]]):format(FILE,record.id,FILE,record.id)
-    local queued,result=pcall(queueFunction(),script)
-    queued=queued and result~=false
-    if not queued then self:Invalidate(); return false,"queue_on_teleport rejected the resume script" end
-    return true
+function Transfer:Issue(_record)
+    return false, "Stand auto-transfer is disabled during safety maintenance; use Roblox server selection manually"
 end
+
 function Transfer:Claim(place,job)
     local record=self:Read()
     local markerOk,value=marker()
