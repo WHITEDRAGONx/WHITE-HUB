@@ -2804,6 +2804,7 @@ function StandFarm:Init(modules)
 end
 
 function StandFarm:Start(resumeRecord)
+    return false, "[SafetyReview] Automated Stand Farm is held; use manual in-game Stand interaction"
     local m=_G.WhiteHubModules
     if m and m.AutoPrestigeRuntime and m.AutoPrestigeRuntime:IsBusy() then
         return false,"Auto Prestige work/result pending"
