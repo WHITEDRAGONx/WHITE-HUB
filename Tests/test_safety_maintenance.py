@@ -130,7 +130,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
 
     def test_core_remote_audit_has_no_active_hook_registration(self):
         source = read("Sources/CoreServices/20_RemoteAudit.lua")
-        active_calls = re.findall(r"(?m)^\\s*(?:local\\s+\\w+\\s*=\\s*)?(?:hookmetamethod|hookfunction|getrawmetatable|setreadonly|newcclosure)\\s*\\(", source)
+        active_calls = re.findall(r"(?m)^\s*(?:local\s+\w+\s*=\s*)?(?:hookmetamethod|hookfunction|getrawmetatable|setreadonly|newcclosure)\s*\(", source)
         self.assertEqual(active_calls, [])
 
 
