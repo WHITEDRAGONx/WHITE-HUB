@@ -174,6 +174,7 @@ local function waitForStandReady(character,token,timeout)
 end
 
 function CombatFarm:StartPlayerTarget(target,onFinished)
+    return false, "[SafetyReview] Script-driven player targeting is disabled"
     local function refuse(reason)
         moduleLog("WARN","[CombatFarm][PlayerTarget] Start refused: "..reason)
         return false,reason
