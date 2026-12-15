@@ -1149,7 +1149,7 @@ local function standFarmTeleportAuthorized(owner)
 end
 
 function Community:TeleportTo(position, label, allowEventTrade, groundMode, owner)
-    if game.PlaceId~=2809202155 then return false,"Teleport destinations are only configured for main YBA." end
+    if game.PlaceId~=2809202155 then return false,"Movement destinations are only configured for main YBA." end
     if self._pilotStarting or pilot then
         return false,"Turn off Stand Pilot first."
     end
@@ -1237,14 +1237,14 @@ function Community:ReturnFromTeleport()
 end
 function Community:BuildTeleports(page,UI,section,style,track,dropdown)
     section(page,"QUICK TRAVEL")
-    UI:AddLabel(page,"Merchant and Arcade resolve from live NPC anchors; Quest/NPC teleports use live map models. No per-device coordinates are saved.").TextWrapped=true
-    button(page,"TELEPORT TO MERCHANT",function()
+    UI:AddLabel(page,"Merchant and Arcade resolve from live NPC anchors; Quest/NPC movement uses live map models. No per-device coordinates are saved.").TextWrapped=true
+    button(page,"MOVE TO MERCHANT",function()
         return self:TeleportToLandmark("merchant")
     end,UI,style,track)
-    button(page,"TELEPORT TO ARCADE",function()
+    button(page,"MOVE TO ARCADE",function()
         return self:TeleportToLandmark("arcade")
     end,UI,style,track)
-    button(page,"TELEPORT TO HALLOWEEN JACK",function()
+    button(page,"MOVE TO HALLOWEEN JACK",function()
         return self:TeleportToLandmark("jack")
     end,UI,style,track)
     section(page,"PLACES / LANDMARKS")
@@ -1253,7 +1253,7 @@ function Community:BuildTeleports(page,UI,section,style,track,dropdown)
     for _,v in ipairs(teleportPresets) do places[#places+1]=v[1] end
     local selectedPlace=places[1]
     dropdown(page,"Destination",places,function(name) selectedPlace=name end)
-    button(page,"TELEPORT TO PLACE",function()
+    button(page,"MOVE TO PLACE",function()
         return self:TeleportToPreset(selectedPlace)
     end,UI,style,track)
 
@@ -1262,7 +1262,7 @@ function Community:BuildTeleports(page,UI,section,style,track,dropdown)
     local selectedQuest=quests[1]
     local _,updateQuests=dropdown(page,"Quest NPC",quests,function(name) selectedQuest=name end)
     UI:AddLabel(page, "Quest labels are matched to live NPC names, including level suffixes. Remote NPCs must be streamed in.").TextWrapped=true
-    button(page,"TELEPORT TO QUEST NPC",function()
+    button(page,"MOVE TO QUEST NPC",function()
         return self:TeleportToNPC(selectedQuest,true)
     end,UI,style,track)
 
@@ -1270,7 +1270,7 @@ function Community:BuildTeleports(page,UI,section,style,track,dropdown)
     local npcNames=liveNPCNames()
     local selectedNPC=npcNames[1]
     local _,updateNPCs=dropdown(page,"Target NPC",npcNames,function(name) selectedNPC=name end)
-    button(page,"TELEPORT TO NPC",function()
+    button(page,"MOVE TO NPC",function()
         return self:TeleportToNPC(selectedNPC,false)
     end,UI,style,track)
     button(page,"REFRESH NPC LISTS",function()
