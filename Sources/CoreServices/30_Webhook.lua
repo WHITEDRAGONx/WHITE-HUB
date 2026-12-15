@@ -463,8 +463,8 @@ local function applyRemoteControl(modules, payload, device)
         end
         if states[key] then anyRemoteStart = true end
     end
-    -- Remote control is read-only during safety review; it may stop intent
-    -- but may not start or restore client automation.
+    -- Safety maintenance: remote control may stop existing modes, but it may
+    -- not start or restore any farm/automation while the release is under audit.
     if anyRemoteStart then
         return false, "Remote starts are disabled during safety maintenance; turn every farm mode OFF"
     end
