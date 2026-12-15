@@ -52,7 +52,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
     def test_auto_prestige_transfer_and_start_are_held(self):
         source = read("AutoPrestigeRuntime.lua")
         start = body_between(source, "function Runtime:Start()", "function Runtime:Stop")
-        transfer = body_between(source, "function Runtime:HopAndResume", "function Runtime:CancelTransfer")
+        transfer = body_between(source, "function Runtime:HopAndResume", "function Runtime:Watch")
         builder = body_between(source, "local function buildQueuedTransferLoader", "local function claimArrivalTransfer")
         self.assertIn("return false", start)
         self.assertIn("return false", transfer)
@@ -109,6 +109,29 @@ class SafetyMaintenanceTests(unittest.TestCase):
             actual = hashlib.sha256(content[match.end():].encode("utf-8")).hexdigest()
             self.assertEqual(match.group(1), actual, filename)
             self.assertEqual(manifest["modules"][filename], actual, filename)
+
+    def test_old_arrival_transfer_cannot_restore_auto_prestige(self):
+        source = read("AutoPrestigeRuntime.lua")
+        arrival = body_between(source, "local function claimArrivalTransfer()", "local Context=")
+        self.assertIn("return nil", arrival)
+
+    def test_discord_source_and_bundle_both_reject_automation_starts(self):
+        source = read("Sources/CoreServices/30_Webhook.lua")
+        bundle = read("CoreServices.lua")
+        for content in (source, bundle):
+            remote = body_between(content, "local function applyRemoteControl", "startPresence =")
+            self.assertIn("Remote starts are disabled during safety maintenance", remote)
+
+    def test_serverhop_entrypoints_are_held(self):
+        source = read("Sources/CoreServices/50_ServerHop.lua")
+        for name in ("Init", "Prepare", "CleanHop", "Hop", "Rejoin"):
+            body = body_between(source, f"function ServerHop:{name}", "function ServerHop:")
+            self.assertIn("disabled", body.lower(), name)
+
+    def test_core_remote_audit_has_no_active_hook_registration(self):
+        source = read("Sources/CoreServices/20_RemoteAudit.lua")
+        active_calls = re.findall(r"(?m)^\\s*(?:local\\s+\\w+\\s*=\\s*)?(?:hookmetamethod|hookfunction|getrawmetatable|setreadonly|newcclosure)\\s*\\(", source)
+        self.assertEqual(active_calls, [])
 
 
 if __name__ == "__main__":
