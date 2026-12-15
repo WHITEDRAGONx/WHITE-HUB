@@ -24,8 +24,8 @@ function Webhook:Init(Modules)
     _runtimeLog = Modules.RuntimeLog
     _skinCatalog = Modules.GameCatalog
     _candyInventory = Modules.Inventory
-    startPresence(Modules)
-    if startCandyWatch then pcall(startCandyWatch) end
+    -- Safety maintenance: do not start executor HTTP heartbeat/polling or
+    -- background candy notifications automatically during module initialization.
 end
 
 function Webhook:Destroy()
