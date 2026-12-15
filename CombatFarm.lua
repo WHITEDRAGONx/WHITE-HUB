@@ -1034,9 +1034,15 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             meleeFallbackGraceUntil = tick() + 1.75
         end
         closeCastWasActive = closeCasting
-        if closeCasting or playerMeleeFallback then
-            -- Player-centered hitboxes/AOE move directly toward a visible position beside the target.
-            local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.0
+        if closeCasting or playerMeleeFallback or (standPart and standPart.Parent) then
+            -- Move the real character beside the target on the same visible level.
+            -- Stand users stay near their Stand; no below-map owner offset is used.
+            local nearCF
+            if standPart and standPart.Parent and not closeCasting and not playerMeleeFallback then
+                nearCF = standCF + standCF.LookVector * -2.5
+            else
+                nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.0
+            end
             requestVisibleOwnerMove(CFrame.lookAt(nearCF.Position, enemyHRP.Position), 0.35)
         end
 
@@ -1227,6 +1233,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             if playerMeleeFallback then
                 local nearCF = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.0
                 requestVisibleOwnerMove(CFrame.lookAt(nearCF.Position, nextHRP.Position), 0.35)
+            elseif standPart and standPart.Parent then
+                local nearCF = nextStandCF + nextStandCF.LookVector * -2.5
+                requestVisibleOwnerMove(CFrame.lookAt(nearCF.Position, nextHRP.Position), 0.35)
             end
             chainedToNext = true
             moduleLog("INFO", ("[CombatFarm][XenonChain] Handoff %s -> next spawn"):format(tostring(targetName)))
@@ -1259,13 +1268,13 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         end
         if token == runId and targetKind ~= "Player" then
             if not killed and not ownerCharacterLost and hrp and hrp.Parent then
-                pcall(function() _movement:TweenTo(oldPos) end)
+                pcall(function() _movement:TweenToSurface(oldPos, nil, 3.25) end)
             end
         end
         if targetKind == "Player" then
             -- Also runs after Stop(): return visibly to where Player Target started.
             if not ownerCharacterLost and Player.Character == character and hrp and hrp.Parent then
-                pcall(function() _movement:TweenTo(oldPos) end)
+                pcall(function() _movement:TweenToSurface(oldPos, nil, 3.25) end)
             end
         end
     end
@@ -1776,7 +1785,7 @@ local function collectItem(itemName, requiredAmount, token)
                     if prompt then fireproximityprompt(prompt) end
                     task.wait(0.6)
                     movement:Unfreeze(bv)
-                    movement:TweenTo(oldCF)
+                    movement:TweenToSurface(oldCF, nil, 3.25)
                 end
             end
         end
