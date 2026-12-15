@@ -1821,7 +1821,7 @@ function Context:Consume(name)
         end}
         self:Until(self.pending.confirmed,20,'NEW Character after Rokakaka')
         self:Wait(1); self.pending=nil; self.worthy=nil
-        modules.Movement:Teleport(CFrame.new(978,-42,-49))
+        modules.Movement:TweenToSurface(CFrame.new(978,-42,-49), nil, 3.25)
     end
     return true
 end
