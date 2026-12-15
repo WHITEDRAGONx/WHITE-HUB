@@ -360,7 +360,12 @@ function Community:StopPilot()
                         destination=candidate
                     end
                 end
-                state.hrp.CFrame=destination
+                state.hrp.Anchored=false
+                local movement = modules and modules.Movement
+                local moved,moveReason = movement and movement:TweenTo(destination)
+                if not moved then
+                    log("WARN","[Pilot][Tween] Could not restore the visible player position: "..tostring(moveReason or "Movement service unavailable"))
+                end
                 state.hrp.AssemblyLinearVelocity=Vector3.zero
                 state.hrp.AssemblyAngularVelocity=Vector3.zero
             end
@@ -1200,13 +1205,14 @@ function Community:TeleportTo(position, label, allowEventTrade, groundMode, owne
     local facing=hrp.CFrame.LookVector
     local horizontal=Vector3.new(facing.X,0,facing.Z)
     if horizontal.Magnitude<0.01 then horizontal=Vector3.new(0,0,-1) end
-    local ok,err=pcall(function() hrp.CFrame=CFrame.lookAt(safe,safe+horizontal.Unit) end)
-    if not ok then
-        log("WARN","[Teleport] "..tostring(err))
-        return false,"Could not move character."
+    local destination = CFrame.lookAt(safe,safe+horizontal.Unit)
+    local moved,moveReason = modules and modules.Movement and modules.Movement:TweenTo(destination)
+    if not moved then
+        log("WARN","[Tween] "..tostring(moveReason or "Movement service unavailable"))
+        return false,"Could not complete visible movement to "..tostring(label).."."
     end
-    log("INFO","[Teleport] Arrived near "..tostring(label))
-    return true,"Teleported to "..tostring(label)
+    log("INFO","[Tween] Arrived near "..tostring(label))
+    return true,"Moved to "..tostring(label)
 end
 function Community:TeleportToPreset(label, owner)
     -- Arcade is a multilevel building: never reuse the legacy map-preset raycast.
