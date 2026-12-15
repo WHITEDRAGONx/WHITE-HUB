@@ -1169,6 +1169,7 @@ local function runCycle()
 end
 
 function Farm:Start()
+    return false, "[SafetyReview] Automated Item/Event Farm is held for safety maintenance; use in-game interaction"
     if isRunning then
         moduleLog("INFO", "[Farm] Start ignored — already running.")
         return
