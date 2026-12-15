@@ -452,16 +452,17 @@ local function collectItem(itemName, requiredAmount, token)
             local hrp = movement:GetCharacter("HumanoidRootPart")
             if hrp then
                 local oldCF = hrp.CFrame
-                local bv = movement:Freeze()
-                movement:SetNoclip(true)
-                movement:Teleport(itemModel.PrimaryPart.CFrame - Vector3.new(0, 10, 0))
-                task.wait(0.3)
-                local prompt = itemModel:FindFirstChildWhichIsA("ProximityPrompt")
-                if prompt then fireproximityprompt(prompt) end
-                task.wait(0.6)
-                movement:Unfreeze(bv)
-                movement:Teleport(oldCF)
-                movement:SetNoclip(false)
+                local itemApproach = itemModel.PrimaryPart.CFrame + Vector3.new(0, 3.25, 0)
+                local moved = movement:TweenTo(itemApproach)
+                if moved then
+                    local bv = movement:Freeze()
+                    task.wait(0.3)
+                    local prompt = itemModel:FindFirstChildWhichIsA("ProximityPrompt")
+                    if prompt then fireproximityprompt(prompt) end
+                    task.wait(0.6)
+                    movement:Unfreeze(bv)
+                    movement:TweenTo(oldCF)
+                end
             end
         end
         task.wait(1)
