@@ -353,10 +353,11 @@ local function CollectItem(itemInfo, index, restockGuard, collectionMode)
         cleanupMs=0,dispatchResult="not-attempted"}
     local ok, collected = pcall(function()
         local setupAt=tick()
+        local approach = CFrame.new(itemInfo.Position + Vector3.new(0, 3.25, 0))
+        local moved, moveReason = _movement:TweenTo(approach)
+        if not moved then error("Visible item approach failed: " .. tostring(moveReason), 0) end
         bv = _movement:Freeze()
         if restockGuard then restockFreeze = bv end
-        _movement:SetNoclip(true)
-        _movement:Teleport(CFrame.new(itemInfo.Position.X, itemInfo.Position.Y - 25, itemInfo.Position.Z))
         timing.setupMs=math.floor((tick()-setupAt)*1000+0.5)
         local settlingAt=tick()
         task.wait(fast and 0.26 or 0.35)
@@ -404,7 +405,10 @@ local function CollectItem(itemInfo, index, restockGuard, collectionMode)
     -- Event cancellation still restores the real character to the safe spot.
     -- Collection ownership remains serialized by collectBusy.
     if hrp.Parent and (allowed() or (not restockGuard and Player.Character == character and (collectionMode == "event" or eventModeEnabled()))) then
-        pcall(function() _movement:Teleport(SAFE_SPOT) end)
+        pcall(function()
+            local moved, moveReason = _movement:TweenToSurface(SAFE_SPOT, nil, 3.25)
+            if not moved then moduleLog("WARN", "[Farm][Tween] Could not return to surface safe spot: " .. tostring(moveReason)) end
+        end)
     end
     if allowed() then task.wait(fast and 0.10 or 0.15) end
     pcall(function() _movement:SetNoclip(false) end)
@@ -544,8 +548,12 @@ local function Startup()
         moduleLog("INFO", "[Farm] Skipping startup movement while item collection is inactive.")
         return
     end
-    moduleLog("INFO", "[Farm] Teleporting to safe spot...")
-    _movement:Teleport(SAFE_SPOT)
+    moduleLog("INFO", "[Farm][Tween] Moving along a visible straight-line path to the surface safe spot...")
+    local moved, moveReason = _movement:TweenToSurface(SAFE_SPOT, nil, 3.25)
+    if not moved then
+        moduleLog("WARN", "[Farm][Tween] Startup movement skipped: " .. tostring(moveReason))
+        return
+    end
     task.wait(1)
     if not startupFarmActive() then return end
     _movement:FixCamera()
