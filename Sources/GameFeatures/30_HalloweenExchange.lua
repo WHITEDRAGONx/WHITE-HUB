@@ -694,7 +694,7 @@ local function action(source,job,operation)
     activeJackGui=nil
     if original and not stuckResult then
         local restored=Player.Character==character and hrp and hrp.Parent
-            and modules.Movement and modules.Movement:Teleport(original)
+            and modules.Movement and modules.Movement:TweenTo(original)
         if not restored then
             blockedUntilReload=true
             log("WARN","[Jack] Return to original Safe Spot failed; automatic retries blocked.")
