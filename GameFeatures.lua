@@ -3451,6 +3451,7 @@ local function action(source,job,operation)
     return success,message
 end
 function Trade:TurnInCandy(source)
+    return false, "Script-driven Jack turn-ins are disabled; use Jack dialogue in-game"
     local auto=source=="event-farm" or source=="farm-checkpoint" or source=="auto-idle"
     return action(source,function()
         if auto then
