@@ -3366,6 +3366,7 @@ function CombatFarm:DefeatStandFarmTarget(aliases,label)
 end
 
 function CombatFarm:RunStandFarmDialogue(promptName,label)
+    return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually"
     return runStandFarmDialogue(promptName,label or promptName)
 end
 
