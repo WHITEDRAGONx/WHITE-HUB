@@ -17,8 +17,6 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 local StandFarm = {}
--- Global maintenance disable: preserve the module and its data, but never run it.
-local STAND_FARM_DISABLED = true
 
 local config, inventory, logger, movement, itemFarm, webhook, combatFarm, catalog, remoteAudit
 local notifiedToken
@@ -2783,25 +2781,25 @@ function StandFarm:Init(modules)
             :format(tostring(tierInfo.version),tonumber(tierInfo.count) or 0,tostring(tierInfo.valuableFloor or 925)))
     end
     status = "Idle"
-    -- Safety maintenance: never auto-resume a persisted Stand Farm session.
-    -- Keep the pending-restock marker for inspection, but require a fresh,
-    -- explicit in-game start after the maintenance guard is intentionally lifted.
+    -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
+    -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
+    -- try a guarded resume AFTER initialization and arrival state verification.
     if config:Get("StandFarmEnabled") == true then
-        config:Set("StandFarmEnabled", false)
-        log("WARN", "[Safety] Saved Stand Farm intent was forced OFF; automatic session resume is disabled")
+        log("INFO", "[SessionResume] Saved Stand Farm ON; waiting for guarded startup")
     end
     local waitingItem = config:Get("StandFarmRestockPendingItem")
     if waitingItem == "Rokakaka" or waitingItem == "Mysterious Arrow"
         or waitingItem == "Rib Cage of The Saint's Corpse" or waitingItem == "Lucky Arrow" then
-        log("INFO", "[Safety] Pending restock marker preserved for review; it will not enable Stand Farm")
+        if config:Get("StandFarmEnabled")~=true then
+            config:Set("StandFarmEnabled",true)
+            log("WARN","Recovered saved Stand Farm intent from pending restock marker: "..waitingItem)
+        else
+            log("INFO","Previous restock transfer wanted "..waitingItem.."; persistent Stand Farm intent is ON")
+        end
     end
 end
 
 function StandFarm:Start(resumeRecord)
-    if STAND_FARM_DISABLED then
-        if config then config:Set("StandFarmEnabled", false) end
-        return false, "Stand Farm is disabled for safety maintenance"
-    end
     local m=_G.WhiteHubModules
     if m and m.AutoPrestigeRuntime and m.AutoPrestigeRuntime:IsBusy() then
         return false,"Auto Prestige work/result pending"
@@ -3920,10 +3918,6 @@ function StandFarm:GetResumeSupport()
 end
 
 function StandFarm:RecoverTransfer()
-    if STAND_FARM_DISABLED then
-        if config then config:Set("StandFarmEnabled", false) end
-        return false
-    end
     if recovering or not transfer or not transfer:Read() then return false end
     local record,reason=transfer:Claim(game.PlaceId,tostring(game.JobId))
     if not record then log("INFO",reason .. "; beta remains stopped"); return false end
@@ -3998,10 +3992,6 @@ end
 -- Only Start() is allowed to consume items; its normal skin/stand/ownership
 -- checks are NOT bypassed. This method is called once by the loader.
 function StandFarm:ResumeSavedSession()
-    if STAND_FARM_DISABLED then
-        if config then config:Set("StandFarmEnabled", false) end
-        return false
-    end
     if not config or config:Get("StandFarmEnabled") ~= true
         or running or recovering or awaitingTransfer then return false end
     local token=runToken
