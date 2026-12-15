@@ -767,10 +767,24 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
         createdFocusCam = true
     end
 
-    -- Player targets use the same underground owner hold as NPC Farm: the Stand stays at
-    -- the target and the real body hovers 35 studs below it, so the Stand is never too far from its owner.
-    _movement:SetNoclip(true)
-    local safeYOffset = (targetName == "The Idol") and 35 or -35
+    -- Character positioning is visible and uses one bounded straight-line Tween at a time.
+    -- The previous underground owner hold and Noclip are intentionally removed.
+    local nextOwnerMoveAt = 0
+    local ownerMoveBusy = false
+    local function requestVisibleOwnerMove(destination, duration)
+        if ownerMoveBusy or tick() < nextOwnerMoveAt then return end
+        ownerMoveBusy = true
+        nextOwnerMoveAt = tick() + 0.55
+        task.spawn(function()
+            local called, moved, moveReason = pcall(function()
+                return _movement:TweenTo(destination, duration or 0.35)
+            end)
+            ownerMoveBusy = false
+            if not called or not moved then
+                moduleLog("WARN", "[CombatFarm][Tween] Visible combat reposition failed: " .. tostring(moveReason or moved))
+            end
+        end)
+    end
     local lastStatusLogAt=tick()+30
     local killed = false
     local targetDisappeared = false
@@ -986,8 +1000,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             local _, summonRequested = ensureStandSummoned(character)
             if summonRequested then
                 -- A manual desummon should be recovered immediately. Keep the
-                -- player underground while replication catches up; do not enter
-                -- melee fallback just because the Stand was temporarily absent.
+                -- player's current visible position while replication catches up; do not
+                -- enter melee fallback just because the Stand was temporarily absent.
                 playerMeleeFallback = false
                 standGraceUntil = tick() + 1.35
             end
@@ -1006,41 +1020,24 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             focusStandCamera(standPart)
         end
 
-        -- IMPORTANT: do NOT move the player into melee range just because the
-        -- Stand has not dealt damage recently. Time-stop, invulnerability,
-        -- ragdoll and other YBA states can legitimately pause damage and made
-        -- the old detector pull the player out of the safe underground position.
-        -- Player melee positioning is now used only when the account has no Stand
-        -- (plus temporary CLOSE AOE casts below).
+        -- Keep the player visible. A Stand can work from its target position without
+        -- parking the real character underneath the map.
+        -- Only move the character for close-range skills or when melee fallback is needed.
 
         local closeCasting = tick() < closeCastUntil
         if closeCastWasActive and not closeCasting then
-            -- CLOSE AOE is only a temporary hitbox reposition. Always return
-            -- underground after the cast even if melee fallback had previously
-            -- activated; it may re-enable later only after a fresh no-damage test.
+            -- CLOSE AOE is only a temporary visible reposition. It may re-enable later
+            -- only after a fresh no-damage test.
             closeCastKey = nil
             playerMeleeFallback = not hasStand
             lastDamageAt = tick()
             meleeFallbackGraceUntil = tick() + 1.75
         end
         closeCastWasActive = closeCasting
-        do
-            if closeCasting or playerMeleeFallback then
-                -- Player-centered hitboxes/AOE need the character itself close to an NPC.
-                local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.0
-                hrp.CFrame = CFrame.lookAt(nearCF.Position, enemyHRP.Position)
-            elseif standPart and standPart.Parent then
-                hrp.CFrame = standCF + standCF.LookVector * -2.5 + Vector3.new(0, safeYOffset, 0)
-            elseif hasStand then
-                -- Hold the real body at its saved safe position while Stand summon/replication is pending.
-                hrp.CFrame = oldPos
-            else
-                hrp.CFrame = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.3 + Vector3.new(0, safeYOffset, 0)
-            end
-            pcall(function()
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end)
+        if closeCasting or playerMeleeFallback then
+            -- Player-centered hitboxes/AOE move directly toward a visible position beside the target.
+            local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 2.0
+            requestVisibleOwnerMove(CFrame.lookAt(nearCF.Position, enemyHRP.Position), 0.35)
         end
 
         -- Optional AutoPrestige-specific step hook, used only by progression
@@ -1089,11 +1086,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
                     meleeFallbackGraceUntil = closeCastUntil + 1.75
                     do
                         local nearCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 1.8
-                        hrp.CFrame = CFrame.lookAt(nearCF.Position, enemyHRP.Position)
-                        pcall(function()
-                            hrp.AssemblyLinearVelocity = Vector3.zero
-                            hrp.AssemblyAngularVelocity = Vector3.zero
-                        end)
+                        requestVisibleOwnerMove(CFrame.lookAt(nearCF.Position, enemyHRP.Position), 0.25)
                     end
                 end
 
@@ -1233,19 +1226,8 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
             if playerMeleeFallback then
                 local nearCF = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.0
-                hrp.CFrame = CFrame.lookAt(nearCF.Position, nextHRP.Position)
-            elseif standPart and standPart.Parent then
-                hrp.CFrame = nextStandCF + nextStandCF.LookVector * -2.5 + Vector3.new(0, safeYOffset, 0)
-            elseif hasStand then
-                hrp.CFrame = oldPos
-            else
-                hrp.CFrame = nextHRP.CFrame - nextHRP.CFrame.LookVector * 2.3 + Vector3.new(0, safeYOffset, 0)
+                requestVisibleOwnerMove(CFrame.lookAt(nearCF.Position, nextHRP.Position), 0.35)
             end
-
-            pcall(function()
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end)
             chainedToNext = true
             moduleLog("INFO", ("[CombatFarm][XenonChain] Handoff %s -> next spawn"):format(tostring(targetName)))
         end
@@ -1276,20 +1258,14 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             end)
         end
         if token == runId and targetKind ~= "Player" then
-            _movement:SetNoclip(false)
             if not killed and not ownerCharacterLost and hrp and hrp.Parent then
-                pcall(function() hrp.CFrame = oldPos end)
+                pcall(function() _movement:TweenTo(oldPos) end)
             end
         end
         if targetKind == "Player" then
-            -- Also runs after Stop(): bring the body back from underground to where Player Target started.
-            _movement:SetNoclip(false)
+            -- Also runs after Stop(): return visibly to where Player Target started.
             if not ownerCharacterLost and Player.Character == character and hrp and hrp.Parent then
-                pcall(function()
-                    hrp.CFrame = oldPos
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    hrp.AssemblyAngularVelocity = Vector3.zero
-                end)
+                pcall(function() _movement:TweenTo(oldPos) end)
             end
         end
     end
@@ -1791,16 +1767,17 @@ local function collectItem(itemName, requiredAmount, token)
             local hrp = movement:GetCharacter("HumanoidRootPart")
             if hrp then
                 local oldCF = hrp.CFrame
-                local bv = movement:Freeze()
-                movement:SetNoclip(true)
-                movement:Teleport(itemModel.PrimaryPart.CFrame - Vector3.new(0, 10, 0))
-                task.wait(0.3)
-                local prompt = itemModel:FindFirstChildWhichIsA("ProximityPrompt")
-                if prompt then fireproximityprompt(prompt) end
-                task.wait(0.6)
-                movement:Unfreeze(bv)
-                movement:Teleport(oldCF)
-                movement:SetNoclip(false)
+                local itemApproach = itemModel.PrimaryPart.CFrame + Vector3.new(0, 3.25, 0)
+                local moved = movement:TweenTo(itemApproach)
+                if moved then
+                    local bv = movement:Freeze()
+                    task.wait(0.3)
+                    local prompt = itemModel:FindFirstChildWhichIsA("ProximityPrompt")
+                    if prompt then fireproximityprompt(prompt) end
+                    task.wait(0.6)
+                    movement:Unfreeze(bv)
+                    movement:TweenTo(oldCF)
+                end
             end
         end
         task.wait(1)
