@@ -543,7 +543,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             meleeFallbackGraceUntil = tick() + 1.75
         end
         closeCastWasActive = closeCasting
-        if closeCasting or playerMeleeFallback or (standPart and standPart.Parent) then
+        if closeCasting or playerMeleeFallback or targetKind == "Player" or (standPart and standPart.Parent) then
             -- Move the real character beside the target on the same visible level.
             -- Stand users stay near their Stand; no below-map owner offset is used.
             local nearCF
