@@ -1793,7 +1793,7 @@ function Community:StopPilot()
                 end
                 state.hrp.Anchored=false
                 local movement = modules and modules.Movement
-                local moved,moveReason = movement and movement:TweenTo(destination)
+                local moved,moveReason = movement and movement:TweenToSurface(destination, nil, 3.25)
                 if not moved then
                     log("WARN","[Pilot][Tween] Could not restore the visible player position: "..tostring(moveReason or "Movement service unavailable"))
                 end
