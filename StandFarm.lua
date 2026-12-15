@@ -2781,21 +2781,17 @@ function StandFarm:Init(modules)
             :format(tostring(tierInfo.version),tonumber(tierInfo.count) or 0,tostring(tierInfo.valuableFloor or 925)))
     end
     status = "Idle"
-    -- StandFarmEnabled is the user's existing persisted toggle. Never reset it
-    -- in Init: a normal Server Hop/rejoin recreates all modules. The loader will
-    -- try a guarded resume AFTER initialization and arrival state verification.
+    -- Safety maintenance: never auto-resume a persisted Stand Farm session.
+    -- Keep the pending-restock marker for inspection, but require a fresh,
+    -- explicit in-game start after the maintenance guard is intentionally lifted.
     if config:Get("StandFarmEnabled") == true then
-        log("INFO", "[SessionResume] Saved Stand Farm ON; waiting for guarded startup")
+        config:Set("StandFarmEnabled", false)
+        log("WARN", "[Safety] Saved Stand Farm intent was forced OFF; automatic session resume is disabled")
     end
     local waitingItem = config:Get("StandFarmRestockPendingItem")
     if waitingItem == "Rokakaka" or waitingItem == "Mysterious Arrow"
         or waitingItem == "Rib Cage of The Saint's Corpse" or waitingItem == "Lucky Arrow" then
-        if config:Get("StandFarmEnabled")~=true then
-            config:Set("StandFarmEnabled",true)
-            log("WARN","Recovered saved Stand Farm intent from pending restock marker: "..waitingItem)
-        else
-            log("INFO","Previous restock transfer wanted "..waitingItem.."; persistent Stand Farm intent is ON")
-        end
+        log("INFO", "[Safety] Pending restock marker preserved for review; it will not enable Stand Farm")
     end
 end
 
