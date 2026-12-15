@@ -2798,6 +2798,7 @@ end
 -- Fetch one read-only page while Merchant work is already running. A guarded
 -- Hop still validates state/destination before teleport; no automatic transfer.
 function ServerHop:Prepare()
+    return false, "Server list HTTP prefetch is disabled during safety maintenance"
     -- Both classic and clean hops now prefetch eligible public servers.
     if prepareBusy or hopBusy or (_config and _config:Get("StayInPrivateServer")) then return false end
     resetHourlyCacheIfNeeded()
