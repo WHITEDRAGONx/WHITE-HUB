@@ -17,6 +17,8 @@ local Players = game:GetService("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 local StandFarm = {}
+-- Global maintenance disable: preserve the module and its data, but never run it.
+local STAND_FARM_DISABLED = true
 
 local config, inventory, logger, movement, itemFarm, webhook, combatFarm, catalog, remoteAudit
 local notifiedToken
@@ -2796,6 +2798,10 @@ function StandFarm:Init(modules)
 end
 
 function StandFarm:Start(resumeRecord)
+    if STAND_FARM_DISABLED then
+        if config then config:Set("StandFarmEnabled", false) end
+        return false, "Stand Farm is disabled for safety maintenance"
+    end
     local m=_G.WhiteHubModules
     if m and m.AutoPrestigeRuntime and m.AutoPrestigeRuntime:IsBusy() then
         return false,"Auto Prestige work/result pending"
@@ -3914,6 +3920,10 @@ function StandFarm:GetResumeSupport()
 end
 
 function StandFarm:RecoverTransfer()
+    if STAND_FARM_DISABLED then
+        if config then config:Set("StandFarmEnabled", false) end
+        return false
+    end
     if recovering or not transfer or not transfer:Read() then return false end
     local record,reason=transfer:Claim(game.PlaceId,tostring(game.JobId))
     if not record then log("INFO",reason .. "; beta remains stopped"); return false end
@@ -3988,6 +3998,10 @@ end
 -- Only Start() is allowed to consume items; its normal skin/stand/ownership
 -- checks are NOT bypassed. This method is called once by the loader.
 function StandFarm:ResumeSavedSession()
+    if STAND_FARM_DISABLED then
+        if config then config:Set("StandFarmEnabled", false) end
+        return false
+    end
     if not config or config:Get("StandFarmEnabled") ~= true
         or running or recovering or awaitingTransfer then return false end
     local token=runToken
