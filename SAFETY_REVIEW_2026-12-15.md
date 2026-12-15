@@ -67,7 +67,7 @@ The `main` branch was not changed. The public loader URL and existing files are 
 
 **Finding:** Discord control could otherwise restore farm intents. A guard present only in a generated bundle would be lost at the next source rebuild.
 
-**Action:** both `Sources/CoreServices/30_Webhook.lua` and `CoreServices.lua` reject remote states that attempt to start any farm/automation. All matching source and bundled entry points were updated. Revision hashes and `latest.json` are refreshed after the final code changes.
+**Action:** both `Sources/CoreServices/30_Webhook.lua` and `CoreServices.lua` reject remote states that attempt to start any farm/automation. The automatic Discord heartbeat/candy watcher is not started during module initialization. The online Trello catalog refresh is disabled; saved cache and local/fixed names remain available. The generated `GameFeatures.lua` bundle was rebuilt from its four source fragments, including the provisional Christmas catalog entries. Matching source and bundle entry points were checked before refreshing revision hashes and `latest.json`.
 
 ## What remains available
 
@@ -75,4 +75,4 @@ The configuration, UI, read-only inspection, logs, catalog and Discord status/no
 
 ## Verification
 
-Static checks cover the loader kill switch, native movement implementation, transfer queue removal, public automation guards, Discord remote-start guard, source/bundle movement parity and release hashes. Roblox/Volt execution was not performed. No statement here guarantees that running an executor or any third-party script is ban-safe.
+Static checks and regression tests were added for the loader kill switch, native movement implementation, transfer queue removal, public automation guards, Discord remote-start guard, disabled background HTTP, hooks, source/bundle parity and release hashes. The five source-built bundles (CoreServices, CombatFarm, StandFarm, Interface and Inventory) were compared against their compiled copies; GameFeatures was rebuilt from its four fragments. The test suite was not executed in Roblox/Volt, and no Luau runtime test was run in this session. No statement here guarantees that running an executor or any third-party script is ban-safe.
