@@ -3085,6 +3085,7 @@ function ServerHop:MarkBad(jobId, reason)
 end
 
 function ServerHop:Rejoin()
+    return false, "Automatic rejoin is disabled; rejoin through Roblox manually"
     if rejoinBusy then return false end
     rejoinBusy = true
     moduleLog("INFO", "[ServerHop] Rejoining game...")
