@@ -1094,6 +1094,7 @@ function CombatFarm:ExchangeRequiemArrow()
 end
 
 function CombatFarm:RunMIHFinal()
+    return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually"
     local function currentStandName()
         local stats=Player:FindFirstChild("PlayerStats")
         local value=stats and stats:FindFirstChild("Stand")
