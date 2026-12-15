@@ -309,6 +309,7 @@ function Community:WatchEventDialogue(seconds)
 end
 
 function Community:OpenHalloweenDialogue()
+    return false, "Open Jack dialogue through normal in-game interaction; scripted PromptTriggered is disabled"
     local dlg = ReplicatedStorage:FindFirstChild("NewDialogue")
     local npc = dlg and dlg:FindFirstChild("Halloween Event")
     local c = Player.Character
