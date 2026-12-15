@@ -2820,6 +2820,7 @@ function ServerHop:Prepare()
 end
 
 function ServerHop:Init(Modules)
+    return false, "Automatic ServerHop/AutoRejoin is disabled during safety maintenance; use the Roblox server menu"
     _runtimeLog = Modules.RuntimeLog
     _movement = Modules.Movement
     _config = Modules.Config
