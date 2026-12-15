@@ -1272,7 +1272,7 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
             end
         end
         if targetKind == "Player" then
-            -- Also runs after Stop(): return visibly to where Player Target started.
+            -- Also runs after Stop(): return visibly to the position where Player Target started.
             if not ownerCharacterLost and Player.Character == character and hrp and hrp.Parent then
                 pcall(function() _movement:TweenToSurface(oldPos, nil, 3.25) end)
             end
