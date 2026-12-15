@@ -303,53 +303,57 @@ local function parkAtXenonSafeSpot(token, char, root, reason)
     local lastError
     while active(token) do
         if player.Character ~= char or not char.Parent or not root or root.Parent ~= char then
-            return false, "Character changed before Xenon safe-spot parking"
-        end
-        local distance = (root.Position - STAND_SAFE_SPOT.Position).Magnitude
-        if distance <= 6 then
-            pcall(function()
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.AssemblyAngularVelocity = Vector3.zero
-            end)
-            return true
+            return false, "Character changed before surface safe-spot parking"
         end
 
-        if movement then
-            local moved, moveResult = pcall(function()
-                movement:SetNoclip(true)
-                movement:ClearFocus()
-                if not movement:Teleport(STAND_SAFE_SPOT) then
-                    error("Movement:Teleport returned false", 0)
-                end
-                root.AssemblyLinearVelocity = Vector3.zero
-                root.AssemblyAngularVelocity = Vector3.zero
-            end)
-            pcall(function() movement:SetNoclip(false) end)
-            pcall(function() movement:FixCamera() end)
-            if not moved then
-                lastError = tostring(moveResult)
-            else
-                task.wait(0.2)
-                if player.Character == char and root.Parent == char then
-                    local after = (root.Position - STAND_SAFE_SPOT.Position).Magnitude
-                    if after <= 10 then
-                        pcall(function()
-                            root.AssemblyLinearVelocity = Vector3.zero
-                            root.AssemblyAngularVelocity = Vector3.zero
-                        end)
-                        log("INFO", "[SafeSpot] Parked at XenonLock location after " .. tostring(reason or "character ready"))
-                        return true
-                    end
-                    lastError = ("Teleport did not settle at safe spot (%.1f studs away)"):format(after)
-                end
-            end
+        local surfaceSpot, surfaceReason
+        if movement and type(movement.GetSurfaceCFrame) == "function" then
+            surfaceSpot, surfaceReason = movement:GetSurfaceCFrame(STAND_SAFE_SPOT, 3.25)
+        end
+        if not surfaceSpot then
+            lastError = surfaceReason or "Surface resolver unavailable"
         else
-            lastError = "Movement service unavailable"
+            local distance = (root.Position - surfaceSpot.Position).Magnitude
+            if distance <= 6 then
+                pcall(function()
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                end)
+                return true
+            end
+
+            if movement then
+                local called, moved, moveReason = pcall(function()
+                    movement:ClearFocus()
+                    return movement:TweenTo(surfaceSpot)
+                end)
+                pcall(function() movement:FixCamera() end)
+                if not called then
+                    lastError = tostring(moved)
+                elseif not moved then
+                    lastError = tostring(moveReason or "Surface Tween was not completed")
+                else
+                    if player.Character == char and root.Parent == char then
+                        local after = (root.Position - surfaceSpot.Position).Magnitude
+                        if after <= 10 then
+                            pcall(function()
+                                root.AssemblyLinearVelocity = Vector3.zero
+                                root.AssemblyAngularVelocity = Vector3.zero
+                            end)
+                            log("INFO", "[SafeSpot][Tween] Reached visible surface location after " .. tostring(reason or "character ready"))
+                            return true
+                        end
+                        lastError = ("Surface Tween ended %.1f studs from target"):format(after)
+                    end
+                end
+            else
+                lastError = "Movement service unavailable"
+            end
         end
 
         if os.clock() >= nextSafeSpotStatusAt then
             nextSafeSpotStatusAt = os.clock() + 30
-            log("WARN", "Waiting to confirm Xenon safe spot; Stand Farm remains active. " .. tostring(lastError or "retrying"))
+            log("WARN", "Waiting to confirm surface safe spot; Stand Farm remains active. " .. tostring(lastError or "retrying"))
         end
         task.wait(1)
     end
