@@ -306,6 +306,7 @@ end
 -- This synchronous, scoped entry point owns combat only for one progression step.
 function CombatFarm:DefeatTarget(targetName,onStep)
     return false, "[SafetyReview] Script-driven Auto Prestige combat is disabled; progress manually in-game"
+    return false, "[SafetyReview] Script-driven Auto Prestige combat is disabled; progress manually in-game"
     if type(targetName)~="string" or targetName=="" then
         return false,"Invalid NPC name"
     end
