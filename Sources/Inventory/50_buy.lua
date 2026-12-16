@@ -73,7 +73,6 @@ end
 -- request: verify SummonedStand/StandMorph before and after input.
 function Inventory:SetStandSummoned(desired,expectedCharacter,guard,confirmationTimeout)
     return false, "Scripted Q input is disabled; use the normal in-game Q key to summon or desummon your Stand"
-    return false, "Scripted Q input is disabled; use the normal in-game Q key to summon or desummon your Stand"
     desired=desired==true
     local timeout=math.clamp(tonumber(confirmationTimeout) or 3,0,3)
     local char=expectedCharacter or Player.Character
