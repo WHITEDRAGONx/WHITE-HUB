@@ -1,4 +1,4 @@
--- REVISION: d0520e2f86e9555e7d0273676cd00a5d574cc0775d9c350c2fc92f485aefccea
+-- REVISION: b935a6999ab8117e7c155f782dc03a398ff21c4e090aa9ace1dd46cbec7792b0
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -14,7 +14,6 @@ local task=setmetatable({
 -- Shared Item Farm pickup + ServerHop transfer; conservative skin preservation.
 -- No Inventory, Merchant, or unverified Stand-storage remote edits.
 local Players = game:GetService("Players")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 local StandFarm = {}
 
@@ -2994,6 +2993,7 @@ function StandFarm:Start(resumeRecord)
 end
 
 function StandFarm:ConfirmManualStorage(slotLabel)
+    return false, "[SafetyReview] Automated storage verification/clicking is disabled; store through the in-game Stands menu"
     local checkpoint = manualStorageCheckpoint
     if not checkpoint then return false, "No manual skin-storage checkpoint is pending" end
     if manualStorageBusy then return false, "Manual storage verification is already running" end
@@ -3244,52 +3244,9 @@ local function menuControl(view,tab)
     return found,found and "ready" or (tab and "Stands tab missing" or "MAIN MENU button missing")
 end
 
-local function clickStorage(token,button,hud,action,nativeControl)
-    local current,gui=liveHUD()
-    local reason
-    if not active(token) then reason="farm stopped"
-    elseif hud~=current then reason="HUD replaced"
-    elseif not button or not rendered(button,hud) then reason="not rendered"
-    elseif not button:IsA("GuiButton") then reason="not a button"
-    elseif not button.Interactable then reason="Interactable=false"
-    elseif not nativeControl and not button.Active then reason="Active=false"
-    elseif dialogueGui() then reason="dialogue open" end
-    if reason then
-        log("WARN","[StoreUI] "..action.." unavailable: "..reason)
-        return false
-    end
-    -- Native image buttons can listen for pointer input independently of Activated.
-    -- Never change their properties or click through an overlay.
-    if nativeControl then
-        log("INFO","[StoreUI] "..action.." pointer input Active="..tostring(button.Active))
-    end
-    local p,s=button.AbsolutePosition,button.AbsoluteSize
-    -- PlayerGui hit testing uses GUI coordinates. Mouse input uses screen pixels.
-    local service=game:GetService("GuiService")
-    local inset=service and service:GetGuiInset()
-    local x,y=math.floor(p.X+s.X/2),math.floor(p.Y+s.Y/2)
-    local blocker="no hit"
-    for _,hit in ipairs(gui:GetGuiObjectsAtPosition(x,y)) do
-        if hit==button then
-            log("INFO","[StoreUI] "..action.." -> "..button:GetFullName().." ("..button.ClassName..")")
-            local sx,sy=x+(inset and inset.X or 0),y+(inset and inset.Y or 0)
-            local ok,err=pcall(function()
-                if service then
-                    VirtualInputManager:SendMouseMoveEvent(sx,sy,game)
-                end
-                VirtualInputManager:SendMouseButtonEvent(sx,sy,0,true,game,0)
-                VirtualInputManager:SendMouseButtonEvent(sx,sy,0,false,game,0)
-            end)
-            if not ok then log("WARN","[StoreUI] "..action.." input failed: "..tostring(err)) end
-            return ok
-        end
-        if hit:IsA("GuiButton") or (hit.Active and not hit:IsDescendantOf(button)) then
-            blocker=hit.Name
-            break
-        end
-    end
-    log("WARN","[StoreUI] "..action.." blocked: "..blocker)
-    return false
+local function clickStorage(_token, _button, _hud, action, _nativeControl)
+    log("WARN", "[StoreUI] " .. tostring(action) .. " requires manual interaction in the YBA Stands menu")
+    return false, "Synthetic GUI input is disabled; use the in-game Stands menu manually"
 end
 
 local function readSelection(anchor,view)
@@ -3896,24 +3853,8 @@ local function storeResult(ctx,result,approval)
     return true,message,chosen,false
 end
 
-function StandFarm:StoreProtectedStand(token,result,authorizedSlot)
-    if type(result)~="table" or type(result.stand)~="string" or result.stand=="" or result.stand=="None"
-        or type(result.skin)~="string" or result.skin=="" then return false,"Invalid protected Stand data" end
-    if not active(token) then return false,"Stand Farm stopped" end
-    if manualStorageBusy or storagePendingToken==token or interactionBusy or pending or callbackInFlight>0
-        or skillInFlight>0 or restockInFlight>0 or hopInFlight>0 or awaitingTransfer or dialogueGui() then
-        return false,"Another Stand Farm action is unresolved"
-    end
-    manualStorageBusy=true
-    local ctx={token=token,phase="checking protected result"}
-    log("INFO","[StoreUI] "..(authorizedSlot and "Rechecking approved slot" or "KEEP + STORE started"))
-    local ok,stored,message,slot,needsApproval=pcall(storeResult,ctx,result,authorizedSlot)
-    manualStorageBusy=false
-    if not ok then message="Storage interrupted: "..tostring(stored); stored=false end
-    if not stored and not needsApproval and active(token) then
-        pcall(dumpStorageUI,ctx,message)
-    end
-    return stored,message,slot,needsApproval==true
+function StandFarm:StoreProtectedStand(_token, _result, _authorizedSlot)
+    return false, "[SafetyReview] Automated storage clicks are disabled; store the Stand through YBA's in-game Stands menu manually"
 end
 end
 
