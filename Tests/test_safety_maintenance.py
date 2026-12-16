@@ -36,9 +36,9 @@ class SafetyMaintenanceTests(unittest.TestCase):
         self.assertEqual(body_between(source, marker, end), body_between(bundle, marker, end))
         self.assertIn("humanoid:MoveTo(destination)", source)
         # A comment may mention the old API; reject actual service acquisition/use.
-        active_source = re.sub(r"--[^\\n]*", "", source)
-        self.assertNotRegex(active_source, r'game:GetService\\(\\s*["\\']TweenService["\\']\\s*\\)')
-        self.assertNotRegex(active_source, r"\\bTweenService\\s*[:.]")
+        active_source = re.sub(r"--[^\n]*", "", source)
+        self.assertNotRegex(active_source, r'game:GetService\(\s*["\']TweenService["\']\s*\)')
+        self.assertNotRegex(active_source, r"\bTweenService\s*[:.]")
         self.assertNotRegex(source, r"\b(?:hrp|root)\.CFrame\s*=")
         self.assertIn('return false, "Noclip is disabled', source)
         self.assertIn("function Movement:Freeze()\n    return nil", source)
@@ -170,7 +170,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
             "Sources/Inventory/40_sell.lua",
             "Sources/Inventory/50_buy.lua",
         )
-        code = "\\n".join(read(path) for path in paths)
+        code = "\n".join(read(path) for path in paths)
         for forbidden in (
             "getgenv", "getconnections", "firesignal", "getgc",
             "setupvalue", "getupvalue", "getconstants", "setconstant",
