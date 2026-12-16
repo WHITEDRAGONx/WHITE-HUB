@@ -187,6 +187,9 @@ class SafetyMaintenanceTests(unittest.TestCase):
         self.assertNotIn("VirtualInputManager", click)
         store = body_between(source, "function StandFarm:StoreProtectedStand", "function StandFarm:GetResumeSupport")
         self.assertIn("Automated storage clicks are disabled", store)
+        dialogue = read("Sources/StandFarm/00_state_and_validation.lua")
+        for forbidden in ("getconnections", "firesignal", "getupvalue", "setupvalue", "VirtualInputManager"):
+            self.assertNotIn(forbidden, dialogue)
 
     def test_remaining_combat_progression_entrypoints_fail_closed(self):
         source = read("Sources/CombatFarm/40_public_api.lua")
