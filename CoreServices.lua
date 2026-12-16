@@ -1,4 +1,4 @@
--- REVISION: 5db62a588d044baecdd773e814455e56437a8682c0aa55df9a77058580155b15
+-- REVISION: 7666fbe84047fcd25557a1111965a934000000000bfcdccbea0b42d2b97691e1
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -3068,7 +3068,7 @@ function ServerHop:CleanHop(canContinue, onDestination)
 end
 
 function ServerHop:Hop(canContinue, onDestination)
-    return false, "Script-driven server hopping is disabled; use Roblox server selection manually"
+    if true then return false, "Script-driven server hopping is disabled; use Roblox server selection manually" end
     -- Mandatory CleanHop: no classic/dirty server-transfer path remains.
     return self:CleanHop(canContinue,onDestination)
 end
