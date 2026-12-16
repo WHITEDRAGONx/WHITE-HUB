@@ -58,7 +58,7 @@ function StandFarm:Init(modules)
 end
 
 function StandFarm:Start(resumeRecord)
-    return false, "[SafetyReview] Automated Stand Farm is held; use manual in-game Stand interaction"
+    if true then return false, "[SafetyReview] Automated Stand Farm is held; use manual in-game Stand interaction" end
     local m=_G.WhiteHubModules
     if m and m.AutoPrestigeRuntime and m.AutoPrestigeRuntime:IsBusy() then
         return false,"Auto Prestige work/result pending"
@@ -248,7 +248,7 @@ function StandFarm:Start(resumeRecord)
 end
 
 function StandFarm:ConfirmManualStorage(slotLabel)
-    return false, "[SafetyReview] Automated storage verification/clicking is disabled; store through the in-game Stands menu"
+    if true then return false, "[SafetyReview] Automated storage verification/clicking is disabled; store through the in-game Stands menu" end
     local checkpoint = manualStorageCheckpoint
     if not checkpoint then return false, "No manual skin-storage checkpoint is pending" end
     if manualStorageBusy then return false, "Manual storage verification is already running" end
@@ -1111,7 +1111,6 @@ end
 function StandFarm:StoreProtectedStand(_token, _result, _authorizedSlot)
     return false, "[SafetyReview] Automated storage clicks are disabled; store the Stand through YBA's in-game Stands menu manually"
 end
-end
 
 function StandFarm:GetResumeSupport()
     local service=game:GetService("TeleportService")
@@ -1119,8 +1118,7 @@ function StandFarm:GetResumeSupport()
 end
 
 function StandFarm:RecoverTransfer()
-    return false, "[SafetyReview] Automatic Stand Farm transfer recovery is disabled"
-    return false, "[SafetyReview] Automatic Stand Farm transfer recovery is disabled"
+    if true then return false, "[SafetyReview] Automatic Stand Farm transfer recovery is disabled" end
     if recovering or not transfer or not transfer:Read() then return false end
     local record,reason=transfer:Claim(game.PlaceId,tostring(game.JobId))
     if not record then log("INFO",reason .. "; beta remains stopped"); return false end
@@ -1195,7 +1193,7 @@ end
 -- Only Start() is allowed to consume items; its normal skin/stand/ownership
 -- checks are NOT bypassed. This method is called once by the loader.
 function StandFarm:ResumeSavedSession()
-    return false, "[SafetyReview] Automatic Stand Farm resume is disabled; saved settings are preserved"
+    if true then return false, "[SafetyReview] Automatic Stand Farm resume is disabled; saved settings are preserved" end
     if not config or config:Get("StandFarmEnabled") ~= true
         or running or recovering or awaitingTransfer then return false end
     local token=runToken
