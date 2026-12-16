@@ -46,8 +46,10 @@ class SafetyMaintenanceTests(unittest.TestCase):
         for content in (source, bundle):
             issue = body_between(content, "function Transfer:Issue", "function Transfer:Claim")
             self.assertIn("return false", issue)
-            self.assertNotIn("queue_on_teleport", issue)
+            self.assertNotIn("queue_on_teleport", content)
             self.assertNotIn("loadstring", issue)
+            available = body_between(content, "function Transfer:Available()", "local function check")
+            self.assertIn("return false", available)
 
     def test_auto_prestige_transfer_and_start_are_held(self):
         source = read("AutoPrestigeRuntime.lua")
@@ -58,6 +60,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
         self.assertIn("return false", transfer)
         self.assertNotIn("loadstring", builder)
         self.assertNotIn("game:HttpGet", builder)
+        self.assertNotIn("queue_on_teleport", source)
 
     def test_farm_and_stand_farm_entry_points_are_held(self):
         farm = read("Farm.lua")
@@ -66,6 +69,8 @@ class SafetyMaintenanceTests(unittest.TestCase):
         self.assertIn("[SafetyReview] Script-driven item restock is disabled", body_between(farm, "function Farm:Restock", "-- Jack exchange toggles"))
         self.assertIn("[SafetyReview] Automated Stand Farm is held", body_between(stand, "function StandFarm:Start", "local function"))
         self.assertIn("[SafetyReview] Automatic Stand Farm resume is disabled", body_between(stand, "function StandFarm:ResumeSavedSession", "function StandFarm:IsRunning"))
+        self.assertIn("[SafetyReview] Automated storage verification/clicking is disabled", body_between(stand, "function StandFarm:ConfirmManualStorage", "local function finish"))
+        self.assertIn("[SafetyReview] Script-driven protected Stand storage is disabled", body_between(stand, "function StandFarm:StoreProtectedStand", "function StandFarm:GetResumeSupport"))
 
     def test_combat_public_entry_points_are_held(self):
         source = read("Sources/CombatFarm/40_public_api.lua")
@@ -73,6 +78,9 @@ class SafetyMaintenanceTests(unittest.TestCase):
         for content in (source, bundle):
             self.assertIn("[SafetyReview] Automated combat/quest workers are disabled", body_between(content, "local function startMode", "function CombatFarm:GetRemoteTargetCatalog"))
             self.assertIn("[SafetyReview] Script-driven player targeting is disabled", body_between(content, "function CombatFarm:StartPlayerTarget", "function CombatFarm:"))
+            self.assertIn("[SafetyReview] Script-driven Auto Prestige combat is disabled", body_between(content, "function CombatFarm:DefeatTarget", "function CombatFarm:"))
+            self.assertIn("[SafetyReview] Script-driven Stand Farm boss combat is disabled", body_between(content, "function CombatFarm:DefeatStandFarmTarget", "function CombatFarm:"))
+            self.assertIn("[SafetyReview] Script-driven Requiem purchase/exchange is disabled", body_between(content, "function CombatFarm:ExchangeRequiemArrow", "function CombatFarm:"))
     
     def test_synthetic_afk_pilot_and_low_gfx_callback_dispatch_are_disabled(self):
         community = read("Sources/GameFeatures/20_CommunityFeatures.lua")
@@ -87,6 +95,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
         inventory = read("Inventory.lua")
         trade = read("Sources/GameFeatures/30_HalloweenExchange.lua")
         self.assertIn("Script-driven selling is disabled", body_between(inventory, "function Inventory:SellAll", "function Inventory:BuyLucky"))
+        self.assertIn("Scripted Q input is disabled", body_between(inventory, "function Inventory:SetStandSummoned", "function Inventory:SummonStand"))
         self.assertIn("Script-driven Lucky Arrow buying is disabled", body_between(inventory, "function Inventory:BuyLucky", "Bundle.Inventory = Inventory"))
         self.assertIn("Script-driven Jack turn-ins are disabled", body_between(trade, "function Trade:TurnInCandy", "function Trade:BuySelectedReward"))
         self.assertIn("Script-driven Jack purchases are disabled", body_between(trade, "function Trade:BuySelectedReward", "function Trade:BuyLuckyArrow"))
