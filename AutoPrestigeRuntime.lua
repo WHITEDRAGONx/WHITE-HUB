@@ -1835,7 +1835,7 @@ function Runtime:CancelTransfer(ctx,id,reason)
 end
 
 function Runtime:HopAndResume(kind,item,count,required,ownerActive)
-    return false, "Auto Prestige server transfers are disabled during safety maintenance"
+    if true then return false, "Auto Prestige server transfers are disabled during safety maintenance" end
     local ctx=current
     if not ctx or not ctx:Active() then return false,'AutoPrestige is not active' end
     if ctx.transferPending then return false,'AutoPrestige transfer already pending' end
