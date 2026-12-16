@@ -2994,7 +2994,6 @@ end
 
 function StandFarm:ConfirmManualStorage(slotLabel)
     return false, "[SafetyReview] Automated storage verification/clicking is disabled; store through the in-game Stands menu"
-    return false, "[SafetyReview] Automated storage verification/clicking is disabled; store through the in-game Stands menu"
     local checkpoint = manualStorageCheckpoint
     if not checkpoint then return false, "No manual skin-storage checkpoint is pending" end
     if manualStorageBusy then return false, "Manual storage verification is already running" end
