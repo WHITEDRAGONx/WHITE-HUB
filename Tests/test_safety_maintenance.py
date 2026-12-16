@@ -13,7 +13,7 @@ def read(path: str) -> str:
 
 def body_between(source: str, start: str, end: str) -> str:
     a = source.index(start)
-    b = source.index(end, a)
+    b = source.index(end, a + len(start))
     return source[a:b]
 
 
