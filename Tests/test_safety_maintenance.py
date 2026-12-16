@@ -28,20 +28,31 @@ class SafetyMaintenanceTests(unittest.TestCase):
         self.assertLess(stop, first_http)
         self.assertLess(stop, first_compile)
 
-    def test_movement_uses_native_humanoid_walk_not_root_tween(self):
+    def test_movement_uses_tween_service_for_character_motion(self):
         source = read("Sources/CoreServices/40_Movement.lua")
         bundle = read("CoreServices.lua")
-        marker = "-- =====================\n-- Movement.lua (WHITE HUB V3)"
+        marker = "-- =====================\\n-- Movement.lua (WHITE HUB V3)"
         end = "Bundle.Movement = Movement"
         self.assertEqual(body_between(source, marker, end), body_between(bundle, marker, end))
-        self.assertIn("humanoid:MoveTo(destination)", source)
-        # A comment may mention the old API; reject actual service acquisition/use.
-        active_source = re.sub(r"--[^\n]*", "", source)
-        self.assertNotRegex(active_source, r'game:GetService\(\s*["\']TweenService["\']\s*\)')
-        self.assertNotRegex(active_source, r"\bTweenService\s*[:.]")
-        self.assertNotRegex(source, r"\b(?:hrp|root)\.CFrame\s*=")
+        active_source = re.sub(r"--[^\\n]*", "", source)
+        self.assertIn('game:GetService("TweenService")', source)
+        self.assertIn("TweenService:Create(", active_source)
+        self.assertIn("tween.Completed:Wait()", source)
+        self.assertIn("function Movement:TweenPart", source)
+        self.assertNotIn("humanoid:MoveTo(destination)", active_source)
+        self.assertNotRegex(active_source, r"\\bTweenService\\s*[:.]")
         self.assertIn('return false, "Noclip is disabled', source)
-        self.assertIn("function Movement:Freeze()\n    return nil", source)
+        self.assertIn("function Movement:Freeze()\\n    return nil", source)
+
+    def test_stand_morph_repositioning_uses_shared_tween_service(self):
+        source = read("Sources/CombatFarm/10_helpers.lua")
+        bundle = read("CombatFarm.lua")
+        self.assertNotIn("standPart.CFrame = standCF", source)
+        self.assertNotIn("standPart.CFrame = nextStandCF", source)
+        self.assertIn("_movement:TweenPart(standPart, standCF, 0.12)", source)
+        self.assertIn("_movement:TweenPart(standPart, nextStandCF, 0.12)", source)
+        self.assertIn("_movement:TweenPart(standPart, standCF, 0.12)", bundle)
+        self.assertIn("_movement:TweenPart(standPart, nextStandCF, 0.12)", bundle)
 
     def test_stand_transfer_cannot_queue_or_compile_code(self):
         source = read("Sources/CoreServices/60_StandTransfer.lua")
