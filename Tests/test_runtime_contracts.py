@@ -173,10 +173,9 @@ assert(not known)
 
     def test_stand_toggle(self):
         inv = source("Inventory.lua")
-        self.assertIn("SendKeyEvent(true,Enum.KeyCode.Q", inv)
-        self.assertIn("SendKeyEvent(false,Enum.KeyCode.Q", inv)
-        self.assertIn("Previous Q toggle unresolved", inv)
-        self.assertIn("if pressed then task.wait(0.15) end", inv)
+        self.assertNotIn("SendKeyEvent", inv)
+        self.assertNotIn("VirtualInputManager", inv)
+        self.assertIn("Manual action required: press Q in YBA", inv)
         stand=source("StandFarm.lua")
         self.assertNotIn("pickupStandReady()", stand)
         self.assertNotIn("Restock waiting for confirmed desummon", stand)
@@ -198,9 +197,9 @@ assert(not known)
     def test_catalog(self):
         data = source("GameFeatures.lua").split("local SKIN_TIER_DATA = [=[", 1)[1].split("]=]", 1)[0]
         rows = [line.split(";") for line in data.strip().splitlines()]
-        self.assertEqual(len(rows), 258)
+        self.assertEqual(len(rows), 259)
         self.assertTrue(all(len(row) == 10 for row in rows))
-        self.assertEqual(len({row[0].casefold() for row in rows}), 258)
+        self.assertEqual(len({row[0].casefold() for row in rows}), 259)
 
     def test_webhook_and_config(self):
         core = source("CoreServices.lua")
