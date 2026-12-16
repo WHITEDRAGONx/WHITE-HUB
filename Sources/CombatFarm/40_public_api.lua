@@ -1017,6 +1017,7 @@ end
 
 function CombatFarm:DefeatStandFarmTarget(aliases,label)
     return false, "[SafetyReview] Script-driven Stand Farm boss combat is disabled; fight manually in-game"
+    return false, "[SafetyReview] Script-driven Stand Farm boss combat is disabled; fight manually in-game"
     if type(aliases)=="string" then aliases={aliases} end
     if type(aliases)~="table" or #aliases==0 then return false,"No exact target aliases supplied" end
     local token,reason=startStandFarmCombat("One-target progression fight: "..tostring(label or aliases[1]))
