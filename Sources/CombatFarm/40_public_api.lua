@@ -1,7 +1,7 @@
 -- PUBLIC API
 -- =============================================
 local function startMode(mode)
-    return false, "[SafetyReview] Automated combat/quest workers are disabled; play through the normal game controls"
+    if true then return false, "[SafetyReview] Automated combat/quest workers are disabled; play through the normal game controls" end
     local m=_G.WhiteHubModules
     if m and m.AutoPrestigeRuntime and m.AutoPrestigeRuntime:IsBusy() then return false,"Auto Prestige pending" end
     if isRunning and activeMode == mode then return end
@@ -174,7 +174,7 @@ local function waitForStandReady(character,token,timeout)
 end
 
 function CombatFarm:StartPlayerTarget(target,onFinished)
-    return false, "[SafetyReview] Script-driven player targeting is disabled"
+    if true then return false, "[SafetyReview] Script-driven player targeting is disabled" end
     local function refuse(reason)
         moduleLog("WARN","[CombatFarm][PlayerTarget] Start refused: "..reason)
         return false,reason
@@ -305,8 +305,7 @@ end
 -- AutoPrestige reuses XenonLock instead of maintaining a second NPC combat loop.
 -- This synchronous, scoped entry point owns combat only for one progression step.
 function CombatFarm:DefeatTarget(targetName,onStep)
-    return false, "[SafetyReview] Auto Prestige combat is held; defeat NPCs through normal in-game controls"
-    return false, "[SafetyReview] Script-driven Auto Prestige combat is disabled; progress manually in-game"
+    if true then return false, "[SafetyReview] Auto Prestige combat is held; defeat NPCs through normal in-game controls" end
     if type(targetName)~="string" or targetName=="" then
         return false,"Invalid NPC name"
     end
@@ -439,7 +438,7 @@ local function standFarmModeActive()
 end
 
 local function startStandFarmCombat(label)
-    return nil, "[SafetyReview] Stand Farm combat progression is held; use normal in-game combat"
+    if true then return nil, "[SafetyReview] Stand Farm combat progression is held; use normal in-game combat" end
     if not standFarmModeActive() then return nil, "Stand Farm progression is disabled" end
     if isRunning or activeMode~=nil then
         return nil, ("CombatFarm busy (mode=%s running=%s tasks=%s)")
@@ -666,7 +665,7 @@ end
 
 
 function CombatFarm:RunPucciGreenBabyQuest()
-    return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually"
+    if true then return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually" end
     if not standFarmModeActive() or _config:Get("StandFarmAutoMIH")~=true then
         return false,"Auto MIH is disabled"
     end
@@ -1017,7 +1016,7 @@ local function defeatOneStandFarmTarget(token,aliases,label,timeout,expectedMode
 end
 
 function CombatFarm:DefeatStandFarmTarget(aliases,label)
-    return false, "[SafetyReview] Script-driven Stand Farm boss combat is disabled; fight manually in-game"
+    if true then return false, "[SafetyReview] Script-driven Stand Farm boss combat is disabled; fight manually in-game" end
     if type(aliases)=="string" then aliases={aliases} end
     if type(aliases)~="table" or #aliases==0 then return false,"No exact target aliases supplied" end
     local token,reason=startStandFarmCombat("One-target progression fight: "..tostring(label or aliases[1]))
@@ -1033,8 +1032,7 @@ function CombatFarm:RunStandFarmDialogue(promptName,label)
 end
 
 function CombatFarm:ExchangeRequiemArrow()
-    return false, "[SafetyReview] Automated Requiem exchange is held; complete the NPC interaction manually"
-    return false, "[SafetyReview] Script-driven Requiem purchase/exchange is disabled; use the in-game NPC manually"
+    if true then return false, "[SafetyReview] Automated Requiem exchange is held; complete the NPC interaction manually" end
     if not standFarmModeActive() or _config:Get("StandFarmAutoRequiem")~=true then
         return false,"Auto Requiem is disabled"
     end
