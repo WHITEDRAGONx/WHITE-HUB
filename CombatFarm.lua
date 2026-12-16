@@ -1,4 +1,4 @@
--- REVISION: 2a91e86411ef7030f65da3153bc4b5d6b6ec745b141ab70208b73dbbda89b76f
+-- REVISION: d18957203e5647e44991db5b88a88ca50311cc58835a1738d627d7648bb6e5c0
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -1013,7 +1013,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
         local standCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 1.1
         if standPart and standPart.Parent then
-            standPart.CFrame = standCF
+            if _movement and _movement.TweenPart then
+                _movement:TweenPart(standPart, standCF, 0.12)
+            end
             if activeMode == "AutoPrestige" and focusCam and focusCam.Parent then
                 focusCam.Value = standPart
             end
@@ -1223,7 +1225,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
             local nextStandCF = nextHRP.CFrame - nextHRP.CFrame.LookVector * 1.1
             if standPart and standPart.Parent then
-                standPart.CFrame = nextStandCF
+                if _movement and _movement.TweenPart then
+                    _movement:TweenPart(standPart, nextStandCF, 0.12)
+                end
                 if activeMode == "AutoPrestige" and focusCam and focusCam.Parent then
                     focusCam.Value = standPart
                 end
