@@ -249,7 +249,6 @@ end
 
 function StandFarm:ConfirmManualStorage(slotLabel)
     return false, "[SafetyReview] Automated storage verification/clicking is disabled; store through the in-game Stands menu"
-    return false, "[SafetyReview] Automated storage verification/clicking is disabled; store through the in-game Stands menu"
     local checkpoint = manualStorageCheckpoint
     if not checkpoint then return false, "No manual skin-storage checkpoint is pending" end
     if manualStorageBusy then return false, "Manual storage verification is already running" end
@@ -1153,7 +1152,6 @@ local function storeResult(ctx,result,approval)
 end
 
 function StandFarm:StoreProtectedStand(token,result,authorizedSlot)
-    return false, "[SafetyReview] Script-driven protected Stand storage is disabled; store through the in-game Stands menu"
     return false, "[SafetyReview] Script-driven protected Stand storage is disabled; store through the in-game Stands menu"
     if type(result)~="table" or type(result.stand)~="string" or result.stand=="" or result.stand=="None"
         or type(result.skin)~="string" or result.skin=="" then return false,"Invalid protected Stand data" end
