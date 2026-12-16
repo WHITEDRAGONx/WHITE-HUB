@@ -716,38 +716,13 @@ end
 
 -- Adapted from the current Quest fast-dialogue path, scoped to the owned
 -- consumable GUI. No GC scans, constant patches or Merchant state sharing.
-local function indexedUpvalue(reader, fn, index)
-    local values = table.pack(pcall(reader, fn, index))
-    if not values[1] then return false end
-    if values.n >= 3 and type(values[2]) == "string" then
-        return true, values[3] -- standard debug API: name, value
-    end
-    if values.n >= 2 then return true, values[2] end -- executor API: value
+local function hideOwnedDialogue(_gui)
     return false
 end
 
-local function hideOwnedDialogue(gui)
-    if not gui or dialogueGui() ~= gui or not gui:IsA("ScreenGui") then return end
-    if hiddenDialogues[gui] == nil then hiddenDialogues[gui] = gui.Enabled end
-    pcall(function() gui.Enabled = false end)
-end
-
-cleanupDialogue = function(restoreSelection)
-    if restoreSelection then
-        for fn, record in pairs(selectedCallbacks) do
-            if dialogueGui() == record.gui then
-                local okAnchor, anchor = indexedUpvalue(record.reader, fn, 2)
-                local okValue, value = indexedUpvalue(record.reader, fn, 1)
-                if okAnchor and anchor == record.anchor and okValue and value == "Option1" then
-                    pcall(record.setter, fn, 1, record.original)
-                end
-            end
-        end
-    end
+cleanupDialogue = function(_restoreSelection)
+    -- No callbacks or GUI rendering are altered during safety maintenance.
     selectedCallbacks = {}
-    for gui, enabled in pairs(hiddenDialogues) do
-        pcall(function() gui.Enabled = enabled end)
-    end
     hiddenDialogues = {}
 end
 
