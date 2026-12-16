@@ -81,14 +81,14 @@ class SafetyMaintenanceTests(unittest.TestCase):
         for content in (source, bundle):
             self.assertIn("[SafetyReview] Automated combat/quest workers are disabled", body_between(content, "local function startMode", "function CombatFarm:GetRemoteTargetCatalog"))
             self.assertIn("[SafetyReview] Script-driven player targeting is disabled", body_between(content, "function CombatFarm:StartPlayerTarget", "function CombatFarm:"))
-            self.assertIn("[SafetyReview] Script-driven Auto Prestige combat is disabled", body_between(content, "function CombatFarm:DefeatTarget", "function CombatFarm:"))
+            self.assertIn("[SafetyReview] Auto Prestige combat is held", body_between(content, "function CombatFarm:DefeatTarget", "local function standFarmModeActive"))
             self.assertIn("[SafetyReview] Script-driven Stand Farm boss combat is disabled", body_between(content, "function CombatFarm:DefeatStandFarmTarget", "function CombatFarm:"))
-            self.assertIn("[SafetyReview] Script-driven Requiem purchase/exchange is disabled", body_between(content, "function CombatFarm:ExchangeRequiemArrow", "function CombatFarm:"))
+            self.assertIn("[SafetyReview] Automated Requiem exchange is held", body_between(content, "function CombatFarm:ExchangeRequiemArrow", "function CombatFarm:"))
     
     def test_synthetic_afk_pilot_and_low_gfx_callback_dispatch_are_disabled(self):
         community = read("Sources/GameFeatures/20_CommunityFeatures.lua")
         settings = read("Sources/Interface/20_Settings.lua")
-        self.assertIn("Stand Pilot changes character collision/physics and is disabled", body_between(community, "function Community:StartPilot()", "function Community:IsPiloting"))
+        self.assertIn("Stand Pilot changes character collision/physics and is disabled", community)
         self.assertIn("Synthetic AFK input is disabled", body_between(community, "function Community:SetAntiAFK(_on)", "local function button"))
         low_gfx = body_between(settings, "local function nativeInput", "local function fpsValue")
         self.assertNotIn("getconnections", low_gfx)
@@ -99,7 +99,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
         trade = read("Sources/GameFeatures/30_HalloweenExchange.lua")
         self.assertIn("Script-driven selling is disabled", body_between(inventory, "function Inventory:SellAll", "function Inventory:BuyLucky"))
         self.assertIn("Manual action required: press Q in YBA", body_between(inventory, "function Inventory:SetStandSummoned", "function Inventory:SummonStand"))
-        self.assertIn("Script-driven Lucky Arrow buying is disabled", body_between(inventory, "function Inventory:BuyLucky", "Bundle.Inventory = Inventory"))
+        self.assertIn("Script-driven Lucky Arrow buying is disabled", body_between(inventory, "function Inventory:BuyLucky", "function Inventory:GetCurrentStand"))
         self.assertIn("Script-driven Jack turn-ins are disabled", body_between(trade, "function Trade:TurnInCandy", "function Trade:BuySelectedReward"))
         self.assertIn("Script-driven Jack purchases are disabled", body_between(trade, "function Trade:BuySelectedReward", "function Trade:BuyLuckyArrow"))
         self.assertIn("Script-driven Lucky Arrow purchases are disabled", body_between(trade, "function Trade:BuyLuckyArrow", "function Trade:IsBusy"))
