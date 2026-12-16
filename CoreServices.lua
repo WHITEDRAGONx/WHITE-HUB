@@ -1,4 +1,4 @@
--- REVISION: 554a1b29e5787d80c82db59e433d50262ec339b62dca11fc48502be1d7099d72
+-- REVISION: c7794e1decbf8390470e9976ae71b3235fd6358930ad8102fb0abcbc68cb7191
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -2453,10 +2453,6 @@ end
 Bundle.Movement = Movement
 
 end
-Bundle.Movement = Movement
-
-end
-
 do
 -- BEGIN ServerHop.lua; original module body retained.
 -- =====================
