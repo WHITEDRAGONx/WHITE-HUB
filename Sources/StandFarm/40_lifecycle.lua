@@ -1403,5 +1403,6 @@ function StandFarm:Destroy()
     claimedResume=nil
     cleanupDialogue(true)
 end
+end -- closes the scoped Stand HUD helper block
 
 return StandFarm
