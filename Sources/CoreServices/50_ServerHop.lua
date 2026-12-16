@@ -406,7 +406,7 @@ end
 -- Fetch one read-only page while Merchant work is already running. A guarded
 -- Hop still validates state/destination before teleport; no automatic transfer.
 function ServerHop:Prepare()
-    return false, "Server list HTTP prefetch is disabled during safety maintenance"
+    if true then return false, "Server list HTTP prefetch is disabled during safety maintenance" end
     -- Both classic and clean hops now prefetch eligible public servers.
     if prepareBusy or hopBusy or (_config and _config:Get("StayInPrivateServer")) then return false end
     resetHourlyCacheIfNeeded()
@@ -429,7 +429,7 @@ function ServerHop:Prepare()
 end
 
 function ServerHop:Init(Modules)
-    return false, "Automatic ServerHop/AutoRejoin is disabled during safety maintenance; use the Roblox server menu"
+    if true then return false, "Automatic ServerHop/AutoRejoin is disabled during safety maintenance; use the Roblox server menu" end
     _runtimeLog = Modules.RuntimeLog
     _movement = Modules.Movement
     _config = Modules.Config
@@ -527,7 +527,7 @@ local function cleanHopShutdown(epoch)
 end
 
 function ServerHop:CleanHop(canContinue, onDestination)
-    return false, "Queued clean-hop runtime transfer is disabled; use Roblox server selection manually"
+    if true then return false, "Queued clean-hop runtime transfer is disabled; use Roblox server selection manually" end
     if canContinue~=nil and type(canContinue)~="function" then
         return false,"Invalid ServerHop continuation guard"
     end
@@ -693,7 +693,7 @@ function ServerHop:MarkBad(jobId, reason)
 end
 
 function ServerHop:Rejoin()
-    return false, "Automatic rejoin is disabled; rejoin through Roblox manually"
+    if true then return false, "Automatic rejoin is disabled; rejoin through Roblox manually" end
     if rejoinBusy then return false end
     rejoinBusy = true
     moduleLog("INFO", "[ServerHop] Rejoining game...")
