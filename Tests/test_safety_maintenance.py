@@ -40,7 +40,8 @@ class SafetyMaintenanceTests(unittest.TestCase):
         self.assertIn("tween.Completed:Wait()", source)
         self.assertIn("function Movement:TweenPart", source)
         self.assertNotIn("humanoid:MoveTo(destination)", active_source)
-        self.assertNotRegex(active_source, r"\\bTweenService\\s*[:.]")
+        self.assertNotRegex(active_source, r"\\bhumanoid\\s*:\\s*MoveTo\\s*\\(")
+        self.assertNotRegex(active_source, r"\\b(?:hrp|root)\\.CFrame\\s*=")
         self.assertIn('return false, "Noclip is disabled', source)
         self.assertIn("function Movement:Freeze()\\n    return nil", source)
 
