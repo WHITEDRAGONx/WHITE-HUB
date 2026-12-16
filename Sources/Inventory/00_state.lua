@@ -18,7 +18,6 @@ local task=setmetatable({
 -- =====================
 
 local Players             = game:GetService("Players")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 local MarketplaceService  = game:GetService("MarketplaceService")
 local ReplicatedStorage   = game:GetService("ReplicatedStorage")
 
