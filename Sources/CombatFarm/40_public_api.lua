@@ -1031,6 +1031,7 @@ function CombatFarm:RunStandFarmDialogue(promptName,label)
 end
 
 function CombatFarm:ExchangeRequiemArrow()
+    return false, "[SafetyReview] Script-driven Requiem purchase/exchange is disabled; use the in-game NPC manually"
     if not standFarmModeActive() or _config:Get("StandFarmAutoRequiem")~=true then
         return false,"Auto Requiem is disabled"
     end
