@@ -2,18 +2,20 @@ do
 -- BEGIN Movement.lua; original module body retained.
 -- =====================
 -- Movement.lua (WHITE HUB V3)
--- Surface projection + native Humanoid movement only.
+-- TweenService movement with cancellation and walkable-surface projection.
 -- =====================
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
 local Movement = {}
 
 local _connections = {}
 local _movementSequence = 0
-local _activeHumanoid = nil
+local _activeTween = nil
+local _partTweens = {}
 
 local function disconnectAll()
     for _, connection in ipairs(_connections) do
@@ -32,18 +34,25 @@ end
 
 local function cancelMove()
     _movementSequence = _movementSequence + 1
-    local humanoid = _activeHumanoid
-    local _, root = GetCharacterParts()
-    if humanoid and humanoid.Parent and root then
-        pcall(function() humanoid:MoveTo(root.Position) end)
+    local tween = _activeTween
+    _activeTween = nil
+    if tween then
+        pcall(function() tween:Cancel() end)
     end
-    _activeHumanoid = nil
+end
+
+local function cancelPartTweens()
+    for part, tween in pairs(_partTweens) do
+        _partTweens[part] = nil
+        pcall(function() tween:Cancel() end)
+    end
 end
 
 function Movement:Init()
     disconnectAll()
     table.insert(_connections, Player.CharacterAdded:Connect(function()
         cancelMove()
+        cancelPartTweens()
         task.wait(1)
         Movement:FixCamera()
     end))
@@ -75,11 +84,10 @@ function Movement:GetSurfaceCFrame(cf, clearance)
     return CFrame.new(position) * (cf - cf.Position)
 end
 
--- Native Humanoid:MoveTo; the game controls acceleration, collisions and replication.
--- This replaces client-side TweenService/CFrame displacement. duration is ignored
--- for compatibility because WalkSpeed is owned by the game.
-function Movement:MoveTo(cf)
-    if typeof(cf) ~= "CFrame" then return false, "Invalid MoveTo destination" end
+-- Animate the character root with TweenService. Collision stays enabled and
+-- duration is explicit when supplied, otherwise derived from distance/WalkSpeed.
+function Movement:MoveTo(cf, duration)
+    if typeof(cf) ~= "CFrame" then return false, "Invalid Tween destination" end
     local char, root, humanoid = GetCharacterParts()
     if not char or not root or not humanoid or humanoid.Health <= 0 then
         return false, "Live Character/Humanoid is unavailable"
@@ -87,60 +95,115 @@ function Movement:MoveTo(cf)
 
     cancelMove()
     local sequence = _movementSequence
-    local destination = cf.Position
-    local distance = (root.Position - destination).Magnitude
-    if distance <= 3 then return true end
+    local distance = (root.Position - cf.Position).Magnitude
+    if distance <= 0.75 then return true end
 
     local walkSpeed = math.max(4, tonumber(humanoid.WalkSpeed) or 16)
-    local timeout = math.clamp(distance / walkSpeed * 2.5 + 3, 4, 60)
-    local deadline = os.clock() + timeout
-    _activeHumanoid = humanoid
-    local called, moveError = pcall(function() humanoid:MoveTo(destination) end)
-    if not called then
-        _activeHumanoid = nil
-        return false, tostring(moveError)
+    local tweenDuration = tonumber(duration)
+    if not tweenDuration or tweenDuration <= 0 then
+        tweenDuration = distance / walkSpeed
+    end
+    tweenDuration = math.clamp(tweenDuration, 0.15, 60)
+
+    local tween
+    local created, createResult = pcall(function()
+        return TweenService:Create(
+            root,
+            TweenInfo.new(tweenDuration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+            {CFrame = cf}
+        )
+    end)
+    if not created or not createResult then
+        return false, tostring(createResult or "Unable to create movement tween")
+    end
+    tween = createResult
+    _activeTween = tween
+
+    local played, playError = pcall(function() tween:Play() end)
+    if not played then
+        if _activeTween == tween then _activeTween = nil end
+        return false, tostring(playError)
     end
 
-    while sequence == _movementSequence and Player.Character == char
-        and root.Parent == char and humanoid.Health > 0 and os.clock() < deadline do
-        if (root.Position - destination).Magnitude <= 3 then
-            _activeHumanoid = nil
-            return true
-        end
-        task.wait(0.1)
-    end
+    local waited, playbackState = pcall(function()
+        return tween.Completed:Wait()
+    end)
+    if _activeTween == tween then _activeTween = nil end
 
-    if sequence == _movementSequence then
-        pcall(function() humanoid:MoveTo(root.Position) end)
-        _activeHumanoid = nil
-    end
-    if Player.Character ~= char or not root.Parent then
-        return false, "Character changed during MoveTo"
-    end
     if sequence ~= _movementSequence then
-        return false, "MoveTo was cancelled"
+        return false, "Tween movement was cancelled"
     end
-    return false, "Native Humanoid movement did not reach the destination"
+    if Player.Character ~= char or not root.Parent or humanoid.Health <= 0 then
+        return false, "Character changed during Tween movement"
+    end
+    if not waited then
+        return false, tostring(playbackState)
+    end
+    if playbackState ~= Enum.PlaybackState.Completed then
+        return false, "Tween movement did not complete"
+    end
+    return true
 end
 
--- Compatibility aliases used by older modules; all now use native walking.
-function Movement:TweenTo(cf)
-    return self:MoveTo(cf)
+-- Compatibility aliases: older modules retain their API and now use TweenService.
+function Movement:TweenTo(cf, duration)
+    return self:MoveTo(cf, duration)
 end
 
-function Movement:MoveToSurface(cf, clearance)
+function Movement:MoveToSurface(cf, clearance, duration)
     local surface, reason = self:GetSurfaceCFrame(cf, clearance)
     if not surface then return false, reason end
-    return self:MoveTo(surface)
+    return self:MoveTo(surface, duration)
 end
 
-function Movement:TweenToSurface(cf, _duration, clearance)
-    return self:MoveToSurface(cf, clearance or 3.25)
+function Movement:TweenToSurface(cf, duration, clearance)
+    return self:MoveToSurface(cf, clearance or 3.25, duration)
 end
 
--- Legacy Teleport alias no longer teleports or changes CFrame.
-function Movement:Teleport(cf)
-    return self:MoveToSurface(cf, 3.25)
+function Movement:Teleport(cf, duration)
+    return self:MoveToSurface(cf, 3.25, duration)
+end
+
+-- Smoothly position a StandMorph BasePart without an instantaneous CFrame write.
+function Movement:TweenPart(part, cf, duration)
+    if typeof(part) ~= "Instance" or not part:IsA("BasePart") then
+        return false, "TweenPart requires a BasePart"
+    end
+    if typeof(cf) ~= "CFrame" or not part.Parent then
+        return false, "Invalid TweenPart destination"
+    end
+
+    local previous = _partTweens[part]
+    if previous then
+        _partTweens[part] = nil
+        pcall(function() previous:Cancel() end)
+    end
+
+    local tweenDuration = math.clamp(tonumber(duration) or 0.12, 0.05, 3)
+    local created, tween = pcall(function()
+        return TweenService:Create(
+            part,
+            TweenInfo.new(tweenDuration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+            {CFrame = cf}
+        )
+    end)
+    if not created or not tween then
+        return false, tostring(tween or "Unable to create StandPart tween")
+    end
+
+    _partTweens[part] = tween
+    tween.Completed:Connect(function()
+        if _partTweens[part] == tween then
+            _partTweens[part] = nil
+        end
+    end)
+
+    local played, playError = pcall(function() tween:Play() end)
+    if not played then
+        if _partTweens[part] == tween then _partTweens[part] = nil end
+        return false, tostring(playError)
+    end
+    return true
 end
 
 -- Physics forces are not used to immobilize the character.
@@ -199,6 +262,7 @@ end
 
 function Movement:Destroy()
     cancelMove()
+    cancelPartTweens()
     self:ClearFocus()
     disconnectAll()
 end
@@ -206,4 +270,3 @@ end
 Bundle.Movement = Movement
 
 end
-
