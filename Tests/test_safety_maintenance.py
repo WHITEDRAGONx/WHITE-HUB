@@ -73,7 +73,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
         self.assertIn("[SafetyReview] Automated Stand Farm is held", body_between(stand, "function StandFarm:Start", "local function"))
         self.assertIn("[SafetyReview] Automatic Stand Farm resume is disabled", body_between(stand, "function StandFarm:ResumeSavedSession", "function StandFarm:IsRunning"))
         self.assertIn("[SafetyReview] Automated storage verification/clicking is disabled", body_between(stand, "function StandFarm:ConfirmManualStorage", "local function finish"))
-        self.assertIn("[SafetyReview] Script-driven protected Stand storage is disabled", body_between(stand, "function StandFarm:StoreProtectedStand", "function StandFarm:GetResumeSupport"))
+        self.assertIn("[SafetyReview] Automated storage clicks are disabled", body_between(stand, "function StandFarm:StoreProtectedStand", "function StandFarm:GetResumeSupport"))
 
     def test_combat_public_entry_points_are_held(self):
         source = read("Sources/CombatFarm/40_public_api.lua")
@@ -89,7 +89,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
         community = read("Sources/GameFeatures/20_CommunityFeatures.lua")
         settings = read("Sources/Interface/20_Settings.lua")
         self.assertIn("Stand Pilot changes character collision/physics and is disabled", body_between(community, "function Community:StartPilot()", "function Community:IsPiloting"))
-        self.assertIn("Synthetic AFK input is disabled", body_between(community, "function Community:SetAntiAFK(on)", "local function button"))
+        self.assertIn("Synthetic AFK input is disabled", body_between(community, "function Community:SetAntiAFK(_on)", "local function button"))
         low_gfx = body_between(settings, "local function nativeInput", "local function fpsValue")
         self.assertNotIn("getconnections", low_gfx)
         self.assertNotIn("firesignal", low_gfx)
@@ -98,7 +98,7 @@ class SafetyMaintenanceTests(unittest.TestCase):
         inventory = read("Inventory.lua")
         trade = read("Sources/GameFeatures/30_HalloweenExchange.lua")
         self.assertIn("Script-driven selling is disabled", body_between(inventory, "function Inventory:SellAll", "function Inventory:BuyLucky"))
-        self.assertIn("Scripted Q input is disabled", body_between(inventory, "function Inventory:SetStandSummoned", "function Inventory:SummonStand"))
+        self.assertIn("Manual action required: press Q in YBA", body_between(inventory, "function Inventory:SetStandSummoned", "function Inventory:SummonStand"))
         self.assertIn("Script-driven Lucky Arrow buying is disabled", body_between(inventory, "function Inventory:BuyLucky", "Bundle.Inventory = Inventory"))
         self.assertIn("Script-driven Jack turn-ins are disabled", body_between(trade, "function Trade:TurnInCandy", "function Trade:BuySelectedReward"))
         self.assertIn("Script-driven Jack purchases are disabled", body_between(trade, "function Trade:BuySelectedReward", "function Trade:BuyLuckyArrow"))
