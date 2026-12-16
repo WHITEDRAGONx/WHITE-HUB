@@ -712,7 +712,7 @@ local function action(source,job,operation)
     return success,message
 end
 function Trade:TurnInCandy(source)
-    return false, "Script-driven Jack turn-ins are disabled; use Jack dialogue in-game"
+    if true then return false, "Script-driven Jack turn-ins are disabled; use Jack dialogue in-game" end
     local auto=source=="event-farm" or source=="farm-checkpoint" or source=="auto-idle"
     return action(source,function()
         if auto then
@@ -842,7 +842,7 @@ local function buyReward(self,catName,label,repeatable)
     return false,"Purchase result unresolved. Check inventory/points manually; no retry this runtime"
 end
 function Trade:BuySelectedReward(source)
-    return false, "Script-driven Jack purchases are disabled; use Jack dialogue in-game"
+    if true then return false, "Script-driven Jack purchases are disabled; use Jack dialogue in-game" end
     return action(source,function()
         local catName=config:Get("HalloweenRewardCategory")
         local itemSelection=tostring(config:Get("HalloweenRewardTarget") or "")
@@ -857,7 +857,7 @@ function Trade:BuySelectedReward(source)
     end)
 end
 function Trade:BuyLuckyArrow(source)
-    return false, "Script-driven Lucky Arrow purchases are disabled; use Jack dialogue in-game"
+    if true then return false, "Script-driven Lucky Arrow purchases are disabled; use Jack dialogue in-game" end
     return action(source,function()
         return buyReward(self,"Normal Items","Lucky Arrow",true)
     end)
