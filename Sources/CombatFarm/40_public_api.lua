@@ -1027,7 +1027,7 @@ function CombatFarm:DefeatStandFarmTarget(aliases,label)
 end
 
 function CombatFarm:RunStandFarmDialogue(promptName,label)
-    return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually"
+    if true then return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually" end
     return runStandFarmDialogue(promptName,label or promptName)
 end
 
@@ -1098,7 +1098,7 @@ function CombatFarm:ExchangeRequiemArrow()
 end
 
 function CombatFarm:RunMIHFinal()
-    return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually"
+    if true then return false, "[SafetyReview] Script-driven quest/dialogue actions are disabled; interact in-game manually" end
     local function currentStandName()
         local stats=Player:FindFirstChild("PlayerStats")
         local value=stats and stats:FindFirstChild("Stand")
