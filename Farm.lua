@@ -574,7 +574,7 @@ end
 -- Synchronous handoff from StandFarm. It never enables the normal phases,
 -- sells/buys, changes persistent item filters, or hops with a result in flight.
 function Farm:Restock(name, ownerActive, ownerKind, required, onDry, countMode, batchNames)
-    return false, "[SafetyReview] Script-driven item restock is disabled; collect items manually in-game"
+    if true then return false, "[SafetyReview] Script-driven item restock is disabled; collect items manually in-game" end
     local allowedNames = { ["Rokakaka"]=true, ["Mysterious Arrow"]=true,
         ["Rib Cage of The Saint's Corpse"]=true }
     if ownerKind=="stand" then allowedNames["Lucky Arrow"]=true end
@@ -1170,7 +1170,7 @@ local function runCycle()
 end
 
 function Farm:Start()
-    return false, "[SafetyReview] Automated Item/Event Farm is held for safety maintenance; use in-game interaction"
+    if true then return false, "[SafetyReview] Automated Item/Event Farm is held for safety maintenance; use in-game interaction" end
     if isRunning then
         moduleLog("INFO", "[Farm] Start ignored — already running.")
         return
@@ -1244,7 +1244,7 @@ local STAND_MONEY_SAFE_ITEMS = {
     ["Clackers"]=true, ["Steel Ball"]=true, ["Zeppeli's Hat"]=true,
 }
 function Farm:FarmMoney(ownerActive, targetMoney)
-    return false, "[SafetyReview] Script-driven money collection is disabled during safety maintenance"
+    if true then return false, "[SafetyReview] Script-driven money collection is disabled during safety maintenance" end
     if type(ownerActive)~="function" then return false,"Invalid money-farm owner guard" end
     targetMoney=math.floor(tonumber(targetMoney) or 0)
     if targetMoney<=0 then return true,"Money target already satisfied" end
@@ -1449,7 +1449,7 @@ end
 -- Manual sale from the Items tab. Never hops, buys, or permanently changes
 -- FarmEnabled/AutoSell. Preserve item filter selection and use the same Merchant.
 function Farm:SellNow()
-    return false, "[SafetyReview] Script-driven selling is disabled; use the in-game Merchant"
+    if true then return false, "[SafetyReview] Script-driven selling is disabled; use the in-game Merchant" end
     if not (_config and _inventory) then return false, "Farm modules not initialized" end
     if eventModeEnabled() then return false, "Disable Events Items Farm before using SELL NOW" end
     if halloweenTradeBusy then return false,"Jack transaction in progress; wait before SELL NOW" end
@@ -1499,7 +1499,7 @@ end
 
 -- Exclusive delegation to existing Merchant; normal Item Farm remains paused.
 function Farm:PrestigeSell(ownerActive,sell)
-    return false, "[SafetyReview] Script-driven Merchant selling is disabled during safety maintenance"
+    if true then return false, "[SafetyReview] Script-driven Merchant selling is disabled during safety maintenance" end
     if restockBusy or cycleBusy or startupBusy or prestigeSaleBusy or manualSellBusy or sellBusy or halloweenTradeBusy or stopRequested
         or type(ownerActive)~="function" or not ownerActive() or type(sell)~="function"
         or not _config:Get("AutoPrestige") or _config:Get("StandFarmEnabled")
