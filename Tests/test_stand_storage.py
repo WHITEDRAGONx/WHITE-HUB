@@ -17,9 +17,18 @@ class StandStorage(unittest.TestCase):
         allowed = source("StandFarm.lua").split("local standByLabel={}", 1)[1].split("}", 1)[0]
         self.assertEqual(re.findall(r'"([^"]+)"', picker), re.findall(r'"([^"]+)"', allowed))
 
-    @unittest.skipUnless(shutil.which("luau"), "luau not installed")
-    def test_keep_store(self):
-        run_luau(fixture())
+    def test_keep_store_is_manual_only(self):
+        stand = source("StandFarm.lua")
+        store = stand.split("function StandFarm:StoreProtectedStand", 1)[1].split(
+            "function StandFarm:GetResumeSupport", 1
+        )[0]
+        click = stand.split("local function clickStorage", 1)[1].split(
+            "local function readSelection", 1
+        )[0]
+        self.assertIn("Automated storage clicks are disabled", store)
+        self.assertIn("Synthetic GUI input is disabled", click)
+        for forbidden in ("VirtualInputManager", "SendMouseButtonEvent", "fireproximityprompt", "firesignal"):
+            self.assertNotIn(forbidden, store + click)
 
     @unittest.skipUnless(shutil.which("luau"), "luau not installed")
     def test_studio_inspector(self):
