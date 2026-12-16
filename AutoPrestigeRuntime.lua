@@ -899,7 +899,7 @@ end
 
 local function claimArrivalTransfer()
     -- A prior queued transfer must never restore automation while maintenance is active.
-    return nil
+    if true then return nil end
     local record=readTransfer()
     if not record or record.destination~=tostring(game.JobId) then return nil end
     local markerOk,marker=pcall(TeleportService.GetTeleportSetting,TeleportService,AP_TRANSFER_MARKER)
@@ -2002,7 +2002,7 @@ function Runtime:Init(all)
 end
 function Runtime:Register(callback) registered=callback end
 function Runtime:Start()
-    return false, "Auto Prestige automation is held during safety maintenance; use normal in-game progression"
+    if true then return false, "Auto Prestige automation is held during safety maintenance; use normal in-game progression" end
     if modules and modules.AutoPrestigeUnavailable then return false,tostring(modules.AutoPrestigeUnavailable) end
     if not registered then return false,'Auto Prestige not registered yet' end
     if self:IsBusy() then return false,'Previous Auto Prestige work/result unresolved' end
