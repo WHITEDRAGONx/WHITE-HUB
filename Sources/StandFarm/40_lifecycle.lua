@@ -1152,6 +1152,7 @@ local function storeResult(ctx,result,approval)
 end
 
 function StandFarm:StoreProtectedStand(token,result,authorizedSlot)
+    return false, "[SafetyReview] Script-driven protected Stand storage is disabled; store through the in-game Stands menu"
     if type(result)~="table" or type(result.stand)~="string" or result.stand=="" or result.stand=="None"
         or type(result.skin)~="string" or result.skin=="" then return false,"Invalid protected Stand data" end
     if not active(token) then return false,"Stand Farm stopped" end
