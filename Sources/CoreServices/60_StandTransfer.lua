@@ -34,7 +34,7 @@ local function list(value, maximum)
     return count==#value and count<=maximum
 end
 local function queueFunction()
-    return queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+    return nil
 end
 local function marker(value)
     local service=game:GetService("TeleportService")
@@ -44,9 +44,7 @@ local function marker(value)
 end
 function Transfer:Init() end
 function Transfer:Available()
-    local service=game:GetService("TeleportService")
-    return type(readfile)=="function" and type(writefile)=="function" and type(queueFunction())=="function"
-        and service~=nil and type(service.GetTeleportSetting)=="function" and type(service.SetTeleportSetting)=="function"
+    return false
 end
 local function check(value)
     if type(value)~="table" then return false,"record is not a table" end
