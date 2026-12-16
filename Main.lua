@@ -9,8 +9,10 @@
 -- Keep the repository and all modules intact; prevent new loader boots.
 -- Remove this guard to restore the normal loader.
 -- ============================================================
-warn("[WHITE HUB] Temporarily disabled for maintenance. No modules were loaded.")
-return
+do
+    warn("[WHITE HUB] Temporarily disabled for maintenance. No modules were loaded.")
+    return
+end
 
 -- Only the main YBA place is supported. Exit before UI, runtime setup or HTTP.
 if game.PlaceId ~= 2809202155 then return end
