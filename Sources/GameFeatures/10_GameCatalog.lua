@@ -652,7 +652,6 @@ end
 -- The sheet's colored score bands establish these floors: S+ 1762.5, S 1337.5,
 -- A 925, B 650, C 450, D 237.5, F below 237.5. Keep Valuable Skin uses A and above.
 local SKIN_TIER_DATA = [=[
--- Christmas 2026 estimates use the existing v1.81 component weights; these are provisional until the official Trello tier sheet is updated.
 Regal Aurora;The World Over Heaven;40;1200;Legendary;600;150;700;450;3100
 Crazy Overseer Requiem;Crazy Diamond Requiem;41;1100;Legendary;600;150;700;450;3000
 Wendigo;Tusk Act 4;35;900;Legendary;600;150;700;450;2800
