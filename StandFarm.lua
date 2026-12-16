@@ -1,4 +1,4 @@
--- REVISION: b935a6999ab8117e7c155f782dc03a398ff21c4e090aa9ace1dd46cbec7792b0
+-- REVISION: 06fba030b7094c16238c097a68e159ee6b99ac60a73f33fe92e73195d1aaaf24
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -690,20 +690,6 @@ local function dialogueButton(gui)
     local continueButton = gui:FindFirstChild("ClickContinue", true)
     local ready = resolveButton(continueButton, gui)
     if ready then return ready, "ClickContinue" end
-    -- The Quest fast path also advances a hidden Continue during text animation.
-    -- Accept it only when its own signal already has an actual bound handler.
-    if continueButton and continueButton:IsA("GuiButton") and type(getconnections) == "function" then
-        local ok, connections = pcall(getconnections, continueButton.MouseButton1Click)
-        if ok and type(connections) == "table" then
-            for _, connection in pairs(connections) do
-                local fire, fn
-                pcall(function() fire, fn = connection.Fire, connection.Function end)
-                if type(fire) == "function" or type(fn) == "function" then
-                    return continueButton, "ClickContinue"
-                end
-            end
-        end
-    end
     return nil, "ClickContinue"
 end
 
@@ -725,17 +711,8 @@ local function stageSignature(gui, kind)
     return table.concat(parts, "|")
 end
 
-local function clickButton(token, button, gui)
-    if not active(token) or not visible(button, gui) then return false end
-    -- Rendered input fallback when fast dialogue APIs are unavailable.
-    local ok = pcall(function()
-        local p, size = button.AbsolutePosition, button.AbsoluteSize
-        local x, y = p.X + size.X / 2, p.Y + size.Y / 2
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
-        -- Always release the input; no yield between press/release.
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
-    end)
-    return ok
+local function clickButton(_token, _button, _gui)
+    return false, "Scripted dialogue clicks are disabled; interact with YBA manually"
 end
 
 -- Adapted from the current Quest fast-dialogue path, scoped to the owned
@@ -775,79 +752,12 @@ cleanupDialogue = function(restoreSelection)
     hiddenDialogues = {}
 end
 
-local function selectFastOption(token, button, gui)
-    local reader, setter
-    if type(getupvalue) == "function" and type(setupvalue) == "function" then
-        reader, setter = getupvalue, setupvalue
-    elseif debug and type(debug.getupvalue) == "function" and type(debug.setupvalue) == "function" then
-        reader, setter = debug.getupvalue, debug.setupvalue
-    end
-    if type(getconnections) ~= "function" or not reader or not setter then
-        return false, "fast-option-unsupported"
-    end
-    local ok, connections = pcall(getconnections, button.MouseButton1Click)
-    if not ok or type(connections) ~= "table" then return false, "no-connections" end
-    for _, connection in pairs(connections) do
-        local fn
-        pcall(function() fn = connection.Function end)
-        if type(fn) == "function" then
-            local okAnchor, anchor = indexedUpvalue(reader, fn, 2)
-            local okValue, value = indexedUpvalue(reader, fn, 1)
-            -- Require the proven U[2] option container binding BEFORE writing.
-            if okAnchor and typeof(anchor) == "Instance"
-                and anchor == button.Parent and anchor.Name == "Option1"
-                and okValue and (value == nil or type(value) == "string") then
-                if not active(token) or dialogueGui() ~= gui then return false, "Stopped" end
-                if not selectedCallbacks[fn] then
-                    selectedCallbacks[fn] = {gui = gui, anchor = anchor, reader = reader,
-                        setter = setter, original = value}
-                end
-                local written = pcall(setter, fn, 1, "Option1")
-                local verified, selected = indexedUpvalue(reader, fn, 1)
-                if written and verified and selected == "Option1" then
-                    if not active(token) then cleanupDialogue(true); return false, "Stopped" end
-                    hideOwnedDialogue(gui)
-                    return true, "fast-option"
-                end
-            end
-        end
-    end
-    return false, "callback-mismatch"
+local function selectFastOption(_token, _button, _gui)
+    return false, "Scripted dialogue callback selection is disabled"
 end
 
-local function dispatchBoundSignal(token, button, gui)
-    if callbackInFlight > 0 then return false, "callback-pending" end
-    local signal = button.MouseButton1Click
-    local call, method
-    if type(getconnections) == "function" then
-        local ok, connections = pcall(getconnections, signal)
-        if ok and type(connections) == "table" then
-            for _, connection in pairs(connections) do
-                local fire, fn
-                pcall(function() fire, fn = connection.Fire, connection.Function end)
-                if type(fire) == "function" then
-                    call, method = function() connection:Fire() end, "connection-fire"
-                elseif type(fn) == "function" then
-                    call, method = fn, "bound-callback"
-                end
-                if call then break end
-            end
-        end
-    end
-    if not call and type(firesignal) == "function" then
-        call, method = function() firesignal(signal) end, "firesignal"
-    end
-    if not call then return false, "signal-unsupported" end
-    if not active(token) or dialogueGui() ~= gui then return false, "Stopped" end
-    hideOwnedDialogue(gui)
-    callbackInFlight = callbackInFlight + 1
-    -- A game handler may yield. Stop must not wait for it, and a second
-    -- handler must not overlap while it is still in flight.
-    task.spawn(function()
-        if active(token) and dialogueGui() == gui then pcall(call) end
-        callbackInFlight = callbackInFlight - 1
-    end)
-    return true, method
+local function dispatchBoundSignal(_token, _button, _gui)
+    return false, "Scripted dialogue signal dispatch is disabled"
 end
 
 local function advanceDialogue(token, button, gui, kind, attempt, renderedReady)
