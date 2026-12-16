@@ -1,4 +1,4 @@
--- REVISION: 700646d2dc4b0596a02a4717fece6cb7b486507a755cedef153fff77c85df31b
+-- REVISION: 140ed632711a61e437b7e1c47b199000cd8ec17de583aec8dac6bd01e38193bd
 -- Shared task facade; bind after dependency initialization, never override global task.
 local rawTask=task
 local taskScope=nil
@@ -4033,5 +4033,6 @@ function StandFarm:Destroy()
     claimedResume=nil
     cleanupDialogue(true)
 end
+end -- closes the scoped Stand HUD helper block
 
 return StandFarm
