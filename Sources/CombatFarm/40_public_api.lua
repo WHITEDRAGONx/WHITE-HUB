@@ -306,7 +306,6 @@ end
 -- This synchronous, scoped entry point owns combat only for one progression step.
 function CombatFarm:DefeatTarget(targetName,onStep)
     return false, "[SafetyReview] Script-driven Auto Prestige combat is disabled; progress manually in-game"
-    return false, "[SafetyReview] Script-driven Auto Prestige combat is disabled; progress manually in-game"
     if type(targetName)~="string" or targetName=="" then
         return false,"Invalid NPC name"
     end
@@ -1017,7 +1016,6 @@ end
 
 function CombatFarm:DefeatStandFarmTarget(aliases,label)
     return false, "[SafetyReview] Script-driven Stand Farm boss combat is disabled; fight manually in-game"
-    return false, "[SafetyReview] Script-driven Stand Farm boss combat is disabled; fight manually in-game"
     if type(aliases)=="string" then aliases={aliases} end
     if type(aliases)~="table" or #aliases==0 then return false,"No exact target aliases supplied" end
     local token,reason=startStandFarmCombat("One-target progression fight: "..tostring(label or aliases[1]))
@@ -1033,7 +1031,6 @@ function CombatFarm:RunStandFarmDialogue(promptName,label)
 end
 
 function CombatFarm:ExchangeRequiemArrow()
-    return false, "[SafetyReview] Script-driven Requiem purchase/exchange is disabled; use the in-game NPC manually"
     return false, "[SafetyReview] Script-driven Requiem purchase/exchange is disabled; use the in-game NPC manually"
     if not standFarmModeActive() or _config:Get("StandFarmAutoRequiem")~=true then
         return false,"Auto Requiem is disabled"
