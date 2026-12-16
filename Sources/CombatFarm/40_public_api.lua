@@ -305,6 +305,7 @@ end
 -- AutoPrestige reuses XenonLock instead of maintaining a second NPC combat loop.
 -- This synchronous, scoped entry point owns combat only for one progression step.
 function CombatFarm:DefeatTarget(targetName,onStep)
+    return false, "[SafetyReview] Auto Prestige combat is held; defeat NPCs through normal in-game controls"
     return false, "[SafetyReview] Script-driven Auto Prestige combat is disabled; progress manually in-game"
     if type(targetName)~="string" or targetName=="" then
         return false,"Invalid NPC name"
@@ -438,6 +439,7 @@ local function standFarmModeActive()
 end
 
 local function startStandFarmCombat(label)
+    return nil, "[SafetyReview] Stand Farm combat progression is held; use normal in-game combat"
     if not standFarmModeActive() then return nil, "Stand Farm progression is disabled" end
     if isRunning or activeMode~=nil then
         return nil, ("CombatFarm busy (mode=%s running=%s tasks=%s)")
@@ -1031,6 +1033,7 @@ function CombatFarm:RunStandFarmDialogue(promptName,label)
 end
 
 function CombatFarm:ExchangeRequiemArrow()
+    return false, "[SafetyReview] Automated Requiem exchange is held; complete the NPC interaction manually"
     return false, "[SafetyReview] Script-driven Requiem purchase/exchange is disabled; use the in-game NPC manually"
     if not standFarmModeActive() or _config:Get("StandFarmAutoRequiem")~=true then
         return false,"Auto Requiem is disabled"
