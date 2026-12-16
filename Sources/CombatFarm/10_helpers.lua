@@ -522,7 +522,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
         local standCF = enemyHRP.CFrame - enemyHRP.CFrame.LookVector * 1.1
         if standPart and standPart.Parent then
-            standPart.CFrame = standCF
+            if _movement and _movement.TweenPart then
+                _movement:TweenPart(standPart, standCF, 0.12)
+            end
             if activeMode == "AutoPrestige" and focusCam and focusCam.Parent then
                 focusCam.Value = standPart
             end
@@ -732,7 +734,9 @@ local function killTarget(targetName, token, onStep, fixedTarget, targetKind, ta
 
             local nextStandCF = nextHRP.CFrame - nextHRP.CFrame.LookVector * 1.1
             if standPart and standPart.Parent then
-                standPart.CFrame = nextStandCF
+                if _movement and _movement.TweenPart then
+                    _movement:TweenPart(standPart, nextStandCF, 0.12)
+                end
                 if activeMode == "AutoPrestige" and focusCam and focusCam.Parent then
                     focusCam.Value = standPart
                 end
