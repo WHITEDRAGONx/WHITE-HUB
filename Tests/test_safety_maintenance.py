@@ -31,19 +31,19 @@ class SafetyMaintenanceTests(unittest.TestCase):
     def test_movement_uses_tween_service_for_character_motion(self):
         source = read("Sources/CoreServices/40_Movement.lua")
         bundle = read("CoreServices.lua")
-        marker = "-- =====================\\n-- Movement.lua (WHITE HUB V3)"
+        marker = "-- =====================\n-- Movement.lua (WHITE HUB V3)"
         end = "Bundle.Movement = Movement"
         self.assertEqual(body_between(source, marker, end), body_between(bundle, marker, end))
-        active_source = re.sub(r"--[^\\n]*", "", source)
+        active_source = re.sub(r"--[^\n]*", "", source)
         self.assertIn('game:GetService("TweenService")', source)
         self.assertIn("TweenService:Create(", active_source)
         self.assertIn("tween.Completed:Wait()", source)
         self.assertIn("function Movement:TweenPart", source)
         self.assertNotIn("humanoid:MoveTo(destination)", active_source)
-        self.assertNotRegex(active_source, r"\\bhumanoid\\s*:\\s*MoveTo\\s*\\(")
-        self.assertNotRegex(active_source, r"\\b(?:hrp|root)\\.CFrame\\s*=")
+        self.assertNotRegex(active_source, r"\bhumanoid\s*:\s*MoveTo\s*\(")
+        self.assertNotRegex(active_source, r"\b(?:hrp|root)\.CFrame\s*=")
         self.assertIn('return false, "Noclip is disabled', source)
-        self.assertIn("function Movement:Freeze()\\n    return nil", source)
+        self.assertIn("function Movement:Freeze()\n    return nil", source)
 
     def test_stand_morph_repositioning_uses_shared_tween_service(self):
         source = read("Sources/CombatFarm/10_helpers.lua")
