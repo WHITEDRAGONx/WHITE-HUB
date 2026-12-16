@@ -309,7 +309,7 @@ function Community:WatchEventDialogue(seconds)
 end
 
 function Community:OpenHalloweenDialogue()
-    return false, "Open Jack dialogue through normal in-game interaction; scripted PromptTriggered is disabled"
+    if true then return false, "Open Jack dialogue through normal in-game interaction; scripted PromptTriggered is disabled" end
     local dlg = ReplicatedStorage:FindFirstChild("NewDialogue")
     local npc = dlg and dlg:FindFirstChild("Halloween Event")
     local c = Player.Character
@@ -444,7 +444,7 @@ function Community:IsPiloting()
 end
 
 function Community:StartPilot()
-    return false, "Stand Pilot changes character collision/physics and is disabled during safety maintenance"
+    if true then return false, "Stand Pilot changes character collision/physics and is disabled during safety maintenance" end
     if pilot or self._pilotStarting then
         return false,"Stand Pilot is already starting or active"
     end
@@ -833,24 +833,13 @@ function Community:StartPilot()
     return true,"Stand Pilot ON: Stand has physical lower-body ground contact; player floats 35 studs below on a strong physics tether."
 end
 
-function Community:SetAntiAFK(on)
-    if config then config:Set("CommunityAntiAFK", false) end; disconnect(afkConnection); afkConnection=nil; return false, "Synthetic AFK input is disabled; use normal player activity"
-    if config then config:Set("CommunityAntiAFK", on==true) end
-    disconnect(afkConnection);afkConnection=nil
-    if on then
-        local ok, con=pcall(function()
-            return Player.Idled:Connect(function()
-                pcall(function()
-                    VirtualUser:CaptureController()
-                    VirtualUser:ClickButton2(Vector2.new())
-                end)
-                log("INFO","[Safety] AFK activity requested; kick protection not guaranteed.")
-            end)
-        end)
-        if ok then afkConnection=con else return false,"Anti-AFK not supported by executor" end
-    end
-    return true,on and "Anti-AFK enabled" or "Anti-AFK disabled"
+function Community:SetAntiAFK(_on)
+    if config then config:Set("CommunityAntiAFK", false) end
+    disconnect(afkConnection)
+    afkConnection = nil
+    return false, "Synthetic AFK input is disabled; use normal player activity"
 end
+
 local function button(page, text, callback, UI, style, track)
     local b=Instance.new("TextButton")
     b.Name="CommunityAction"
