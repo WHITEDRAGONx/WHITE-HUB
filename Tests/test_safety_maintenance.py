@@ -35,7 +35,10 @@ class SafetyMaintenanceTests(unittest.TestCase):
         end = "Bundle.Movement = Movement"
         self.assertEqual(body_between(source, marker, end), body_between(bundle, marker, end))
         self.assertIn("humanoid:MoveTo(destination)", source)
-        self.assertNotIn("TweenService", source)
+        # A comment may mention the old API; reject actual service acquisition/use.
+        active_source = re.sub(r"--[^\\n]*", "", source)
+        self.assertNotRegex(active_source, r'game:GetService\\(\\s*["\\']TweenService["\\']\\s*\\)')
+        self.assertNotRegex(active_source, r"\\bTweenService\\s*[:.]")
         self.assertNotRegex(source, r"\b(?:hrp|root)\.CFrame\s*=")
         self.assertIn('return false, "Noclip is disabled', source)
         self.assertIn("function Movement:Freeze()\n    return nil", source)
@@ -158,6 +161,47 @@ class SafetyMaintenanceTests(unittest.TestCase):
         active_hook_refs = re.findall(r"\b(?:hookmetamethod|hookfunction|getrawmetatable|setreadonly|newcclosure)\b", code)
         self.assertEqual(active_hook_refs, [])
 
+
+
+    def test_inventory_dialogue_selling_and_stand_input_are_manual_only(self):
+        paths = (
+            "Sources/Inventory/00_state.lua",
+            "Sources/Inventory/30_dialogue.lua",
+            "Sources/Inventory/40_sell.lua",
+            "Sources/Inventory/50_buy.lua",
+        )
+        code = "\\n".join(read(path) for path in paths)
+        for forbidden in (
+            "getgenv", "getconnections", "firesignal", "getgc",
+            "setupvalue", "getupvalue", "getconstants", "setconstant",
+            "fireproximityprompt", "VirtualInputManager", "SendKeyEvent",
+        ):
+            self.assertNotIn(forbidden, code)
+        self.assertIn("Script-driven selling is disabled", read("Sources/Inventory/40_sell.lua"))
+        self.assertIn("press Q in YBA", read("Sources/Inventory/50_buy.lua"))
+
+    def test_stand_storage_has_no_synthetic_gui_input(self):
+        source = read("Sources/StandFarm/40_lifecycle.lua")
+        click = body_between(source, "local function clickStorage", "local function readSelection")
+        self.assertIn("Synthetic GUI input is disabled", click)
+        self.assertNotIn("VirtualInputManager", click)
+        store = body_between(source, "function StandFarm:StoreProtectedStand", "function StandFarm:GetResumeSupport")
+        self.assertIn("Automated storage clicks are disabled", store)
+
+    def test_remaining_combat_progression_entrypoints_fail_closed(self):
+        source = read("Sources/CombatFarm/40_public_api.lua")
+        self.assertIn(
+            "Auto Prestige combat is held",
+            body_between(source, "function CombatFarm:DefeatTarget", "local function standFarmModeActive"),
+        )
+        self.assertIn(
+            "Stand Farm combat progression is held",
+            body_between(source, "local function startStandFarmCombat", "local function finishStandFarmCombat"),
+        )
+        self.assertIn(
+            "Automated Requiem exchange is held",
+            body_between(source, "function CombatFarm:ExchangeRequiemArrow", "function CombatFarm:RunMIHFinal"),
+        )
 
     def test_generated_source_bundles_match_compiled_modules(self):
         layout = json.loads(read("Sources/bundles.json"))
